@@ -1032,22 +1032,34 @@ function createAntiSwgc(options = {}) {
         const up = Math.floor((Date.now() - startAt) / 1000);
         const uptime = Math.floor(up / 3600) + 'j ' + Math.floor((up % 3600) / 60) + 'm ' + (up % 60) + 'd';
         const namaUser = msg.pushName || 'User';
-        const statusUser = isOwner ? 'Owner' : 'Member';
+        let statusUser = isOwner ? 'Owner' : 'Member';
+        if (!isOwner) {
+          const cek = await Promise.race([
+            senderIsAdmin(sock, groupJid, sender, msg.key.participantAlt),
+            new Promise((r) => setTimeout(() => r(null), 3000)),
+          ]).catch(() => null);
+          if (cek && cek.isAdmin) statusUser = 'Admin Grup';
+        }
         judul = '☰ Menu';
         isi =
-          'MENU — BOT ANTISWGC\n\n' +
-          '╭─「 INFO BOT 」\n' +
-          '│ Nama    : Bot AntiSWGC\n' +
-          '│ Prefix  : .\n' +
-          '│ Mode    : Grup\n' +
-          '│ Uptime  : ' + uptime + '\n' +
-          '│ Command : 60+\n' +
-          '╰──────────────\n\n' +
-          '╭─「 INFO USER 」\n' +
-          '│ Nama    : ' + namaUser + '\n' +
-          '│ Status  : ' + statusUser + '\n' +
-          '╰──────────────\n\n' +
-          'Ketuk tombol di bawah, pilih kategori fiturnya. Fitur diaktifkan manual oleh admin grup.';
+          '╭━━━━━━━━━━━━━━━━━━╮\n' +
+          '┃   *BOT ANTISWGC*   ┃\n' +
+          '┃  Penjaga Grup WA   ┃\n' +
+          '╰━━━━━━━━━━━━━━━━━━╯\n\n' +
+          '┌─❖ *INFO BOT*\n' +
+          '│ ✦ Nama     : Bot AntiSWGC\n' +
+          '│ ✦ Prefix   : . (titik)\n' +
+          '│ ✦ Mode     : Khusus Grup\n' +
+          '│ ✦ Uptime   : ' + uptime + '\n' +
+          '│ ✦ Command  : 60+ perintah\n' +
+          '└─────────────────\n\n' +
+          '┌─❖ *INFO USER*\n' +
+          '│ ✦ Nama     : ' + namaUser + '\n' +
+          '│ ✦ Status   : ' + statusUser + '\n' +
+          '└─────────────────\n\n' +
+          'Silakan ketuk tombol *☰ Menu* di bawah,\n' +
+          'lalu pilih kategori fitur yang dibutuhkan.\n' +
+          '_Fitur diaktifkan manual oleh admin grup._';
         sections = [{ title: '📋 PILIH KATEGORI', rows: MENU_CATS.map((c) =>
           row(c.title, (c.features.length ? c.features.length + ' fitur tersedia' : c.desc), '.menu ' + c.id)) }];
       }
