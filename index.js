@@ -178,6 +178,13 @@ async function startBot() {
     }
   });
 
+  sock.ev.on('group-participants.update', async (ev) => {
+    try { await antiSwgc.handleParticipants(sock, ev); } catch (e) { console.error('Error participants:', e); }
+  });
+  sock.ev.on('messages.update', async (updates) => {
+    try { await antiSwgc.handleMessagesUpdate(sock, updates); } catch (e) { console.error('Error messages.update:', e); }
+  });
+
   sock.ev.on('messages.upsert', async (upsert) => {
     try {
       const sisa = await antiSwgc.handleUpsert(sock, upsert);
@@ -208,6 +215,7 @@ async function startBot() {
                 '.antiswgc on/off/status — atur anti status grup\n' +
                 '.antiswgc hapus — mode hapus saja, tidak kick (bawaan)\n' +
                 '.antibug on/off/status/hapus/kick — anti pesan bug/virtex\n' +
+                '.guard — daftar fitur guard grup (antilink, antiflood, welcome, dll)\n' +
                 '.antiswgc kick — mode hapus + kick\n' +
                 '.swgc <teks> — bot posting status grup (buat tes)\n' +
                 '.update — update fitur tanpa restart (owner)\n\n' +

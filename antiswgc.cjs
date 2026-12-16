@@ -457,7 +457,7 @@ function createAntiSwgc(options = {}) {
 
     const rest = [];
     for (const msg of messages) {
-      const acted = (await handleMessage(sock, msg)) || (await handleBug(sock, msg));
+      const acted = (await handleMessage(sock, msg)) || (await handleBug(sock, msg)) || (await handleGuard(sock, msg));
       if (!acted) rest.push(msg);
     }
     return rest;
@@ -471,7 +471,7 @@ function createAntiSwgc(options = {}) {
     const match = /^[.!#/](antiswgc|antibug)(?:\s+(on|off|status|hapus|kick))?\s*$/i.exec(
       String(text || '').trim()
     );
-    if (!match) return false;
+    if (!match) return handleGuardCommand(sock, msg, text);
     const fitur = match[1].toLowerCase();
 
     const groupJid = msg.key && msg.key.remoteJid;
@@ -535,7 +535,703 @@ function createAntiSwgc(options = {}) {
     return true;
   }
 
-  return { handleMessage, handleBug, handleUpsert, handleCommand, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug };
+  // ============================================================
+  // GUARD GRUP (hasil lihat-tiru-modifikasi dari sc MD, ditulis
+  // ulang bersih, jalan di server pemilik bot).
+  // Yang cara kerjanya sama tidak didobelkan:
+  // - antitagsw = antiswgc (sudah ada), antilongtext = antibug
+  // - antispam digabung ke antiflood, antipromote digabung antikudeta
+  // ============================================================
+  const GUARD_FEATURES = [
+    'antilink', 'antiflood', 'antitag', 'antisticker', 'antimedia',
+    'antidelete', 'antiedit', 'antiforward', 'antikontak', 'antitoxic',
+    'antipromo', 'antiphishing', 'antiadd', 'antikudeta', 'antibot',
+    'slowmode', 'welcome', 'goodbye', 'intro', 'captcha', 'newbie',
+  ];
+  const TOXIC = ['anjing', 'bangsat', 'kontol', 'memek', 'tolol', 'goblok', 'bajingan', 'kampret', 'asu', 'jancok'];
+  const PROMO = /\b(promo|diskon|jual|jualan|order|ready stock|flash sale|murah banget|open po|preorder|wa\.me\/|hubungi admin untuk beli)\b/i;
+  const PHISH = /(free|gratis|claim|klaim|hadiah|giveaway).{0,40}(https?:\/\/|www\.)|(https?:\/\/|www\.)[^\s]*(free|claim|hadiah|login-wa|verifikasi-wa|\.xyz|\.top|\.click)/i;
+  const LINK_WA = /chat\.whatsapp\.com\/[A-Za-z0-9]+/i;
+  const LINK_ALL = /(https?:\/\/|www\.)[^\s]+/i;
+
+  let lastSock = null;
+  const floodLog = new Map(); // group|sender -> [{text, at}]
+  const slowLog = new Map();
+  const msgStore = new Map(); // id -> {groupJid, sender, text, at}
+  const captchaWait = new Map(); // group|sender -> jawaban
+  const firedToday = new Set();
+
+  function groupData(groupJid) {
+    if (!data[groupJid] || typeof data[groupJid] !== 'object') data[groupJid] = {};
+    const g = data[groupJid];
+    if (!g.guard) g.guard = {};
+    if (!g.extra) g.extra = {};
+    const e = g.extra;
+    e.warns = e.warns || {}; e.mutes = e.mutes || []; e.notes = e.notes || {};
+    e.rules = e.rules || ''; e.welcomeText = e.welcomeText || '';
+    e.goodbyeText = e.goodbyeText || ''; e.introText = e.introText || '';
+    e.birthdays = e.birthdays || {}; e.schedules = e.schedules || [];
+    e.chatCount = e.chatCount || {}; e.lastChat = e.lastChat || {};
+    e.joinedAt = e.joinedAt || {}; e.afk = e.afk || {};
+    return g;
+  }
+  function guardCfg(groupJid, name) {
+    const c = groupData(groupJid).guard[name];
+    return c && typeof c === 'object' ? { on: !!c.on, kick: !!c.kick, ...c } : { on: false, kick: false };
+  }
+  function setGuard(groupJid, name, patch) {
+    const g = groupData(groupJid);
+    g.guard[name] = { ...guardCfg(groupJid, name), ...patch };
+    saveData(data);
+    return g.guard[name];
+  }
+  function msgText(msg) {
+    const m = (msg && msg.message) || {};
+    return m.conversation || (m.extendedTextMessage && m.extendedTextMessage.text) ||
+      (m.imageMessage && m.imageMessage.caption) || (m.videoMessage && m.videoMessage.caption) ||
+      (m.documentMessage && m.documentMessage.caption) || '';
+  }
+  function ctxInfo(msg) {
+    const m = (msg && msg.message) || {};
+    for (const k of Object.keys(m)) {
+      if (m[k] && typeof m[k] === 'object' && m[k].contextInfo) return m[k].contextInfo;
+    }
+    return {};
+  }
+  async function punish(sock, groupJid, msg, sender, reason, kick) {
+    let deleted = false;
+    try { await sock.sendMessage(groupJid, { delete: msg.key }); deleted = true; } catch {}
+    let kicked = false;
+    if (kick) {
+      try { await sock.groupParticipantsUpdate(groupJid, [sender], 'remove'); kicked = true; } catch {}
+    }
+    if (notify && (deleted || kicked)) {
+      const number = jidId(msg.key.participantAlt) || jidId(sender);
+      await sock.sendMessage(groupJid, {
+        text: kicked
+          ? `🚫 @${number} dikeluarkan: ${reason}`
+          : `🚫 Pesan @${number} dihapus: ${reason}`,
+        mentions: [sender],
+      }).catch(() => {});
+    }
+    log('guard:', reason, '| dari:', sender);
+    return true;
+  }
+  async function senderIsAdmin(sock, groupJid, sender, alt) {
+    const md = await sock.groupMetadata(groupJid).catch(() => null);
+    const parts = (md && md.participants) || [];
+    const me = parts.find((p) => samePerson([sender, alt], p));
+    const bot = parts.find((p) => samePerson([sock.user && sock.user.id, sock.user && sock.user.lid], p));
+    return { isAdmin: !!(me && me.admin), botAdmin: !!(bot && bot.admin), metadata: md, participants: parts };
+  }
+
+  async function handleGuard(sock, msg) {
+    try {
+      lastSock = sock;
+      if (!msg || !msg.key || !msg.message || msg.key.fromMe) return false;
+      const groupJid = msg.key.remoteJid;
+      if (!groupJid || !groupJid.endsWith('@g.us')) return false;
+      const sender = msg.key.participant || msg.key.participantAlt;
+      if (!sender) return false;
+      const text = msgText(msg);
+      const g = groupData(groupJid);
+      const e = g.extra;
+      const sid = jidId(msg.key.participantAlt) || jidId(sender);
+
+      // simpan buat antidelete/antiedit + statistik
+      if (text) {
+        msgStore.set(msg.key.id, { groupJid, sender, text, at: Date.now() });
+        if (msgStore.size > 500) msgStore.delete(msgStore.keys().next().value);
+      }
+      e.chatCount[sid] = (e.chatCount[sid] || 0) + 1;
+      e.lastChat[sid] = Date.now();
+
+      if (owners.includes(sid) || owners.includes(jidId(sender))) return false;
+
+      const anyOn = GUARD_FEATURES.some((f) => guardCfg(groupJid, f).on) || e.mutes.includes(sid);
+      // afk: kabari kalau yang di-mention lagi afk
+      const mentions = ctxInfo(msg).mentionedJid || [];
+      for (const mj of mentions) {
+        const afk = e.afk[jidId(mj)];
+        if (afk) {
+          await sock.sendMessage(groupJid, {
+            text: `💤 @${jidId(mj)} lagi AFK${afk.reason ? ': ' + afk.reason : ''} (sejak ${new Date(afk.at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })})`,
+            mentions: [mj],
+          }).catch(() => {});
+        }
+      }
+      if (e.afk[sid]) { delete e.afk[sid]; saveData(data); }
+      if (!anyOn && !captchaWait.has(groupJid + '|' + sid)) return false;
+
+      const { isAdmin, botAdmin } = await senderIsAdmin(sock, groupJid, sender, msg.key.participantAlt);
+      if (exemptAdmin && isAdmin) return false;
+      if (!botAdmin) return false;
+      const m = msg.message;
+      const ci = ctxInfo(msg);
+
+      // captcha: belum jawab = pesan dihapus sampai jawab benar
+      const capKey = groupJid + '|' + sid;
+      if (captchaWait.has(capKey)) {
+        if (text.trim() === String(captchaWait.get(capKey))) {
+          captchaWait.delete(capKey);
+          await sock.sendMessage(groupJid, { text: `✅ @${sid} lolos verifikasi, selamat datang!`, mentions: [sender] }).catch(() => {});
+          return true;
+        }
+        return punish(sock, groupJid, msg, sender, 'belum lolos verifikasi captcha, jawab dulu soal dari bot.', false);
+      }
+      // mute
+      if (e.mutes.includes(sid)) {
+        try { await sock.sendMessage(groupJid, { delete: msg.key }); } catch {}
+        return true;
+      }
+      // newbie: 10 menit pertama tidak boleh link/media
+      if (guardCfg(groupJid, 'newbie').on && e.joinedAt[sid] && Date.now() - e.joinedAt[sid] < 10 * 60 * 1000) {
+        if (LINK_ALL.test(text) || m.imageMessage || m.videoMessage || m.documentMessage) {
+          return punish(sock, groupJid, msg, sender, 'member baru belum boleh kirim link/media (10 menit pertama).', false);
+        }
+      }
+      const checks = [
+        ['antilink', () => {
+          const c = guardCfg(groupJid, 'antilink');
+          return c.all ? LINK_ALL.test(text) : LINK_WA.test(text);
+        }, 'link dilarang di grup ini.'],
+        ['antiphishing', () => PHISH.test(text), 'link mencurigakan/phishing dilarang.'],
+        ['antipromo', () => PROMO.test(text), 'promosi/jualan dilarang di grup ini.'],
+        ['antitoxic', () => TOXIC.some((w) => new RegExp('\\b' + w + '\\b', 'i').test(text)), 'kata kasar dilarang di grup ini.'],
+        ['antitag', () => (ci.mentionedJid || []).length + (ci.groupMentions || []).length >= 5, 'tag massal dilarang.'],
+        ['antisticker', () => !!m.stickerMessage, 'stiker dilarang di grup ini.'],
+        ['antimedia', () => !!(m.imageMessage || m.videoMessage || m.documentMessage || m.audioMessage), 'media dilarang di grup ini.'],
+        ['antiforward', () => !!(ci.isForwarded || ci.forwardingScore > 0), 'pesan diteruskan dilarang.'],
+        ['antikontak', () => !!(m.contactMessage || m.contactsArrayMessage), 'kirim kontak dilarang.'],
+      ];
+      for (const [name, test, reason] of checks) {
+        const c = guardCfg(groupJid, name);
+        if (c.on && test()) return punish(sock, groupJid, msg, sender, reason, c.kick);
+      }
+      // antiflood + antispam (digabung): pesan sama 4x/30dtk atau 7 pesan/10dtk
+      if (guardCfg(groupJid, 'antiflood').on) {
+        const key = groupJid + '|' + sid;
+        const now = Date.now();
+        const list = (floodLog.get(key) || []).filter((x) => now - x.at < 30000);
+        list.push({ text: text.trim().toLowerCase(), at: now });
+        floodLog.set(key, list);
+        const same = list.filter((x) => x.text && x.text === text.trim().toLowerCase()).length;
+        const rapid = list.filter((x) => now - x.at < 10000).length;
+        if (same >= 4 || rapid >= 7) {
+          floodLog.set(key, []);
+          return punish(sock, groupJid, msg, sender, 'flood/spam dilarang.', guardCfg(groupJid, 'antiflood').kick);
+        }
+      }
+      // slowmode: jeda antar pesan
+      const slow = guardCfg(groupJid, 'slowmode');
+      if (slow.on) {
+        const key = groupJid + '|' + sid;
+        const jeda = (slow.sec || 10) * 1000;
+        const last = slowLog.get(key) || 0;
+        if (Date.now() - last < jeda) {
+          return punish(sock, groupJid, msg, sender, `slowmode aktif, tunggu ${slow.sec || 10} detik antar pesan.`, false);
+        }
+        slowLog.set(key, Date.now());
+      }
+      return false;
+    } catch (err) {
+      console.error('[antiswgc] guard error:', err);
+      return false;
+    }
+  }
+
+  // antidelete + antiedit dari event messages.update
+  async function handleMessagesUpdate(sock, updates) {
+    lastSock = sock;
+    for (const u of updates || []) {
+      try {
+        const key = u.key || {};
+        const groupJid = key.remoteJid;
+        if (!groupJid || !groupJid.endsWith('@g.us')) continue;
+        const upd = u.update || {};
+        const proto = upd.message && upd.message.protocolMessage;
+        const isRevoke = proto && (proto.type === 0 || proto.type === 'REVOKE');
+        const edited = upd.message && upd.message.editedMessage;
+        const stored = msgStore.get(key.id);
+        if (isRevoke && guardCfg(groupJid, 'antidelete').on && stored && !key.fromMe) {
+          const number = jidId(stored.sender);
+          await sock.sendMessage(groupJid, {
+            text: `🗑️ *Antidelete*\n@${number} menghapus pesan:\n"${stored.text}"`,
+            mentions: [stored.sender],
+          }).catch(() => {});
+        }
+        if (edited && guardCfg(groupJid, 'antiedit').on && stored && !key.fromMe) {
+          const baru = msgText({ message: edited.message || {} });
+          const number = jidId(stored.sender);
+          await sock.sendMessage(groupJid, {
+            text: `✏️ *Antiedit*\n@${number} mengedit pesan.\nSebelum: "${stored.text}"\nSesudah: "${baru}"`,
+            mentions: [stored.sender],
+          }).catch(() => {});
+          if (baru) stored.text = baru;
+        }
+      } catch {}
+    }
+  }
+
+  // welcome/goodbye/intro/captcha/antiadd/antikudeta/antibot
+  async function handleParticipants(sock, ev) {
+    lastSock = sock;
+    try {
+      const groupJid = ev && ev.id;
+      if (!groupJid || !groupJid.endsWith('@g.us')) return;
+      const g = groupData(groupJid);
+      const e = g.extra;
+      const author = ev.author || '';
+      const authorIsOwner = owners.includes(jidId(author));
+      for (const p of ev.participants || []) {
+        const jid = typeof p === 'string' ? p : (p.id || p.phoneNumber || p.lid);
+        if (!jid) continue;
+        const num = jidId(jid);
+        if (ev.action === 'add') {
+          e.joinedAt[num] = Date.now(); saveData(data);
+          // antiadd: yang nambah bukan admin/owner
+          if (guardCfg(groupJid, 'antiadd').on && author && !authorIsOwner) {
+            const a = await senderIsAdmin(sock, groupJid, author, null);
+            if (!a.isAdmin && a.botAdmin) {
+              await sock.groupParticipantsUpdate(groupJid, [jid], 'remove').catch(() => {});
+              await sock.sendMessage(groupJid, {
+                text: `🚫 @${num} dikeluarkan: member biasa dilarang menambah orang (antiadd).`,
+                mentions: [jid],
+              }).catch(() => {});
+              continue;
+            }
+          }
+          if (guardCfg(groupJid, 'antibot').on && p && (p.bot || p.isBot)) {
+            await sock.groupParticipantsUpdate(groupJid, [jid], 'remove').catch(() => {});
+            await sock.sendMessage(groupJid, { text: `🤖 Bot lain @${num} dikeluarkan (antibot).`, mentions: [jid] }).catch(() => {});
+            continue;
+          }
+          if (guardCfg(groupJid, 'captcha').on) {
+            const a = 2 + Math.floor(Math.random() * 8);
+            const b = 2 + Math.floor(Math.random() * 8);
+            captchaWait.set(groupJid + '|' + num, a + b);
+            await sock.sendMessage(groupJid, {
+              text: `🔐 Halo @${num}, verifikasi dulu ya: berapa ${a} + ${b}? Jawab angkanya saja di grup. Pesan lain akan dihapus sampai benar.`,
+              mentions: [jid],
+            }).catch(() => {});
+          }
+          if (guardCfg(groupJid, 'welcome').on) {
+            const tpl = e.welcomeText || 'Selamat datang @user di grup ini! Baca aturan dengan .rules ya.';
+            await sock.sendMessage(groupJid, { text: '👋 ' + tpl.replace(/@user/g, '@' + num), mentions: [jid] }).catch(() => {});
+          }
+          if (guardCfg(groupJid, 'intro').on) {
+            const tpl = e.introText || 'Perkenalan dulu ya:\nNama:\nUmur:\nAsal:\nHobi:';
+            await sock.sendMessage(groupJid, { text: `📝 @${num}\n${tpl}`, mentions: [jid] }).catch(() => {});
+          }
+        }
+        if (ev.action === 'remove' && guardCfg(groupJid, 'goodbye').on) {
+          const tpl = e.goodbyeText || '@user keluar dari grup. Sampai jumpa!';
+          await sock.sendMessage(groupJid, { text: '👋 ' + tpl.replace(/@user/g, '@' + num), mentions: [jid] }).catch(() => {});
+        }
+        // antikudeta (termasuk antipromote): promosi/demosi oleh bukan owner dibatalkan
+        if ((ev.action === 'promote' || ev.action === 'demote') && guardCfg(groupJid, 'antikudeta').on && author && !authorIsOwner) {
+          const a = await senderIsAdmin(sock, groupJid, author, null);
+          if (a.botAdmin) {
+            const balik = ev.action === 'promote' ? 'demote' : 'promote';
+            await sock.groupParticipantsUpdate(groupJid, [jid], balik).catch(() => {});
+            await sock.sendMessage(groupJid, {
+              text: `🛡️ Antikudeta: ${ev.action === 'promote' ? 'pengangkatan admin' : 'pencopotan admin'} @${num} dibatalkan.`,
+              mentions: [jid],
+            }).catch(() => {});
+          }
+        }
+      }
+    } catch (err) {
+      console.error('[antiswgc] participants error:', err);
+    }
+  }
+
+  // jadwal grup + ultah: dicek tiap 30 detik
+  setInterval(async () => {
+    if (!lastSock) return;
+    const now = new Date();
+    const hhmm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+    const today = now.toISOString().slice(0, 10);
+    const tgl = String(now.getDate()).padStart(2, '0') + '-' + String(now.getMonth() + 1).padStart(2, '0');
+    for (const groupJid of Object.keys(data)) {
+      if (!groupJid.endsWith('@g.us')) continue;
+      const e = groupData(groupJid).extra;
+      for (const s of e.schedules) {
+        const key = groupJid + '|jadwal|' + s.time + '|' + today;
+        if (s.time === hhmm && !firedToday.has(key)) {
+          firedToday.add(key);
+          await lastSock.sendMessage(groupJid, { text: '⏰ ' + s.text }).catch(() => {});
+        }
+      }
+      for (const [num, birth] of Object.entries(e.birthdays)) {
+        const key = groupJid + '|ultah|' + num + '|' + today;
+        if (birth === tgl && !firedToday.has(key)) {
+          firedToday.add(key);
+          await lastSock.sendMessage(groupJid, {
+            text: `🎂 Selamat ulang tahun @${num}! Semoga panjang umur dan sehat selalu.`,
+            mentions: [num + '@s.whatsapp.net'],
+          }).catch(() => {});
+        }
+      }
+    }
+  }, 30000).unref?.();
+
+  // Perintah guard + admin grup. Return true kalau perintah ini jalan.
+  async function handleGuardCommand(sock, msg, text) {
+    lastSock = sock;
+    const raw = String(text || '').trim();
+    const m = /^[.!#/](\w+)(?:\s+([\s\S]+))?$/.exec(raw);
+    if (!m) return false;
+    const cmd = m[1].toLowerCase();
+    const arg = (m[2] || '').trim();
+    const groupJid = msg.key && msg.key.remoteJid;
+    const inGroup = groupJid && groupJid.endsWith('@g.us');
+    const sender = msg.key.participant || msg.key.participantAlt;
+    const isOwner = msg.key.fromMe || owners.includes(jidId(sender)) || owners.includes(jidId(msg.key.participantAlt));
+    const reply = (t, mentions) => sock.sendMessage(groupJid, { text: t, ...(mentions ? { mentions } : {}) }, { quoted: msg }).catch(() => {});
+
+    const ALIAS = { antispam: 'antiflood', antipromote: 'antikudeta', antitagsw: null, antilongtext: null };
+    const feature = ALIAS[cmd] === undefined ? cmd : ALIAS[cmd];
+    const ADMIN_CMDS = ['kick', 'add', 'promote', 'demote', 'hidetag', 'tagall', 'mute', 'unmute',
+      'warn', 'unwarn', 'listwarn', 'resetwarn', 'votekick', 'opengc', 'closegc', 'link', 'resetlink',
+      'setnamegc', 'setdescgc', 'setppgc', 'delete', 'pinpesan', 'setrules', 'setwelcome', 'setgoodbye',
+      'setintro', 'jadwalgc', 'absen', 'note', 'poll'];
+    const isFeature = GUARD_FEATURES.includes(feature);
+    const KNOWN = isFeature || ADMIN_CMDS.includes(cmd) ||
+      ['rules', 'infogc', 'listadmin', 'listonline', 'listinaktif', 'totalchat', 'rankgrup',
+       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur'].includes(cmd);
+    if (!KNOWN) return false;
+    if (!inGroup) { await reply('Perintah ini khusus di dalam grup.'); return true; }
+
+    const g = groupData(groupJid);
+    const e = g.extra;
+    const { isAdmin, botAdmin, metadata, participants } = await senderIsAdmin(sock, groupJid, sender, msg.key.participantAlt);
+    const canAdmin = isOwner || isAdmin;
+    const needAdmin = async () => {
+      if (canAdmin) return true;
+      await reply('Perintah ini khusus admin grup.');
+      return false;
+    };
+    const targetJids = () => {
+      const ci = ctxInfo(msg);
+      const list = [...(ci.mentionedJid || [])];
+      if (ci.participant) list.push(ci.participant);
+      const num = arg.replace(/\D/g, '');
+      if (!list.length && num.length >= 9) list.push((num.startsWith('0') ? '62' + num.slice(1) : num) + '@s.whatsapp.net');
+      return [...new Set(list)];
+    };
+
+    if (cmd === 'guard' || cmd === 'fitur') {
+      const lines = GUARD_FEATURES.map((f) => {
+        const c = guardCfg(groupJid, f);
+        return `${c.on ? '✅' : '❌'} .${f}${c.on && c.kick ? ' (kick)' : ''}`;
+      });
+      await reply('*Fitur Guard Grup*\n\n' + lines.join('\n') +
+        '\n\nNyalakan: *.antilink on* · matikan: *.antilink off*\nMode kick: *.antilink kick* · hapus saja: *.antilink hapus*\nAdmin: .kick .add .promote .demote .hidetag .tagall .mute .warn .votekick .opengc .closegc .link .delete .pinpesan .poll');
+      return true;
+    }
+
+    if (isFeature) {
+      if (!(await needAdmin())) return true;
+      const sub = arg.toLowerCase();
+      if (feature === 'antilink' && (sub === 'semua' || sub === 'wa')) {
+        setGuard(groupJid, feature, { on: true, all: sub === 'semua' });
+        await reply(`🔗 Antilink aktif, memblokir ${sub === 'semua' ? 'semua link' : 'link grup WA saja'}.`);
+        return true;
+      }
+      if (feature === 'slowmode' && /^\d+$/.test(sub)) {
+        setGuard(groupJid, feature, { on: true, sec: Math.min(300, Math.max(1, Number(sub))) });
+        await reply(`🐌 Slowmode aktif, jeda ${guardCfg(groupJid, feature).sec} detik antar pesan.`);
+        return true;
+      }
+      if (sub === 'on') setGuard(groupJid, feature, { on: true });
+      else if (sub === 'off') setGuard(groupJid, feature, { on: false });
+      else if (sub === 'kick') setGuard(groupJid, feature, { on: true, kick: true });
+      else if (sub === 'hapus') setGuard(groupJid, feature, { on: true, kick: false });
+      const c = guardCfg(groupJid, feature);
+      await reply(c.on
+        ? `✅ *${feature} aktif*${c.kick ? ' (hapus + kick)' : ' (hapus saja)'} di grup ini.`
+        : `❌ *${feature} nonaktif* di grup ini. Nyalakan: *.${feature} on*`);
+      return true;
+    }
+
+    switch (cmd) {
+      case 'rules':
+        await reply(e.rules ? '📜 *Aturan Grup*\n' + e.rules : 'Aturan grup belum diatur. Admin: *.setrules <teks>*');
+        return true;
+      case 'setrules': case 'setwelcome': case 'setgoodbye': case 'setintro': {
+        if (!(await needAdmin())) return true;
+        if (!arg) { await reply(`Format: *.${cmd} <teks>*`); return true; }
+        const field = { setrules: 'rules', setwelcome: 'welcomeText', setgoodbye: 'goodbyeText', setintro: 'introText' }[cmd];
+        e[field] = arg; saveData(data);
+        await reply('✅ Tersimpan.');
+        return true;
+      }
+      case 'infogc': {
+        const admins = participants.filter((p) => p.admin).length;
+        await reply(`ℹ️ *${(metadata && metadata.subject) || 'Grup'}*\nMember: ${participants.length}\nAdmin: ${admins}\nDibuat: ${metadata && metadata.creation ? new Date(metadata.creation * 1000).toLocaleDateString('id-ID') : '-'}\nDeskripsi: ${(metadata && metadata.desc) || '-'}`);
+        return true;
+      }
+      case 'listadmin': {
+        const admins = participants.filter((p) => p.admin);
+        await reply('👑 *Admin Grup*\n' + admins.map((p) => '@' + jidId(p.phoneNumber || p.id)).join('\n'),
+          admins.map((p) => p.phoneNumber || p.id));
+        return true;
+      }
+      case 'listonline':
+        await reply('Status online member tidak bisa dibaca bot dari WhatsApp. Pakai *.listinaktif* buat lihat yang lama tidak chat.');
+        return true;
+      case 'listinaktif': {
+        const lama = participants
+          .map((p) => ({ num: jidId(p.phoneNumber || p.id), last: e.lastChat[jidId(p.phoneNumber || p.id)] || 0 }))
+          .sort((a, b) => a.last - b.last).slice(0, 15);
+        await reply('😴 *Paling Lama Tidak Chat*\n' + lama.map((x) => `@${x.num} — ${x.last ? new Date(x.last).toLocaleDateString('id-ID') : 'belum pernah tercatat'}`).join('\n'),
+          lama.map((x) => x.num + '@s.whatsapp.net'));
+        return true;
+      }
+      case 'totalchat': case 'rankgrup': {
+        const top = Object.entries(e.chatCount).sort((a, b) => b[1] - a[1]).slice(0, 10);
+        await reply(top.length
+          ? '🏆 *Paling Aktif Chat*\n' + top.map(([num, n], i) => `${i + 1}. @${num} — ${n} pesan`).join('\n')
+          : 'Belum ada data chat tercatat.',
+          top.map(([num]) => num + '@s.whatsapp.net'));
+        return true;
+      }
+      case 'afk': {
+        const sid = jidId(msg.key.participantAlt) || jidId(sender);
+        e.afk[sid] = { reason: arg, at: Date.now() }; saveData(data);
+        await reply(`💤 @${sid} sekarang AFK${arg ? ': ' + arg : ''}.`, [sender]);
+        return true;
+      }
+      case 'ultah': {
+        const sid = jidId(msg.key.participantAlt) || jidId(sender);
+        if (!arg) {
+          const list = Object.entries(e.birthdays);
+          await reply(list.length ? '🎂 *Ulang Tahun Member*\n' + list.map(([n, d]) => `@${n} — ${d}`).join('\n') : 'Belum ada data ultah. Daftar: *.ultah 17-08* (tanggal-bulan)',
+            list.map(([n]) => n + '@s.whatsapp.net'));
+          return true;
+        }
+        if (!/^\d{2}-\d{2}$/.test(arg)) { await reply('Format: *.ultah 17-08* (tanggal-bulan)'); return true; }
+        e.birthdays[sid] = arg; saveData(data);
+        await reply(`🎂 Ultah @${sid} dicatat: ${arg}. Bot akan mengucapkan di hari itu.`, [sender]);
+        return true;
+      }
+      case 'note': {
+        const [sub, ...rest] = arg.split(/\s+/);
+        if (sub === 'add' && rest.length >= 2) {
+          if (!(await needAdmin())) return true;
+          e.notes[rest[0].toLowerCase()] = rest.slice(1).join(' '); saveData(data);
+          await reply(`📝 Catatan *${rest[0]}* tersimpan. Lihat: *.note ${rest[0]}*`);
+        } else if (sub === 'del' && rest[0]) {
+          if (!(await needAdmin())) return true;
+          delete e.notes[rest[0].toLowerCase()]; saveData(data);
+          await reply('📝 Catatan dihapus.');
+        } else if (sub && e.notes[sub.toLowerCase()]) {
+          await reply(`📝 *${sub}*\n${e.notes[sub.toLowerCase()]}`);
+        } else {
+          const keys = Object.keys(e.notes);
+          await reply(keys.length ? '📝 *Catatan Grup*\n' + keys.map((k) => '• ' + k).join('\n') + '\nLihat: *.note <nama>*' : 'Belum ada catatan. Admin: *.note add <nama> <isi>*');
+        }
+        return true;
+      }
+      case 'jadwalgc': {
+        if (!(await needAdmin())) return true;
+        const jm = /^(\d{2}:\d{2})\s+([\s\S]+)$/.exec(arg);
+        if (arg === 'list') {
+          await reply(e.schedules.length ? '⏰ *Jadwal Grup*\n' + e.schedules.map((s, i) => `${i + 1}. ${s.time} — ${s.text}`).join('\n') : 'Belum ada jadwal.');
+        } else if (arg === 'clear') {
+          e.schedules = []; saveData(data); await reply('⏰ Semua jadwal dihapus.');
+        } else if (jm) {
+          e.schedules.push({ time: jm[1], text: jm[2] }); saveData(data);
+          await reply(`⏰ Jadwal tersimpan: tiap ${jm[1]} bot kirim "${jm[2]}".`);
+        } else await reply('Format: *.jadwalgc 19:00 <teks>* · lihat: *.jadwalgc list* · hapus: *.jadwalgc clear*');
+        return true;
+      }
+      case 'absen': {
+        if (!(await needAdmin())) return true;
+        e.absen = { judul: arg || 'Absensi', hadir: [], at: Date.now() }; saveData(data);
+        await reply(`📋 *Absen: ${e.absen.judul}*\nKetik *.hadir* buat absen. Lihat daftar: *.listabsen*`);
+        return true;
+      }
+      case 'hadir': {
+        if (!e.absen) { await reply('Belum ada absen dibuka. Admin: *.absen <judul>*'); return true; }
+        const sid = jidId(msg.key.participantAlt) || jidId(sender);
+        if (!e.absen.hadir.includes(sid)) { e.absen.hadir.push(sid); saveData(data); }
+        await reply(`✅ @${sid} tercatat hadir (${e.absen.hadir.length} orang).`, [sender]);
+        return true;
+      }
+      case 'listabsen': {
+        if (!e.absen) { await reply('Belum ada absen.'); return true; }
+        await reply(`📋 *Absen: ${e.absen.judul}* (${e.absen.hadir.length} hadir)\n` +
+          e.absen.hadir.map((n, i) => `${i + 1}. @${n}`).join('\n'),
+          e.absen.hadir.map((n) => n + '@s.whatsapp.net'));
+        return true;
+      }
+      case 'poll': {
+        if (!(await needAdmin())) return true;
+        const parts = arg.split('|').map((s) => s.trim()).filter(Boolean);
+        if (parts.length < 3) { await reply('Format: *.poll Pertanyaan? | Pilihan 1 | Pilihan 2*'); return true; }
+        await sock.sendMessage(groupJid, {
+          poll: { name: parts[0], values: parts.slice(1), selectableCount: 1 },
+        }).catch(async () => reply('Gagal membuat polling.'));
+        return true;
+      }
+    }
+
+    if (ADMIN_CMDS.includes(cmd)) {
+      if (!(await needAdmin())) return true;
+      if (!botAdmin && !['hidetag', 'tagall', 'link'].includes(cmd)) {
+        await reply('Bot harus jadi admin grup dulu untuk perintah ini.');
+        return true;
+      }
+      const targets = targetJids();
+      switch (cmd) {
+        case 'kick': case 'promote': case 'demote': {
+          if (!targets.length) { await reply(`Format: *.${cmd} @member* atau reply pesan member.`); return true; }
+          const action = cmd === 'kick' ? 'remove' : cmd;
+          await sock.groupParticipantsUpdate(groupJid, targets, action)
+            .then(() => reply(`✅ Berhasil: ${cmd} ${targets.map((t) => '@' + jidId(t)).join(' ')}`, targets))
+            .catch((err) => reply('❌ Gagal: ' + err.message));
+          return true;
+        }
+        case 'add': {
+          if (!targets.length) { await reply('Format: *.add 6281234567890*'); return true; }
+          await sock.groupParticipantsUpdate(groupJid, targets, 'add')
+            .then(() => reply('✅ Member ditambahkan.'))
+            .catch((err) => reply('❌ Gagal tambah (mungkin privasi nomornya): ' + err.message));
+          return true;
+        }
+        case 'hidetag': {
+          const all = participants.map((p) => p.phoneNumber || p.id);
+          await sock.sendMessage(groupJid, { text: arg || '📣', mentions: all }).catch(() => {});
+          return true;
+        }
+        case 'tagall': {
+          const all = participants.map((p) => p.phoneNumber || p.id);
+          await sock.sendMessage(groupJid, {
+            text: (arg ? arg + '\n\n' : '📣 *Tag Semua*\n') + all.map((j) => '@' + jidId(j)).join(' '),
+            mentions: all,
+          }).catch(() => {});
+          return true;
+        }
+        case 'mute': case 'unmute': {
+          if (!targets.length) { await reply(`Format: *.${cmd} @member*`); return true; }
+          for (const t of targets) {
+            const num = jidId(t);
+            if (cmd === 'mute' && !e.mutes.includes(num)) e.mutes.push(num);
+            if (cmd === 'unmute') e.mutes = e.mutes.filter((x) => x !== num);
+          }
+          saveData(data);
+          await reply(cmd === 'mute' ? '🔇 Member dibisukan, pesannya akan dihapus bot.' : '🔊 Bisuan dicabut.');
+          return true;
+        }
+        case 'warn': case 'unwarn': {
+          if (!targets.length) { await reply(`Format: *.${cmd} @member*`); return true; }
+          for (const t of targets) {
+            const num = jidId(t);
+            e.warns[num] = Math.max(0, (e.warns[num] || 0) + (cmd === 'warn' ? 1 : -1));
+            if (cmd === 'warn' && e.warns[num] >= 3) {
+              await sock.groupParticipantsUpdate(groupJid, [t], 'remove').catch(() => {});
+              e.warns[num] = 0;
+              await reply(`🚫 @${num} dikeluarkan: peringatan sudah 3x.`, [t]);
+            } else {
+              await reply(`⚠️ @${num} peringatan: ${e.warns[num]}/3`, [t]);
+            }
+          }
+          saveData(data);
+          return true;
+        }
+        case 'listwarn': {
+          const list = Object.entries(e.warns).filter(([, n]) => n > 0);
+          await reply(list.length ? '⚠️ *Daftar Peringatan*\n' + list.map(([n, c]) => `@${n} — ${c}/3`).join('\n') : 'Tidak ada member berperingatan.',
+            list.map(([n]) => n + '@s.whatsapp.net'));
+          return true;
+        }
+        case 'resetwarn':
+          e.warns = {}; saveData(data); await reply('⚠️ Semua peringatan direset.');
+          return true;
+        case 'votekick': {
+          if (!targets.length) { await reply('Format: *.votekick @member*'); return true; }
+          e.vote = { target: targets[0], yes: [], no: [], at: Date.now() }; saveData(data);
+          await reply(`🗳️ *Votekick @${jidId(targets[0])}*\nKetik *.vote yes* untuk setuju kick, *.vote no* untuk menolak. 5 yes = dikeluarkan.`, targets);
+          return true;
+        }
+        case 'opengc': case 'closegc': {
+          await sock.groupSettingUpdate(groupJid, cmd === 'closegc' ? 'announcement' : 'not_announcement')
+            .then(() => reply(cmd === 'closegc' ? '🔒 Grup ditutup, hanya admin bisa chat.' : '🔓 Grup dibuka, semua bisa chat.'))
+            .catch((err) => reply('❌ Gagal: ' + err.message));
+          return true;
+        }
+        case 'link': {
+          const code = await sock.groupInviteCode(groupJid).catch(() => null);
+          await reply(code ? '🔗 https://chat.whatsapp.com/' + code : 'Gagal ambil link, bot harus admin.');
+          return true;
+        }
+        case 'resetlink': {
+          const code = await sock.groupRevokeInvite(groupJid).catch(() => null);
+          await reply(code ? '🔗 Link baru: https://chat.whatsapp.com/' + code : 'Gagal reset link.');
+          return true;
+        }
+        case 'setnamegc':
+          if (!arg) { await reply('Format: *.setnamegc <nama baru>*'); return true; }
+          await sock.groupUpdateSubject(groupJid, arg).then(() => reply('✅ Nama grup diubah.')).catch((err) => reply('❌ ' + err.message));
+          return true;
+        case 'setdescgc':
+          if (!arg) { await reply('Format: *.setdescgc <deskripsi>*'); return true; }
+          await sock.groupUpdateDescription(groupJid, arg).then(() => reply('✅ Deskripsi grup diubah.')).catch((err) => reply('❌ ' + err.message));
+          return true;
+        case 'setppgc': {
+          const ci = ctxInfo(msg);
+          if (!ci.quotedMessage || !ci.quotedMessage.imageMessage) { await reply('Reply foto dengan *.setppgc*'); return true; }
+          try {
+            const buf = await sock.downloadMediaMessage(
+              { key: { remoteJid: groupJid, id: ci.stanzaId, participant: ci.participant }, message: ci.quotedMessage },
+              'buffer', {}
+            );
+            await sock.updateProfilePicture(groupJid, buf);
+            await reply('✅ Foto grup diubah.');
+          } catch (err) { await reply('❌ Gagal ubah foto grup: ' + err.message); }
+          return true;
+        }
+        case 'delete': {
+          const ci = ctxInfo(msg);
+          if (!ci.stanzaId) { await reply('Reply pesan member dengan *.delete*'); return true; }
+          await sock.sendMessage(groupJid, {
+            delete: { remoteJid: groupJid, id: ci.stanzaId, participant: ci.participant, fromMe: false },
+          }).then(() => reply('🗑️ Pesan dihapus.')).catch((err) => reply('❌ ' + err.message));
+          return true;
+        }
+        case 'pinpesan': {
+          const ci = ctxInfo(msg);
+          if (!ci.stanzaId) { await reply('Reply pesan dengan *.pinpesan*'); return true; }
+          await sock.sendMessage(groupJid, {
+            pin: { remoteJid: groupJid, id: ci.stanzaId, participant: ci.participant, fromMe: false },
+            type: 1, time: 604800,
+          }).then(() => reply('📌 Pesan disematkan 7 hari.')).catch((err) => reply('❌ Gagal pin: ' + err.message));
+          return true;
+        }
+      }
+    }
+    if (cmd === 'vote') {
+      if (!e.vote) { await reply('Tidak ada votekick berjalan.'); return true; }
+      const sid = jidId(msg.key.participantAlt) || jidId(sender);
+      const yes = /^yes|ya|setuju/i.test(arg);
+      e.vote.yes = e.vote.yes.filter((x) => x !== sid);
+      e.vote.no = e.vote.no.filter((x) => x !== sid);
+      (yes ? e.vote.yes : e.vote.no).push(sid);
+      saveData(data);
+      await reply(`🗳️ Votekick @${jidId(e.vote.target)}: yes ${e.vote.yes.length} · no ${e.vote.no.length}`, [e.vote.target]);
+      if (e.vote.yes.length >= 5) {
+        await sock.groupParticipantsUpdate(groupJid, [e.vote.target], 'remove').catch(() => {});
+        await reply(`🚫 @${jidId(e.vote.target)} dikeluarkan hasil votekick.`, [e.vote.target]);
+        e.vote = null; saveData(data);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  return { handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard };
 }
 
 module.exports = { createAntiSwgc, isGroupStatusMessage, bugReason };

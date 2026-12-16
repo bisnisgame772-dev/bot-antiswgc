@@ -19,6 +19,23 @@ Bawaan aktif, mode hapus saja. Atur dengan `.antibug on/off/status`,
 `.antibug hapus`, atau `.antibug kick`. Admin/owner bebas.
 Semua jalan di server pemilik bot, tanpa server pihak lain.
 
+## Guard grup
+
+Ketik `.guard` di grup untuk daftar lengkap. Fitur anti (bawaan mati,
+admin menyalakan per grup): antilink, antiflood (+antispam), antitag,
+antisticker, antimedia, antidelete, antiedit, antiforward, antikontak,
+antitoxic, antipromo, antiphishing, antiadd, antikudeta (+antipromote),
+antibot, slowmode, welcome, goodbye, intro, captcha, newbie.
+Contoh: `.antilink on`, `.antilink semua`, `.antilink kick`, `.slowmode 10`.
+Yang cara kerjanya sama tidak didobelkan: antitagsw = antiswgc,
+antilongtext = antibug.
+
+Admin grup: `.kick .add .promote .demote .hidetag .tagall .mute .unmute
+.warn .listwarn .votekick .opengc .closegc .link .resetlink .setnamegc
+.setdescgc .setppgc .delete .pinpesan .poll .absen .jadwalgc .note`.
+Semua member: `.rules .infogc .listadmin .listinaktif .totalchat .afk
+.ultah .hadir .vote`.
+
 ## Update tanpa restart
 
 - Ketik `.update` (khusus owner): bot mengambil `antiswgc.cjs`
