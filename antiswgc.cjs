@@ -1159,28 +1159,22 @@ function createAntiSwgc(options = {}) {
         const sapa = jam < 11 ? 'Selamat Pagi ☀️' : jam < 15 ? 'Selamat Siang ☀️' : jam < 19 ? 'Selamat Sore 🌤️' : 'Selamat Malam 🌙';
         judul = 'Pilih';
         isi =
-          'MENU — Bot AntiSWGC\n\n' +
-          '╭┄┄┄┄┄┄┄┄┄┄┄┄┄╮\n' +
-          '┊ ──── ≼ INFO BOT ≽ ────\n' +
-          '┊ ╭┄┄┄┄┄┄┄┄┄┄┄╮\n' +
-          '┊ ┊ 𐙚˙⋆.˚ ᡣ𐭩 Name : AntiSWGC\n' +
-          '┊ ┊ 𐙚˙⋆.˚ ᡣ𐭩 Prefix : .\n' +
-          '┊ ┊ 𐙚˙⋆.˚ ᡣ𐭩 Versi : 1.0\n' +
-          '┊ ┊ 𐙚˙⋆.˚ ᡣ𐭩 Mode : Grup\n' +
-          '┊ ┊ 𐙚˙⋆.˚ ᡣ𐭩 Uptime : ' + uptime + '\n' +
-          '┊ ┊ 𐙚˙⋆.˚ ᡣ𐭩 Command : 60+\n' +
-          '┊ ╰┄┄┄┄┄┄┄┄┄┄┄╯\n' +
-          '╰┄┄┄┄┄┄┄┄┄┄┄┄┄╯\n' +
-          '╭┄┄┄┄┄┄┄┄┄┄┄┄┄╮\n' +
-          '┊ ──── ≼ INFO USER ≽ ────\n' +
-          '┊ ╭┄┄┄┄┄┄┄┄┄┄┄╮\n' +
-          '┊ ┊ 𐙚˙⋆.˚ ᡣ𐭩 Name : ' + namaUser + '\n' +
-          '┊ ┊ 𐙚˙⋆.˚ ᡣ𐭩 Status : ' + statusUser + '\n' +
-          '┊ ╰┄┄┄┄┄┄┄┄┄┄┄╯\n' +
-          '╰┄┄┄┄┄┄┄┄┄┄┄┄┄╯\n' +
-          '┊ ╭─ • ⌫ CMD CATEGORY\n' +
-          MENU_CATS.map((c) => '┊ ┊ ✎ ' + c.title.replace(/^\S+\s/, '').toLowerCase() + (c.features.length ? ' (' + c.features.length + ')' : '')).join('\n') + '\n' +
-          '┊ ╰─────────────────\n\n' +
+          '*BOT ANTISWGC*\n\n' +
+          '╭───────⬡「 INFO BOT 」\n' +
+          '│ ✦ NAMA    : *AntiSWGC*\n' +
+          '│ ✦ VERSI   : 1.0\n' +
+          '│ ✦ FITUR   : 60+\n' +
+          '│ ✦ MODE    : GRUP\n' +
+          '│ ✦ PREFIX  : ```[.]```\n' +
+          '│ ✦ RUNTIME : ' + uptime + '\n' +
+          '╰───────────⬡\n\n' +
+          '╭───────⬡「 INFO USER 」\n' +
+          '│ ✦ NAMA    : ```' + namaUser + '```\n' +
+          '│ ✦ STATUS  : ' + statusUser.toUpperCase() + '\n' +
+          '╰───────────⬡\n\n' +
+          '╭───────⬡「 CMD CATEGORY 」\n' +
+          MENU_CATS.map((c) => '│ ✎ ' + c.title.replace(/^\S+\s/, '').toUpperCase() + (c.features.length ? ' (' + c.features.length + ')' : '')).join('\n') + '\n' +
+          '╰───────────⬡\n\n' +
           'Tekan *Pilih* di bawah untuk membuka kategori 👇';
         isi = isi.split('\n').map((baris) => baris.startsWith('Tekan') ? baris : sc(baris)).join('\n');
         sections = [{ title: '📋 PILIH KATEGORI', rows: MENU_CATS.map((c) =>
