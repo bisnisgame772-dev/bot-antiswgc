@@ -1041,25 +1041,26 @@ function createAntiSwgc(options = {}) {
           if (cek && cek.isAdmin) statusUser = 'Admin Grup';
         }
         judul = '☰ Menu';
+        const jam = new Date().getHours();
+        const sapa = jam < 11 ? 'Selamat Pagi ☀️' : jam < 15 ? 'Selamat Siang ☀️' : jam < 19 ? 'Selamat Sore 🌤️' : 'Selamat Malam 🌙';
+        judul = 'Pilih';
         isi =
-          '╭━━━━━━━━━━━━━━━━━━╮\n' +
-          '┃   *BOT ANTISWGC*   ┃\n' +
-          '┃  Penjaga Grup WA   ┃\n' +
-          '╰━━━━━━━━━━━━━━━━━━╯\n\n' +
-          '┌─❖ *INFO BOT*\n' +
-          '│ ✦ Nama     : Bot AntiSWGC\n' +
-          '│ ✦ Prefix   : . (titik)\n' +
-          '│ ✦ Mode     : Khusus Grup\n' +
-          '│ ✦ Uptime   : ' + uptime + '\n' +
-          '│ ✦ Command  : 60+ perintah\n' +
+          sapa + ', ' + namaUser + '!\n' +
+          'Aku Bot AntiSWGC, penjaga grup kamu 🛡️\n\n' +
+          '┌─「 🤖 INFO BOT 」\n' +
+          '│ ◦ Nama    : Bot AntiSWGC\n' +
+          '│ ◦ Versi   : 1.0\n' +
+          '│ ◦ Mode    : Khusus Grup\n' +
+          '│ ◦ Prefix  : [ . ]\n' +
+          '│ ◦ Uptime  : ' + uptime + '\n' +
+          '│ ◦ Fitur   : 60+ command\n' +
           '└─────────────────\n\n' +
-          '┌─❖ *INFO USER*\n' +
-          '│ ✦ Nama     : ' + namaUser + '\n' +
-          '│ ✦ Status   : ' + statusUser + '\n' +
+          '┌─「 👤 INFO PENGGUNA 」\n' +
+          '│ ◦ Nama    : ' + namaUser + '\n' +
+          '│ ◦ Status  : ' + statusUser + '\n' +
           '└─────────────────\n\n' +
-          'Silakan ketuk tombol *☰ Menu* di bawah,\n' +
-          'lalu pilih kategori fitur yang dibutuhkan.\n' +
-          '_Fitur diaktifkan manual oleh admin grup._';
+          'Tekan *Pilih* di bawah untuk\n' +
+          'membuka kategori fitur 👇';
         sections = [{ title: '📋 PILIH KATEGORI', rows: MENU_CATS.map((c) =>
           row(c.title, (c.features.length ? c.features.length + ' fitur tersedia' : c.desc), '.menu ' + c.id)) }];
       }
