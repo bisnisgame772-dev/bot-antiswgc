@@ -922,9 +922,9 @@ function createAntiSwgc(options = {}) {
     const isFeature = GUARD_FEATURES.includes(feature);
     const KNOWN = isFeature || ADMIN_CMDS.includes(cmd) ||
       ['rules', 'infogc', 'listadmin', 'listonline', 'listinaktif', 'totalchat', 'rankgrup',
-       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur'].includes(cmd);
+       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping'].includes(cmd);
     if (!KNOWN) return false;
-    if (!inGroup) { await reply('Perintah ini khusus di dalam grup.'); return true; }
+    if (!inGroup && !['menu', 'help', 'ping'].includes(cmd)) { await reply('Perintah ini khusus di dalam grup.'); return true; }
 
     const g = groupData(groupJid);
     const e = g.extra;
@@ -943,6 +943,26 @@ function createAntiSwgc(options = {}) {
       if (!list.length && num.length >= 9) list.push((num.startsWith('0') ? '62' + num.slice(1) : num) + '@s.whatsapp.net');
       return [...new Set(list)];
     };
+
+    if (cmd === 'menu' || cmd === 'help') {
+      await reply(
+        '*Bot AntiSWGC + Guard Grup*\n\n' +
+        '.ping — cek bot hidup\n' +
+        '.antiswgc on/off/status/hapus/kick — anti status grup\n' +
+        '.antibug on/off/status/hapus/kick — anti pesan bug/virtex\n' +
+        '.guard — daftar fitur guard + statusnya\n\n' +
+        '*Anti/guard* (nyalakan: .namafitur on)\n' +
+        'antilink, antiflood, antitag, antisticker, antimedia, antidelete, antiedit, antiforward, antikontak, antitoxic, antipromo, antiphishing, antiadd, antikudeta, antibot, slowmode, welcome, goodbye, intro, captcha, newbie\n\n' +
+        '*Admin grup*\n' +
+        '.kick .add .promote .demote .hidetag .tagall .mute .unmute .warn .listwarn .votekick .opengc .closegc .link .resetlink .setnamegc .setdescgc .setppgc .delete .pinpesan .poll .absen .jadwalgc .note\n\n' +
+        '*Semua member*\n' +
+        '.rules .infogc .listadmin .listinaktif .totalchat .afk .ultah .hadir .vote\n\n' +
+        '.update — update fitur tanpa restart (owner)\n' +
+        'Bot harus jadi admin grup.'
+      );
+      return true;
+    }
+    if (cmd === 'ping') { await reply('Pong! Bot aktif ✅'); return true; }
 
     if (cmd === 'guard' || cmd === 'fitur') {
       const lines = GUARD_FEATURES.map((f) => {
