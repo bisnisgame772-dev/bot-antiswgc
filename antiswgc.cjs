@@ -1100,6 +1100,18 @@ function createAntiSwgc(options = {}) {
       let footerMenu = '';
       let isi = 'Penjaga grup WhatsApp. Pilih kategori dulu, fiturnya diaktifkan manual oleh admin.';
       const cat = MENU_CATS.find((c) => c.id === arg.toLowerCase());
+      if (cat) {
+        const baris = cat.features.length
+          ? cat.features.map((f) => {
+              const on = f === 'antiswgc' ? isEnabled(groupJid) : f === 'antibug' ? bugSetting(groupJid).aktif : guardCfg(groupJid, f).on;
+              return (on ? '✅' : '❌') + ' *.' + f + '* — ' + (on ? 'aktif' : 'nonaktif') + '\n   pakai: .' + f + ' on | .' + f + ' off | .' + f + ' kick | .' + f + ' hapus';
+            }).join('\n')
+          : (cat.id === 'admin'
+              ? '.kick @member\n.add 628xxx\n.promote @member\n.demote @member\n.hidetag <teks>\n.tagall <teks>\n.mute @member\n.warn @member\n.closegc | .opengc\n.link | .resetlink'
+              : '.rules\n.infogc\n.listadmin\n.totalchat\n.listinaktif\n.ultah 17-08\n.afk <alasan>');
+        await reply('*' + cat.title + '*\n\n' + baris + '\n\nKetik .menu untuk kembali ke kategori.');
+        return true;
+      }
       if (cmd === 'fitur' && arg) {
         const f = arg.toLowerCase();
         judul = f.toUpperCase();
