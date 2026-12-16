@@ -701,7 +701,7 @@ function createAntiSwgc(options = {}) {
 
       if (owners.includes(sid) || owners.includes(jidId(sender))) return false;
 
-      const anyOn = GUARD_FEATURES.some((f) => guardCfg(groupJid, f).on) || e.mutes.includes(sid);
+      const anyOn = GUARD_FEATURES.some((f) => guardCfg(groupJid, f).on) || e.mutes.includes(sid) || (e.banchat || []).includes(sid) || (e.banchat || []).includes(jidId(sender));
       // afk: kabari kalau yang di-mention lagi afk
       const mentions = ctxInfo(msg).mentionedJid || [];
       for (const mj of mentions) {
@@ -716,6 +716,10 @@ function createAntiSwgc(options = {}) {
       if (e.afk[sid]) { delete e.afk[sid]; saveData(data); }
       if (!anyOn && !captchaWait.has(groupJid + '|' + sid)) return false;
 
+      if ((e.banchat || []).includes(sid) || (e.banchat || []).includes(jidId(sender))) {
+        try { await sock.sendMessage(groupJid, { delete: msg.key }); } catch {}
+        return true;
+      }
       const { isAdmin, botAdmin } = await senderIsAdmin(sock, groupJid, sender, msg.key.participantAlt);
       if (exemptAdmin && isAdmin) return false;
       if (!botAdmin) return false;
@@ -732,7 +736,7 @@ function createAntiSwgc(options = {}) {
         }
         return punish(sock, groupJid, msg, sender, 'belum lolos verifikasi captcha, jawab dulu soal dari bot.', false);
       }
-      if ((e.banchat || []).includes(sid)) {
+      if ((e.banchat || []).includes(sid) || (e.banchat || []).includes(jidId(sender))) {
         try { await sock.sendMessage(groupJid, { delete: msg.key }); } catch {}
         return true;
       }
