@@ -976,7 +976,28 @@ function createAntiSwgc(options = {}) {
     const KNOWN = isFeature || ADMIN_CMDS.includes(cmd) ||
       ['rules', 'infogc', 'listadmin', 'listonline', 'listinaktif', 'totalchat', 'rankgrup',
        'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist', 'fitur', 'addowner', 'delowner', 'listowner', 'status', 'backup', 'sewa', 'premium', 'broadcast', 'jadwalbuka', 'jadwaltutup', 'tesfitur'].includes(cmd);
-    if (!KNOWN) return false;
+    if (!KNOWN) {
+      const semua = [...GUARD_FEATURES, ...ADMIN_CMDS,
+        'rules','infogc','listadmin','totalchat','afk','ultah','guard','menu','ping','addowner','delowner','listowner','status','backup','sewa','premium','broadcast','jadwalbuka','jadwaltutup','tesfitur','antiswgc','antibug'];
+      const jarak = (a, b) => {
+        const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+        for (let j = 1; j <= b.length; j++) d[0][j] = j;
+        for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+          d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+        return d[a.length][b.length];
+      };
+      const dekat = semua
+        .map((k) => [k, Math.min(jarak(cmd, k), k.includes(cmd) || cmd.includes(k) ? 1 : 99)])
+        .filter(([, n]) => n <= 3)
+        .sort((a, b) => a[1] - b[1])
+        .slice(0, 3)
+        .map(([k]) => '.' + k);
+      if (dekat.length) {
+        await reply('Perintah *.' + cmd + '* tidak ditemukan. Mungkin maksudmu:\n' + dekat.join('\n'));
+        return true;
+      }
+      return false;
+    }
     if (!inGroup && !['menu', 'help', 'ping', 'menulist', 'fitur'].includes(cmd)) { await reply('Perintah ini khusus di dalam grup.'); return true; }
 
     if (['addowner', 'delowner', 'listowner'].includes(cmd)) {
