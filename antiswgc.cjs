@@ -589,11 +589,7 @@ function createAntiSwgc(options = {}) {
 
 
   const MENU_CATS = [
-    { id: 'guard', title: 'Guard Grup', desc: 'Anti status grup, bug, link, spam, dan promosi', features: ['antiswgc', 'antibug', 'antilink', 'antiflood', 'antitag', 'antipromo', 'antiphishing', 'antidelete', 'antiedit', 'antiadd', 'antikudeta', 'antibot', 'newbie'] },
-    { id: 'konten', title: 'Aturan Isi Grup', desc: 'Larang stiker, foto/video, kontak, kata kasar', features: ['antisticker', 'antimedia', 'antiforward', 'antikontak', 'antitoxic', 'slowmode'] },
-    { id: 'sambutan', title: 'Member Baru & Keluar', desc: 'Sambutan, perkenalan, dan verifikasi member', features: ['welcome', 'goodbye', 'intro', 'captcha'] },
-    { id: 'admin', title: 'Khusus Admin Grup', desc: 'Keluarkan member, atur grup, link grup', features: [] },
-    { id: 'member', title: 'Info Grup & Member', desc: 'Aturan grup, member paling aktif, ulang tahun', features: [] },
+    { id: 'grup', title: 'Grup', desc: 'Semua fitur penjaga grup', features: ['antiswgc', 'antibug', 'antilink', 'antiflood', 'antitag', 'antipromo', 'antiphishing', 'antidelete', 'antiedit', 'antiadd', 'antikudeta', 'antibot', 'newbie', 'antiraid', 'antisticker', 'antimedia', 'antiforward', 'antikontak', 'antitoxic', 'slowmode', 'welcome', 'goodbye', 'intro', 'captcha'] },
   ];
   let lastSock = null;
   const startAt = Date.now();
