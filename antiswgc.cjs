@@ -1176,7 +1176,11 @@ function createAntiSwgc(options = {}) {
           MENU_CATS.map((c) => '│ ✎ ' + c.title.replace(/^\S+\s/, '').toUpperCase() + (c.features.length ? ' (' + c.features.length + ')' : '')).join('\n') + '\n' +
           '╰───────────⬡\n\n' +
           'Tekan *Pilih* di bawah untuk membuka kategori 👇';
-        isi = isi.split('\n').map((baris) => baris.startsWith('Tekan') ? baris : sc(baris)).join('\n');
+        isi = isi.split('\n').map((baris) => {
+          if (!baris || baris.startsWith('Tekan') || baris.startsWith('*BOT')) return baris;
+          const teks = sc(baris).replace(/```/g, '');
+          return '`' + teks + '`';
+        }).join('\n');
         sections = [{ title: '📋 PILIH KATEGORI', rows: MENU_CATS.map((c) =>
           row(c.title, (c.features.length ? c.features.length + ' fitur tersedia' : c.desc), '.menu ' + c.id)) }];
       }
