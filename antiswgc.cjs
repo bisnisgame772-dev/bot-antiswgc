@@ -994,7 +994,7 @@ function createAntiSwgc(options = {}) {
     const isFeature = GUARD_FEATURES.includes(feature);
     const KNOWN = isFeature || ADMIN_CMDS.includes(cmd) ||
       ['rules', 'infogc', 'listadmin', 'listonline', 'listinaktif', 'totalchat', 'rankgrup',
-       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist', 'fitur', 'addowner', 'delowner', 'listowner', 'status', 'backup', 'sewa', 'premium', 'broadcast', 'jadwalbuka', 'jadwaltutup', 'tesfitur', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro', 'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat', 'antibangrup'].includes(cmd);
+       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist', 'fitur', 'addowner', 'delowner', 'listowner', 'status', 'backup', 'sewa', 'premium', 'broadcast', 'jadwalbuka', 'jadwaltutup', 'tesfitur', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro', 'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat', 'antibangrup', 'tiktokdl', 'ytmp4', 'ytmp3', 'instagramdl', 'facebookdl', 'spotifydl', 'capcutdl', 'pindl', 'mediafiredl', 'githubdl', 'terabox', 'snackvideodl', 'douyindl', 'threaddl', 'aio', 'dl'].includes(cmd);
     if (!KNOWN) {
       const semua = [...GUARD_FEATURES, ...ADMIN_CMDS,
         'rules','infogc','listadmin','totalchat','afk','ultah','guard','menu','ping','addowner','delowner','listowner','status','backup','sewa','premium','broadcast','jadwalbuka','jadwaltutup','tesfitur','antiswgc','antibug'];
@@ -1408,6 +1408,37 @@ function createAntiSwgc(options = {}) {
       await reply(on
         ? '● Anti ban grup aktif: antiswgc, antibug, antiraid, antiflood, antitag, antilink, antijudol menyala. Bot membatasi kiriman beruntun biar tidak dianggap spam.'
         : '○ Anti ban grup dimatikan.');
+      return true;
+    }
+    if (['tiktokdl','ytmp4','ytmp3','instagramdl','facebookdl','spotifydl','capcutdl','pindl','mediafiredl','githubdl','terabox','snackvideodl','douyindl','threaddl','aio','dl'].includes(cmd)) {
+      const url = (arg.match(/https?:\/\/[^\s]+/) || [])[0];
+      if (!url) { await reply('Format: .' + cmd + ' <link>'); return true; }
+      await reply('Mengunduh, tunggu sebentar...');
+      try {
+        if (/tiktok\.com|douyin\.com/.test(url)) {
+          const res = await fetch('https://www.tikwm.com/api/?url=' + encodeURIComponent(url));
+          const json = await res.json();
+          const video = json && json.data && (json.data.play || json.data.wmplay);
+          if (!video) throw new Error('video tidak ditemukan');
+          await sock.sendMessage(groupJid, { video: { url: video }, caption: (json.data.title || 'TikTok') }, { quoted: msg });
+          return true;
+        }
+        const { execFile } = require('child_process');
+        const out = await new Promise((resolve, reject) => {
+          execFile('yt-dlp', ['-g', '--no-playlist', url], { timeout: 60000 }, (err, stdout) => {
+            if (err) reject(new Error('yt-dlp belum terpasang di panel atau link tidak didukung'));
+            else resolve(stdout.trim().split('\n')[0]);
+          });
+        });
+        if (!out) throw new Error('link unduhan tidak ditemukan');
+        if (cmd === 'ytmp3' || cmd === 'spotifydl') {
+          await sock.sendMessage(groupJid, { audio: { url: out }, mimetype: 'audio/mpeg' }, { quoted: msg });
+        } else {
+          await sock.sendMessage(groupJid, { video: { url: out }, caption: 'Hasil unduhan' }, { quoted: msg });
+        }
+      } catch (err) {
+        await reply('Gagal unduh: ' + err.message);
+      }
       return true;
     }
     switch (cmd) {
