@@ -1,0 +1,229 @@
+import makeWASocket, {
+  useMultiFileAuthState,
+  DisconnectReason,
+  fetchLatestBaileysVersion,
+} from '@whiskeysockets/baileys';
+import { createRequire } from 'module';
+import fs from 'fs';
+import path from 'path';
+import vm from 'vm';
+import { fileURLToPath } from 'url';
+import * as config from './config.js';
+
+const { nomorBot, nomorOwner } = config;
+const updateUrl = config.updateUrl || ''; // config lama tanpa updateUrl tetap jalan
+
+const require = createRequire(import.meta.url);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ANTISWGC_FILE = path.join(__dirname, 'antiswgc.cjs');
+
+// ===== Fitur antiswgc dengan hot-reload =====
+// Kalau file antiswgc.cjs berubah (upload baru / hasil .update),
+// fiturnya langsung dimuat ulang tanpa restart bot.
+let antiSwgc = null;
+
+function muatAntiSwgc() {
+  const resolved = require.resolve('./antiswgc.cjs');
+  delete require.cache[resolved];
+  const { createAntiSwgc } = require('./antiswgc.cjs');
+  antiSwgc = createAntiSwgc({
+    ownerNumbers: nomorOwner,
+    defaultEnabled: true, // semua grup langsung aktif, matikan per grup pakai .antiswgc off
+    defaultMode: 'hapus', // bawaan: status dihapus saja, orangnya TIDAK dikick
+    exemptAdmin: true,
+    notify: true,
+    debug: true,
+  });
+  return antiSwgc;
+}
+
+muatAntiSwgc();
+
+let reloadTimer = null;
+fs.watchFile(ANTISWGC_FILE, { interval: 2000 }, () => {
+  clearTimeout(reloadTimer);
+  reloadTimer = setTimeout(() => {
+    try {
+      muatAntiSwgc();
+      console.log('♻️ Fitur antiswgc diperbarui, bot tidak perlu restart.');
+    } catch (e) {
+      console.error('Gagal memuat ulang antiswgc.cjs, versi lama tetap dipakai:', e.message);
+    }
+  }, 500);
+});
+
+const nomorBotBersih = String(nomorBot).replace(/\D/g, '');
+const ownerBersih = (nomorOwner || []).map((n) => String(n).replace(/\D/g, ''));
+
+function teksPesan(msg) {
+  const m = msg.message || {};
+  return (
+    m.conversation ||
+    m.extendedTextMessage?.text ||
+    m.imageMessage?.caption ||
+    m.videoMessage?.caption ||
+    ''
+  );
+}
+
+function dariOwner(msg) {
+  if (msg.key.fromMe) return true;
+  const pengirim = String(msg.key.participant || msg.key.participantAlt || '')
+    .split('@')[0]
+    .split(':')[0]
+    .replace(/\D/g, '');
+  return ownerBersih.includes(pengirim);
+}
+
+// ===== Perintah .update (khusus owner) =====
+// Ambil antiswgc.cjs terbaru dari updateUrl di config.js, simpan,
+// lalu hot-reload otomatis. Bot tidak restart, tidak pairing ulang.
+async function perintahUpdate(sock, msg) {
+  const jid = msg.key.remoteJid;
+  if (!dariOwner(msg)) {
+    await sock.sendMessage(jid, { text: 'Perintah .update khusus owner bot.' }, { quoted: msg });
+    return;
+  }
+  if (!updateUrl) {
+    await sock.sendMessage(
+      jid,
+      {
+        text:
+          'Link update belum diisi.\n' +
+          'Isi updateUrl di config.js dengan link file antiswgc.cjs terbaru, ' +
+          'atau upload file barunya manual ke panel — bot langsung memuat ulang tanpa restart.',
+      },
+      { quoted: msg }
+    );
+    return;
+  }
+  try {
+    await sock.sendMessage(jid, { text: '⏳ Mengambil update...' }, { quoted: msg });
+    const res = await fetch(updateUrl);
+    if (!res.ok) throw new Error(`server menjawab ${res.status}`);
+    const kode = await res.text();
+    if (!kode.includes('createAntiSwgc') || kode.length < 1000) {
+      throw new Error('file update tidak dikenali, dibatalkan');
+    }
+    new vm.Script(kode); // cek sintaks dulu, jangan sampai bot rusak
+    fs.copyFileSync(ANTISWGC_FILE, ANTISWGC_FILE + '.bak');
+    fs.writeFileSync(ANTISWGC_FILE, kode);
+    // fs.watchFile di atas akan memuat ulang fiturnya otomatis
+    await sock.sendMessage(
+      jid,
+      { text: '✅ Update terpasang. Fitur antiswgc dimuat ulang tanpa restart bot.' },
+      { quoted: msg }
+    );
+  } catch (e) {
+    await sock.sendMessage(jid, { text: `❌ Update gagal: ${e.message}` }, { quoted: msg });
+  }
+}
+
+async function startBot() {
+  if (!nomorBotBersih || nomorBotBersih.includes('x')) {
+    console.log('====================================================');
+    console.log('STOP: edit dulu file config.js');
+    console.log('Isi nomorBot dan nomorOwner dengan nomor aslimu,');
+    console.log('contoh: 6281234567890 lalu restart bot.');
+    console.log('====================================================');
+    return;
+  }
+
+  const { state, saveCreds } = await useMultiFileAuthState('session');
+  const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
+
+  const sock = makeWASocket({
+    version,
+    auth: state,
+    printQRInTerminal: false,
+    browser: ['Bot AntiSWGC', 'Chrome', '1.0.0'],
+    markOnlineOnConnect: false,
+  });
+
+  sock.ev.on('creds.update', saveCreds);
+
+  if (!sock.authState.creds.registered) {
+    setTimeout(async () => {
+      try {
+        const code = await sock.requestPairingCode(nomorBotBersih);
+        console.log('====================================================');
+        console.log('KODE PAIRING BOT:', code);
+        console.log('Di HP nomor bot: WhatsApp > Perangkat Tertaut >');
+        console.log('Tautkan Perangkat > Tautkan dengan nomor telepon,');
+        console.log('lalu masukkan kode di atas.');
+        console.log('JANGAN kasih kode ini ke siapa pun.');
+        console.log('====================================================');
+      } catch (e) {
+        console.error('Gagal minta kode pairing:', e.message);
+        console.error('Cek nomorBot di config.js, lalu restart.');
+      }
+    }, 3000);
+  }
+
+  sock.ev.on('connection.update', (update) => {
+    const { connection, lastDisconnect } = update;
+    if (connection === 'open') {
+      console.log('✅ Bot terhubung ke WhatsApp:', sock.user?.id);
+      console.log('Anti SWGC aktif, mode bawaan: hapus saja (tidak kick).');
+    }
+    if (connection === 'close') {
+      const statusCode = lastDisconnect?.error?.output?.statusCode;
+      console.log('Koneksi putus, kode:', statusCode);
+      if (statusCode === DisconnectReason.loggedOut) {
+        console.log('Bot ke-logout. Hapus folder session di panel, lalu restart dan pairing ulang.');
+      } else {
+        console.log('Mencoba nyambung lagi...');
+        setTimeout(startBot, 3000);
+      }
+    }
+  });
+
+  sock.ev.on('messages.upsert', async (upsert) => {
+    try {
+      const sisa = await antiSwgc.handleUpsert(sock, upsert);
+      for (const msg of sisa) {
+        if (!msg.message) continue; // perintah dari nomor bot sendiri tetap dilayani
+        const teks = teksPesan(msg).trim();
+        if (!teks) continue;
+        const jid = msg.key.remoteJid;
+        if (/^[.!#/.]/.test(teks)) {
+          console.log('Perintah masuk:', teks, '| dari:', msg.key.participant || jid, '| fromMe:', !!msg.key.fromMe);
+        }
+
+        if (/^[.!#/]update$/i.test(teks)) {
+          await perintahUpdate(sock, msg);
+          continue;
+        }
+        if (await antiSwgc.handleCommand(sock, msg, teks)) continue;
+
+        if (/^[.!#/]ping$/i.test(teks)) {
+          await sock.sendMessage(jid, { text: 'Pong! Bot AntiSWGC aktif ✅' }, { quoted: msg });
+        } else if (/^[.!#/]menu$/i.test(teks)) {
+          await sock.sendMessage(
+            jid,
+            {
+              text:
+                '*Bot AntiSWGC*\n\n' +
+                '.ping — cek bot hidup\n' +
+                '.antiswgc on/off/status — atur anti status grup\n' +
+                '.antiswgc hapus — mode hapus saja, tidak kick (bawaan)\n' +
+                '.antiswgc kick — mode hapus + kick\n' +
+                '.swgc <teks> — bot posting status grup (buat tes)\n' +
+                '.update — update fitur tanpa restart (owner)\n\n' +
+                'Member biasa yang posting status grup akan statusnya dihapus. Bot harus jadi admin grup.',
+            },
+            { quoted: msg }
+          );
+        } else if (/^[.!#/]swgc\s+/i.test(teks) && jid.endsWith('@g.us')) {
+          const isi = teks.replace(/^[.!#/]swgc\s+/i, '');
+          await sock.sendMessage(jid, { text: isi }, { groupStatus: true });
+          await sock.sendMessage(jid, { text: 'Status grup terkirim, cek lingkaran di foto profil grup.' }, { quoted: msg });
+        }
+      }
+    } catch (e) {
+      console.error('Error handler:', e);
+    }
+  });
+}
+
+startBot().catch((e) => console.error('Gagal start bot:', e));
