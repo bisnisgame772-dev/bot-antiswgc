@@ -1181,7 +1181,7 @@ function createAntiSwgc(options = {}) {
           .filter((baris) => baris && !baris.startsWith('Tekan') && !baris.startsWith('*BOT'))
           .map((baris) => sc(baris.replace(/─/g, '-')))
           .join('\n');
-        isi = '~ Halo @' + (jidId(sender) || namaUser) + ', selamat datang di *BOT ANTISWGC*. Siap menjaga grup kamu secara otomatis.';
+        isi = sc('~ Halo @' + (jidId(sender) || namaUser) + ', selamat datang di BOT ANTISWGC. Siap menjaga grup kamu secara otomatis.');
         sections = [{ title: '📋 PILIH KATEGORI', rows: MENU_CATS.map((c) =>
           row(c.title, (c.features.length ? c.features.length + ' fitur tersedia' : c.desc), '.menu ' + c.id)) }];
       }
