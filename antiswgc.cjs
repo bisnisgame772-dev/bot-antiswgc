@@ -589,6 +589,7 @@ function createAntiSwgc(options = {}) {
 
 
   const MENU_CATS = [
+    { id: 'download', title: 'Download', desc: 'Unduh video dan musik dari link', features: [] },
     { id: 'grup', title: 'Grup', desc: 'Semua fitur penjaga grup', features: ['antiswgc', 'antibug', 'antilink', 'antiflood', 'antitag', 'antipromo', 'antiphishing', 'antidelete', 'antiedit', 'antiadd', 'antikudeta', 'antibot', 'newbie', 'antiraid', 'anticulik', 'antijudol', 'antisticker', 'antimedia', 'antiforward', 'antikontak', 'antitoxic', 'slowmode', 'welcome', 'goodbye', 'intro', 'captcha'] },
   ];
   let lastSock = null;
@@ -981,7 +982,8 @@ function createAntiSwgc(options = {}) {
     const raw = String(text || '').trim();
     const m = /^[.!#/](\w+)(?:\s+([\s\S]+))?$/.exec(raw);
     if (!m) return false;
-    const cmd = m[1].toLowerCase();
+    let cmd = m[1].toLowerCase();
+    if (cmd === 'cekid') cmd = 'cekidgc';
     const arg = (m[2] || '').trim();
     const groupJid = msg.key && msg.key.remoteJid;
     const inGroup = groupJid && groupJid.endsWith('@g.us');
@@ -1090,7 +1092,9 @@ function createAntiSwgc(options = {}) {
           : (cat.id === 'admin'
               ? '.kick @member\n.add 628xxx\n.promote @member\n.demote @member\n.hidetag <teks>\n.tagall <teks>\n.mute @member\n.warn @member\n.closegc | .opengc\n.link | .resetlink'
               : '.rules\n.infogc\n.listadmin\n.totalchat\n.listinaktif\n.ultah 17-08\n.afk <alasan>');
-        await reply('*' + cat.title + '*\n\n' + baris + '\n● *.acc* — terima permintaan gabung\n● *.cekidgc* — lihat ID grup\n● *.delppgc* — hapus foto grup\n● *.clearchat* — bersihkan chat\n● *.botmode* — mode public/self\n● *.banchat* — larang user chat\n● *.unbanchat* — bolehkan chat lagi\n● *.resetwelcome* — reset sambutan\n● *.resetgoodbye* — reset perpisahan\n● *.resetintro* — reset perkenalan\n\nKetik .menu untuk kembali ke kategori.');
+        await reply('*' + cat.title + '*\n\n' + (cat.id === 'download'
+          ? '● *.tiktokdl* <link>\n● *.ytmp4* <link>\n● *.ytmp3* <link>\n● *.instagramdl* <link>\n● *.facebookdl* <link>\n● *.spotifydl* <link>\n● *.capcutdl* <link>\n● *.pindl* <link>\n● *.mediafiredl* <link>\n● *.githubdl* <link>\n● *.terabox* <link>\n● *.snackvideodl* <link>\n● *.douyindl* <link>\n● *.threaddl* <link>\n● *.aio* <link>'
+          : baris) + '\n● *.acc* — terima permintaan gabung\n● *.cekidgc* — lihat ID grup\n● *.delppgc* — hapus foto grup\n● *.clearchat* — bersihkan chat\n● *.botmode* — mode public/self\n● *.banchat* — larang user chat\n● *.unbanchat* — bolehkan chat lagi\n● *.resetwelcome* — reset sambutan\n● *.resetgoodbye* — reset perpisahan\n● *.resetintro* — reset perkenalan\n\nKetik .menu untuk kembali ke kategori.');
         return true;
       }
       if (cmd === 'fitur' && arg) {
