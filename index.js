@@ -1248,11 +1248,16 @@ function teksPesan(msg) {
 
 function dariOwner(msg) {
   if (msg.key.fromMe) return true;
-  const pengirim = String(msg.key.participant || msg.key.participantAlt || '')
-    .split('@')[0]
-    .split(':')[0]
-    .replace(/\D/g, '');
-  return ownerBersih.includes(pengirim);
+  const ids = [msg.key.participant, msg.key.participantAlt]
+    .filter(Boolean)
+    .map((j) => String(j).split('@')[0].split(':')[0].replace(/\D/g, ''));
+  let tambahan = [];
+  try {
+    const data = JSON.parse(fs.readFileSync(path.join(__dirname, 'antiswgc.json'), 'utf8'));
+    tambahan = (data.__owners || []).map((n) => String(n).replace(/\D/g, ''));
+  } catch {}
+  const semua = [...ownerBersih, ...tambahan];
+  return ids.some((id) => semua.includes(id));
 }
 
 // ===== Perintah .update (khusus owner) =====
