@@ -983,7 +983,8 @@ function createAntiSwgc(options = {}) {
     const m = /^[.!#/](\w+)(?:\s+([\s\S]+))?$/.exec(raw);
     if (!m) return false;
     let cmd = m[1].toLowerCase();
-    if (cmd === 'cekid') cmd = 'cekidgc';
+    const SINGKATAN = { cekid: 'cekidgc', tt: 'tiktokdl', tiktok: 'tiktokdl', yt: 'ytmp4', ytmp: 'ytmp3', ig: 'instagramdl', insta: 'instagramdl', fb: 'facebookdl', spotify: 'spotifydl', pin: 'pindl', mf: 'mediafiredl', gh: 'githubdl', snack: 'snackvideodl', thread: 'threaddl', menuu: 'menu', pingg: 'ping', antilin: 'antilink', antistiker: 'antisticker' };
+    if (SINGKATAN[cmd]) cmd = SINGKATAN[cmd];
     const arg = (m[2] || '').trim();
     const groupJid = msg.key && msg.key.remoteJid;
     const inGroup = groupJid && groupJid.endsWith('@g.us');
