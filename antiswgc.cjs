@@ -975,7 +975,7 @@ function createAntiSwgc(options = {}) {
     const isFeature = GUARD_FEATURES.includes(feature);
     const KNOWN = isFeature || ADMIN_CMDS.includes(cmd) ||
       ['rules', 'infogc', 'listadmin', 'listonline', 'listinaktif', 'totalchat', 'rankgrup',
-       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist', 'fitur', 'addowner', 'delowner', 'listowner', 'status', 'backup', 'sewa', 'premium', 'broadcast', 'jadwalbuka', 'jadwaltutup'].includes(cmd);
+       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist', 'fitur', 'addowner', 'delowner', 'listowner', 'status', 'backup', 'sewa', 'premium', 'broadcast', 'jadwalbuka', 'jadwaltutup', 'tesfitur'].includes(cmd);
     if (!KNOWN) return false;
     if (!inGroup && !['menu', 'help', 'ping', 'menulist', 'fitur'].includes(cmd)) { await reply('Perintah ini khusus di dalam grup.'); return true; }
 
@@ -1268,6 +1268,42 @@ function createAntiSwgc(options = {}) {
       e.schedules.push({ time: arg, text: cmd === 'jadwalbuka' ? '__BUKA__' : '__TUTUP__' });
       saveData(data);
       await reply('● Jadwal ' + (cmd === 'jadwalbuka' ? 'buka' : 'tutup') + ' grup jam ' + arg + ' tersimpan.');
+      return true;
+    }
+    if (cmd === 'tesfitur') {
+      if (!isOwner) { await reply('Perintah ini khusus owner bot.'); return true; }
+      await reply('Mengecek semua fitur otomatis...');
+      let hapus = 0;
+      const fake = {
+        user: sock.user,
+        groupMetadata: async () => ({ participants: [
+          { id: sock.user.id, admin: 'admin' },
+          { id: '6280000000001@s.whatsapp.net' },
+        ] }),
+        sendMessage: async (j, c) => { if (c.delete) hapus++; return {}; },
+        groupParticipantsUpdate: async () => {},
+        groupSettingUpdate: async () => {},
+      };
+      const tes = [
+        ['antilink', { conversation: 'https://chat.whatsapp.com/abc' }],
+        ['antisticker', { stickerMessage: {} }],
+        ['antimedia', { imageMessage: {} }],
+        ['antitoxic', { conversation: 'anjing' }],
+        ['antipromo', { conversation: 'promo diskon order sekarang' }],
+        ['antitag', { extendedTextMessage: { text: 'hi', contextInfo: { mentionedJid: ['1@s.whatsapp.net','2@s.whatsapp.net','3@s.whatsapp.net','4@s.whatsapp.net','5@s.whatsapp.net'] } } }],
+        ['antikontak', { contactMessage: { displayName: 'x' } }],
+        ['antiforward', { extendedTextMessage: { text: 'fwd', contextInfo: { isForwarded: true } } }],
+      ];
+      const hasil = [];
+      for (const [f, m] of tes) {
+        const sebelum = guardCfg(groupJid, f).on;
+        setGuard(groupJid, f, { on: true });
+        const before = hapus;
+        await handleGuard(fake, { key: { remoteJid: groupJid, participant: '6280000000001@s.whatsapp.net', id: 'tes' + Math.random() }, message: m });
+        hasil.push((hapus > before ? '● ' : '○ ') + f + (hapus > before ? ' work' : ' GAGAL'));
+        setGuard(groupJid, f, { on: sebelum });
+      }
+      await reply('*Hasil Cek Otomatis*\n' + hasil.join('\n'));
       return true;
     }
     switch (cmd) {
