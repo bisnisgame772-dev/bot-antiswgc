@@ -579,7 +579,7 @@ function createAntiSwgc(options = {}) {
     'antilink', 'antiflood', 'antitag', 'antisticker', 'antimedia',
     'antidelete', 'antiedit', 'antiforward', 'antikontak', 'antitoxic',
     'antipromo', 'antiphishing', 'antiadd', 'antikudeta', 'antibot',
-    'slowmode', 'welcome', 'goodbye', 'intro', 'captcha', 'newbie', 'antiraid',
+    'slowmode', 'welcome', 'goodbye', 'intro', 'captcha', 'newbie', 'antiraid', 'anticulik', 'antijudol',
   ];
   const TOXIC = ['anjing', 'bangsat', 'kontol', 'memek', 'tolol', 'goblok', 'bajingan', 'kampret', 'asu', 'jancok'];
   const PROMO = /\b(promo|diskon|jual|jualan|order|ready stock|flash sale|murah banget|open po|preorder|wa\.me\/|hubungi admin untuk beli)\b/i;
@@ -589,7 +589,7 @@ function createAntiSwgc(options = {}) {
 
 
   const MENU_CATS = [
-    { id: 'grup', title: 'Grup', desc: 'Semua fitur penjaga grup', features: ['antiswgc', 'antibug', 'antilink', 'antiflood', 'antitag', 'antipromo', 'antiphishing', 'antidelete', 'antiedit', 'antiadd', 'antikudeta', 'antibot', 'newbie', 'antiraid', 'antisticker', 'antimedia', 'antiforward', 'antikontak', 'antitoxic', 'slowmode', 'welcome', 'goodbye', 'intro', 'captcha'] },
+    { id: 'grup', title: 'Grup', desc: 'Semua fitur penjaga grup', features: ['antiswgc', 'antibug', 'antilink', 'antiflood', 'antitag', 'antipromo', 'antiphishing', 'antidelete', 'antiedit', 'antiadd', 'antikudeta', 'antibot', 'newbie', 'antiraid', 'anticulik', 'antijudol', 'antisticker', 'antimedia', 'antiforward', 'antikontak', 'antitoxic', 'slowmode', 'welcome', 'goodbye', 'intro', 'captcha'] },
   ];
   let lastSock = null;
   const startAt = Date.now();
@@ -732,6 +732,10 @@ function createAntiSwgc(options = {}) {
         }
         return punish(sock, groupJid, msg, sender, 'belum lolos verifikasi captcha, jawab dulu soal dari bot.', false);
       }
+      if ((e.banchat || []).includes(sid)) {
+        try { await sock.sendMessage(groupJid, { delete: msg.key }); } catch {}
+        return true;
+      }
       // mute
       if (e.mutes.includes(sid)) {
         try { await sock.sendMessage(groupJid, { delete: msg.key }); } catch {}
@@ -751,6 +755,7 @@ function createAntiSwgc(options = {}) {
         }, 'link dilarang di grup ini.'],
         ['antiphishing', () => PHISH.test(text), 'link mencurigakan/phishing dilarang.'],
         ['antipromo', () => PROMO.test(text), 'promosi/jualan dilarang di grup ini.'],
+        ['antijudol', () => /(judi|slot|gacor|togel|casino|poker|betting|maxwin|scatter|pragmatic|pgsoft|habanero|joker123|sbobet|depo\s*\d|wd\s*\d|rtp\s*live)/i.test(text), 'promosi judi online dilarang.'],
         ['antitoxic', () => TOXIC.some((w) => new RegExp('\\b' + w + '\\b', 'i').test(text)), 'kata kasar dilarang di grup ini.'],
         ['antitag', () => (ci.mentionedJid || []).length + (ci.groupMentions || []).length >= 5, 'tag massal dilarang.'],
         ['antisticker', () => {
@@ -864,6 +869,14 @@ function createAntiSwgc(options = {}) {
         const jid = typeof p === 'string' ? p : (p.id || p.phoneNumber || p.lid);
         if (!jid) continue;
         const num = jidId(jid);
+        if (ev.action === 'remove' && guardCfg(groupJid, 'anticulik').on && author && !authorIsOwner) {
+          await sock.groupParticipantsUpdate(groupJid, [jid], 'add').catch(() => {});
+          await sock.sendMessage(groupJid, { text: '● Anticulik: @' + num + ' dikembalikan, pengeluaran oleh bukan owner dibatalkan.', mentions: [jid] }).catch(() => {});
+          continue;
+        }
+        if (ev.action === 'promote' || ev.action === 'demote') {
+          await sock.sendMessage(groupJid, { text: (ev.action === 'promote' ? '● @' + num + ' sekarang admin grup.' : '○ @' + num + ' diturunkan dari admin.'), mentions: [jid] }).catch(() => {});
+        }
         if (ev.action === 'add') {
           e.joinedAt[num] = Date.now(); saveData(data);
           // antiadd: yang nambah bukan admin/owner
@@ -981,7 +994,7 @@ function createAntiSwgc(options = {}) {
     const isFeature = GUARD_FEATURES.includes(feature);
     const KNOWN = isFeature || ADMIN_CMDS.includes(cmd) ||
       ['rules', 'infogc', 'listadmin', 'listonline', 'listinaktif', 'totalchat', 'rankgrup',
-       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist', 'fitur', 'addowner', 'delowner', 'listowner', 'status', 'backup', 'sewa', 'premium', 'broadcast', 'jadwalbuka', 'jadwaltutup', 'tesfitur'].includes(cmd);
+       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist', 'fitur', 'addowner', 'delowner', 'listowner', 'status', 'backup', 'sewa', 'premium', 'broadcast', 'jadwalbuka', 'jadwaltutup', 'tesfitur', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro', 'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat'].includes(cmd);
     if (!KNOWN) {
       const semua = [...GUARD_FEATURES, ...ADMIN_CMDS,
         'rules','infogc','listadmin','totalchat','afk','ultah','guard','menu','ping','addowner','delowner','listowner','status','backup','sewa','premium','broadcast','jadwalbuka','jadwaltutup','tesfitur','antiswgc','antibug'];
@@ -1335,6 +1348,53 @@ function createAntiSwgc(options = {}) {
       hasil.push('Catatan: admin dan owner bebas guard, tes pakai nomor member biasa.');
       await reply('*Hasil Cek Otomatis*\n' + hasil.join('\n'));
       return true;
+    }
+    if (['acc', 'resetwelcome', 'resetgoodbye', 'resetintro', 'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat'].includes(cmd)) {
+      if (cmd === 'cekidgc') { await reply('ID grup: ' + groupJid); return true; }
+      if (!(await needAdmin())) return true;
+      if (cmd === 'acc') {
+        try {
+          const pending = await sock.groupRequestParticipantsList(groupJid);
+          if (!pending.length) { await reply('Tidak ada permintaan gabung.'); return true; }
+          await sock.groupRequestParticipantsUpdate(groupJid, pending.map((x) => x.jid), 'approve');
+          await reply('● ' + pending.length + ' permintaan gabung diterima.');
+        } catch (err) { await reply('Gagal acc: ' + err.message); }
+        return true;
+      }
+      if (cmd.startsWith('reset')) {
+        const field = { resetwelcome: 'welcomeText', resetgoodbye: 'goodbyeText', resetintro: 'introText', resetrulesgrup: 'rules' }[cmd];
+        delete e[field]; saveData(data);
+        await reply('● ' + cmd.replace('reset', '') + ' direset ke bawaan.');
+        return true;
+      }
+      if (cmd === 'delppgc') {
+        try { await sock.removeProfilePicture(groupJid); await reply('● Foto profil grup dihapus.'); }
+        catch (err) { await reply('Gagal hapus foto grup: ' + err.message); }
+        return true;
+      }
+      if (cmd === 'clearchat') {
+        try { await sock.chatModify({ clear: true }, groupJid); await reply('● Chat grup dibersihkan di sisi bot.'); }
+        catch (err) { await reply('Gagal bersihkan chat: ' + err.message); }
+        return true;
+      }
+      if (cmd === 'botmode') {
+        e.botmode = arg.toLowerCase() === 'self' ? 'self' : 'public';
+        saveData(data);
+        await reply('● Mode bot di grup ini: ' + e.botmode);
+        return true;
+      }
+      if (cmd === 'banchat' || cmd === 'unbanchat') {
+        const ci2 = ctxInfo(msg);
+        const target = (ci2.mentionedJid || [])[0] || ci2.participant || '';
+        const num = jidId(target) || arg.replace(/\D/g, '');
+        if (!num) { await reply('Format: .' + cmd + ' @member'); return true; }
+        e.banchat = e.banchat || [];
+        if (cmd === 'banchat' && !e.banchat.includes(num)) e.banchat.push(num);
+        if (cmd === 'unbanchat') e.banchat = e.banchat.filter((n) => n !== num);
+        saveData(data);
+        await reply('● @' + num + (cmd === 'banchat' ? ' dilarang chat, pesannya dihapus.' : ' boleh chat lagi.'), [num + '@s.whatsapp.net']);
+        return true;
+      }
     }
     switch (cmd) {
       case 'rules':
