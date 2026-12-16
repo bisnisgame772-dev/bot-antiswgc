@@ -1150,6 +1150,56 @@ function muatAntiSwgc() {
     exemptAdmin: true,
     notify: true,
     debug: true,
+    // Tombol salin ID (native flow cta_copy), relay sama seperti list.
+    buatTombolSalin: async (sock, jid, quotedMsg, opts = {}) => {
+      const IM = proto.Message.InteractiveMessage;
+      const interactiveMessage = IM.create({
+        header: IM.Header.create({ hasMediaAttachment: false }),
+        body: IM.Body.create({ text: opts.isi || String(opts.id || '') }),
+        footer: IM.Footer.create({ text: 'Ketuk tombol di bawah buat menyalin ID-nya' }),
+        nativeFlowMessage: IM.NativeFlowMessage.create({
+          buttons: [
+            {
+              name: 'cta_copy',
+              buttonParamsJson: JSON.stringify({
+                display_text: '📋 Salin ID',
+                copy_code: String(opts.id || ''),
+              }),
+            },
+          ],
+          messageParamsJson: '',
+        }),
+        contextInfo: { mentionedJid: [quotedMsg?.key?.participant || quotedMsg?.key?.remoteJid].filter(Boolean) },
+      });
+      const msg = generateWAMessageFromContent(
+        jid,
+        {
+          viewOnceMessage: {
+            message: {
+              messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
+              interactiveMessage,
+            },
+          },
+        },
+        { quoted: quotedMsg, userJid: sock.user.id }
+      );
+      await sock.relayMessage(jid, msg.message, {
+        messageId: msg.key.id,
+        additionalNodes: [
+          {
+            tag: 'biz',
+            attrs: {},
+            content: [
+              {
+                tag: 'interactive',
+                attrs: { type: 'native_flow', v: '1' },
+                content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }],
+              },
+            ],
+          },
+        ],
+      });
+    },
     buatList: async (sock, jid, sections, quotedMsg, opts = {}) => {
       // Cara yang sama seperti sc MD: InteractiveMessage dibuat pakai
       // proto, lalu relay dengan node 'biz' native_flow. Tanpa node
@@ -1438,11 +1488,16 @@ async function startBot() {
           await perintahUpdate(sock, msg);
           continue;
         }
-        if (/^[.!#/.]/.test(teks)) {
+        const dikenal = typeof antiSwgc.perintahDikenal === 'function'
+          ? antiSwgc.perintahDikenal(teks)
+          : /^[.!#/.]/.test(teks);
+        if (dikenal) {
           await sock.sendMessage(jid, { react: { text: '⏳', key: msg.key } }).catch((e) => console.error('Reaksi gagal:', e.message));
         }
         if (await antiSwgc.handleCommand(sock, msg, teks)) {
-          await sock.sendMessage(jid, { react: { text: '✅', key: msg.key } }).catch((e) => console.error('Reaksi gagal:', e.message));
+          if (dikenal) {
+            await sock.sendMessage(jid, { react: { text: '✅', key: msg.key } }).catch((e) => console.error('Reaksi gagal:', e.message));
+          }
           continue;
         }
 

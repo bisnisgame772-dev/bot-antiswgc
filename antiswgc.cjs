@@ -27,6 +27,8 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
+const os = require('os');
 
 const DATA_FILE = path.join(__dirname, 'antiswgc.json');
 
@@ -173,6 +175,8 @@ function createAntiSwgc(options = {}) {
     debug = true,
     // pembuat list message dari index.js (butuh proto Baileys)
     buatList = null,
+    // pembuat tombol salin (cta_copy) dari index.js, boleh kosong
+    buatTombolSalin = null,
   } = options;
 
   const log = (...a) => { if (debug) console.log('[antiswgc]', ...a); };
@@ -184,6 +188,49 @@ function createAntiSwgc(options = {}) {
     ...(Array.isArray(data.__owners) ? data.__owners : []),
   ].filter(Boolean))];
   function simpanOwners() { data.__owners = owners; saveData(data); }
+
+  // Owner dicek dari semua identitas pengirim (nomor + LID). Owner hasil
+  // .addowner sering tersimpan sebagai LID sedangkan pesan berikutnya
+  // datang pakai nomor (atau sebaliknya), jadi bila cek cepat gagal,
+  // cocokkan lewat daftar peserta grup (id/lid/phoneNumber satu orang).
+  async function cekOwner(sock, groupJid, msg) {
+    if (!msg || !msg.key) return false;
+    if (msg.key.fromMe) return true;
+    const ids = [msg.key.participant, msg.key.participantAlt].filter(Boolean).map(jidId);
+    if (ids.some((id) => owners.includes(id))) return true;
+    if (!sock || !groupJid || !groupJid.endsWith('@g.us')) return false;
+    const md = await sock.groupMetadata(groupJid).catch(() => null);
+    const me = ((md && md.participants) || []).find((x) =>
+      samePerson([msg.key.participant, msg.key.participantAlt], x));
+    return !!(me && participantIds(me).some((id) => owners.includes(id)));
+  }
+
+  // Ubah target @member/LID jadi nomor telepon aslinya lewat peserta grup,
+  // supaya owner yang tersimpan selalu nomor, bukan LID.
+  async function nomorAsli(sock, groupJid, jid) {
+    const id = jidId(jid);
+    if (!jid || !String(jid).endsWith('@lid')) return id;
+    const md = await sock.groupMetadata(groupJid).catch(() => null);
+    const p = ((md && md.participants) || []).find((x) => samePerson([jid], x));
+    if (!p) return id;
+    const telp = [p.phoneNumber, p.jid, p.id].find((x) => x && String(x).endsWith('@s.whatsapp.net'));
+    return telp ? jidId(telp) : id;
+  }
+
+  // Kirim ID dengan tombol salin (cta_copy) bila index menyediakan
+  // pembuatnya; kalau gagal/tidak ada, ID ditulis monospace biar
+  // tinggal ketuk-tahan buat menyalin.
+  async function kirimIdSalin(sock, groupJid, msg, label, id) {
+    if (typeof buatTombolSalin === 'function') {
+      try {
+        await buatTombolSalin(sock, groupJid, msg, { judul: label, isi: label + ':\n' + id, id });
+        return;
+      } catch (e) { log('tombol salin gagal, pakai teks:', e.message); }
+    }
+    await sock.sendMessage(groupJid, {
+      text: label + ':\n```' + id + '```\nKetuk-tahan ID di atas buat menyalin.',
+    }, { quoted: msg }).catch(() => {});
+  }
   const handled = new Map(); // messageId -> timestamp, anti proses dobel
 
   function groupSetting(groupJid) {
@@ -516,10 +563,7 @@ function createAntiSwgc(options = {}) {
     }
 
     const sender = msg.key.participant || msg.key.participantAlt;
-    const isOwner =
-      msg.key.fromMe ||
-      owners.includes(jidId(sender)) ||
-      owners.includes(jidId(msg.key.participantAlt));
+    const isOwner = await cekOwner(sock, groupJid, msg);
 
     if (!isOwner) {
       const metadata = await sock.groupMetadata(groupJid).catch(() => null);
@@ -590,6 +634,39 @@ function createAntiSwgc(options = {}) {
   const LINK_ALL = /(https?:\/\/|www\.)[^\s]+|\b[a-z0-9-]+\.(com|net|org|id|co|io|me|link|site|online|xyz|top|info|biz|tv|gg|ly|gl|be)\b(\/[^\s]*)?/i;
 
 
+  const SINGKATAN = { cekid: 'cekidgc', tt: 'tiktokdl', tiktok: 'tiktokdl', yt: 'ytmp4', ytmp: 'ytmp3', ig: 'instagramdl', insta: 'instagramdl', fb: 'facebookdl', spotify: 'spotifydl', pin: 'pindl', mf: 'mediafiredl', gh: 'githubdl', snack: 'snackvideodl', thread: 'threaddl', menuu: 'menu', pingg: 'ping', antilin: 'antilink', antistiker: 'antisticker' };
+  const ADMIN_CMDS = ['kick', 'add', 'promote', 'demote', 'hidetag', 'tagall', 'mute', 'unmute',
+    'warn', 'unwarn', 'listwarn', 'resetwarn', 'votekick', 'opengc', 'closegc', 'link', 'resetlink',
+    'setnamegc', 'setdescgc', 'setppgc', 'delete', 'pinpesan', 'setrules', 'setwelcome', 'setgoodbye',
+    'setintro', 'jadwalgc', 'absen', 'note', 'poll'];
+  const SEMUA_PERINTAH = [...GUARD_FEATURES, ...ADMIN_CMDS,
+    'rules', 'infogc', 'listadmin', 'listonline', 'listinaktif', 'totalchat', 'rankgrup',
+    'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist',
+    'addowner', 'delowner', 'listowner', 'status', 'backup', 'sewa', 'premium', 'broadcast',
+    'jadwalbuka', 'jadwaltutup', 'tesfitur', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro',
+    'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat',
+    'antibangrup', 'antiswgc', 'antibug', 'swgc', 'update',
+    'tiktokdl', 'ytmp4', 'ytmp3', 'instagramdl', 'facebookdl', 'spotifydl', 'capcutdl', 'pindl',
+    'mediafiredl', 'githubdl', 'terabox', 'snackvideodl', 'douyindl', 'threaddl', 'aio', 'dl',
+    'brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme', 'temagc',
+    'antidesah', 'antiranjau', 'autoclear', 'antiaudiosticker', 'blstik', 'whitesticker', 'listblstik',
+    'iqc', 'fakewa', 'fakestory', 'faketweet', 'idch', 'fakecall', 'fakecall2', 'fakech', 'fakedana',
+    'fakedev', 'fakedev2', 'fakedev3', 'fakedev4', 'fakedev7', 'afinitasml', 'afinitasml2',
+    'amongustext', 'tiktokchat', 'topixel', 'ttkomen', 'ttqc', 'typographytext', 'uhdpaper',
+    'underwatertext', 'adu', 'aduon', 'akinator', 'asahotak', 'bf', 'bomb', 'bonanza', 'caklontong',
+    'dadu', 'gachapet', 'hangman', 'hint', 'jawab', 'judibola', 'kataacak', 'minesweeper', 'nyerah',
+    'patroli', 'quiz', 'quizon', 'sambungkata', 'siapakahaku', 'siapakahakuon', 'slot', 'suitbot',
+    'suitpvp', 'susunkata', 'tebakanmlon', 'tebakbendaon', 'tebakgameon', 'tebakkaguyaon',
+    'tebaklaguon', 'tebaklirikon', 'tebaklogoon', 'tebakgambar', 'tebaklogo', 'tebaklagu',
+    'tebakbenda', 'tebakgame', 'tebakml', 'tebaklirik', 'tekateki', 'tictactoe'];
+  // Dipakai index.js: reaksi emoji hanya untuk perintah yang dikenal.
+  function perintahDikenal(text) {
+    const m = /^[.!#\/](\w+)/.exec(String(text || '').trim());
+    if (!m) return false;
+    const cmd = m[1].toLowerCase();
+    return SEMUA_PERINTAH.includes(SINGKATAN[cmd] || cmd);
+  }
+
   const MENU_CATS = [
     { id: 'download', title: 'Download', desc: 'Unduh video dan musik dari link', features: [] },
     { id: 'maker', title: 'Maker', desc: 'Buat gambar teks dan fake', features: [] },
@@ -598,6 +675,987 @@ function createAntiSwgc(options = {}) {
     { id: 'grup', title: 'Grup', desc: 'Semua fitur penjaga grup', features: ['antiswgc', 'antibug', 'antilink', 'antiflood', 'antitag', 'antipromo', 'antiphishing', 'antidelete', 'antiedit', 'antiadd', 'antikudeta', 'antibot', 'newbie', 'antiraid', 'anticulik', 'antijudol', 'antisticker', 'antimedia', 'antiforward', 'antikontak', 'antitoxic', 'slowmode', 'welcome', 'goodbye', 'intro', 'captcha'] },
   ];
   const gameSesi = new Map();
+  // ============================================================
+  // GAME LANJUTAN + KONVERSI MEDIA (ditulis ulang dari perilaku
+  // fitur sejenis; sesi per grup, jawaban bisa perintah eksplisit
+  // mis. .bomb 3 atau teks biasa mis. "3" saat sesi aktif)
+  // ============================================================
+  const aduSesi = new Map();    // groupJid -> room adu otak
+  const akiSesi = new Map();    // groupJid|sid -> sesi akinator
+  const bombSesi = new Map();   // groupJid -> sesi bomb
+  const mineSesi = new Map();   // groupJid -> sesi minesweeper
+  const suitSesi = new Map();   // groupJid -> sesi suit pvp
+  const judiSesi = new Map();   // groupJid -> room judibola
+  const smusikSesi = new Map(); // groupJid|sid -> {webp, animated, at}
+  const acakDari = (a) => a[Math.floor(Math.random() * a.length)];
+  const kocok = (a) => { const x = [...a]; for (let i = x.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [x[i], x[j]] = [x[j], x[i]]; } return x; };
+  const tagDari = (jid) => '@' + jidId(jid);
+  function poinUser(sid, delta) {
+    data.__poin = data.__poin || {};
+    if (data.__poin[sid] === undefined) data.__poin[sid] = 100;
+    if (delta) { data.__poin[sid] = Math.max(0, data.__poin[sid] + delta); saveData(data); }
+    return data.__poin[sid];
+  }
+  const envMs = (nama, bawaan) => { const n = parseInt(process.env[nama], 10); return Number.isFinite(n) && n > 0 ? n : bawaan; };
+
+  // ---- unduh media: pakai sock.downloadMediaMessage bila ada,
+  // kalau tidak, dekripsi media WhatsApp sendiri (HKDF+AES-CBC)
+  // dari url/directPath + mediaKey pada node pesan.
+  const MEDIA_INFO = { image: 'WhatsApp Image Keys', sticker: 'WhatsApp Image Keys', video: 'WhatsApp Video Keys', audio: 'WhatsApp Audio Keys', ptt: 'WhatsApp Audio Keys', document: 'WhatsApp Document Keys' };
+  async function unduhMediaNode(sock, groupJid, quotedMsg, stanzaId, participant) {
+    const q = quotedMsg || {};
+    const jenisNode = q.stickerMessage ? ['sticker', q.stickerMessage]
+      : q.imageMessage ? ['image', q.imageMessage]
+      : q.videoMessage ? ['video', q.videoMessage]
+      : q.audioMessage ? ['audio', q.audioMessage]
+      : q.documentMessage ? ['document', q.documentMessage] : null;
+    if (!jenisNode) throw new Error('reply gambar/video/stiker/audio dulu');
+    const [jenis, node] = jenisNode;
+    if (typeof sock.downloadMediaMessage === 'function' && stanzaId) {
+      const buf = await sock.downloadMediaMessage(
+        { key: { remoteJid: groupJid, id: stanzaId, participant }, message: q }, 'buffer', {});
+      if (buf && buf.length) return { buf: Buffer.from(buf), jenis, node };
+    }
+    if (!node.mediaKey || !(node.url || node.directPath)) throw new Error('media tidak bisa diunduh (tidak ada mediaKey/url)');
+    const url = node.url || ('https://mmg.whatsapp.net' + node.directPath);
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('unduh media gagal (HTTP ' + res.status + ')');
+    const enc = Buffer.from(await res.arrayBuffer());
+    if (enc.length < 11) throw new Error('media kosong');
+    const crypto = require('crypto');
+    const mediaKey = Buffer.isBuffer(node.mediaKey) ? node.mediaKey : Buffer.from(node.mediaKey, 'base64');
+    const info = MEDIA_INFO[jenis] || MEDIA_INFO.document;
+    const keys = Buffer.from(crypto.hkdfSync('sha256', mediaKey, Buffer.alloc(32), info, 112));
+    const decipher = crypto.createDecipheriv('aes-256-cbc', keys.subarray(16, 48), keys.subarray(0, 16));
+    const buf = Buffer.concat([decipher.update(enc.subarray(0, enc.length - 10)), decipher.final()]);
+    if (!buf.length) throw new Error('hasil dekripsi media kosong');
+    return { buf, jenis, node };
+  }
+
+  // ---- ffmpeg: konversi buffer -> buffer, error jelas bila tidak ada
+  function jalankanFfmpeg(args, timeoutMs) {
+    const { execFile } = require('child_process');
+    return new Promise((resolve, reject) => {
+      execFile('ffmpeg', args, { timeout: timeoutMs || 60000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+        if (err) {
+          if (err.code === 'ENOENT') reject(new Error('ffmpeg tidak ada di panel, fitur konversi butuh ffmpeg terpasang'));
+          else reject(new Error('ffmpeg gagal: ' + String(stderr || err.message).trim().split('\n').slice(-2).join(' ')));
+        } else resolve(stdout);
+      });
+    });
+  }
+  async function konversiMedia(buf, extIn, buatArgs, extOut) {
+    const os = require('os');
+    const cap = Date.now() + '-' + Math.random().toString(36).slice(2);
+    const masuk = path.join(os.tmpdir(), 'antiswgc-' + cap + '.' + extIn);
+    const keluar = path.join(os.tmpdir(), 'antiswgc-' + cap + '-out.' + extOut);
+    fs.writeFileSync(masuk, buf);
+    try {
+      await jalankanFfmpeg(buatArgs(masuk, keluar));
+      const hasil = fs.readFileSync(keluar);
+      if (!hasil.length) throw new Error('hasil konversi kosong');
+      return hasil;
+    } finally { try { fs.unlinkSync(masuk); } catch {} try { fs.unlinkSync(keluar); } catch {} }
+  }
+  const extDariNode = (jenis, node) => {
+    const mime = String((node && node.mimetype) || '');
+    if (/webp/.test(mime) || jenis === 'sticker') return 'webp';
+    if (/png/.test(mime)) return 'png';
+    if (/jpe?g/.test(mime) || jenis === 'image') return 'jpg';
+    if (/mp4/.test(mime) || jenis === 'video') return 'mp4';
+    if (/ogg|opus/.test(mime)) return 'ogg';
+    if (/mpeg|mp3/.test(mime)) return 'mp3';
+    if (/wav/.test(mime)) return 'wav';
+    if (/m4a|aac/.test(mime)) return 'm4a';
+    return 'bin';
+  };
+  const webpAnimasi = (buf) => Buffer.isBuffer(buf) && buf.includes(Buffer.from('ANIM'));
+  async function jadiStikerWebp(buf, extIn, bergerak) {
+    const vf = 'scale=512:512:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000,setsar=1';
+    if (!bergerak) {
+      return konversiMedia(buf, extIn, (i, o) => ['-y', '-i', i, '-vf', vf, '-frames:v', '1', '-c:v', 'libwebp', '-lossless', '0', '-q:v', '82', '-an', o], 'webp');
+    }
+    let hasil = null;
+    for (const [fps, q] of [[15, 60], [10, 40], [8, 25]]) {
+      hasil = await konversiMedia(buf, extIn, (i, o) => ['-y', '-t', '10', '-i', i, '-vf', 'fps=' + fps + ',' + vf, '-c:v', 'libwebp', '-lossless', '0', '-compression_level', '6', '-q:v', String(q), '-loop', '0', '-an', o], 'webp');
+      if (hasil.length <= 900 * 1024) break;
+    }
+    return hasil;
+  }
+  async function jadiMp4(buf, extIn, bergerak) {
+    const vf = 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p';
+    if (bergerak) {
+      return konversiMedia(buf, extIn, (i, o) => ['-y', '-i', i, '-vf', vf, '-r', '15', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-an', '-movflags', '+faststart', o], 'mp4');
+    }
+    return konversiMedia(buf, extIn, (i, o) => ['-y', '-loop', '1', '-t', '3', '-i', i, '-vf', vf, '-r', '15', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-an', '-movflags', '+faststart', o], 'mp4');
+  }
+  async function audioJadiMp4(buf, extIn) {
+    return konversiMedia(buf, extIn, (i, o) => ['-y', '-f', 'lavfi', '-i', 'color=c=black:s=720x720:r=15', '-i', i, '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '32', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', '-movflags', '+faststart', o], 'mp4');
+  }
+  async function gabungVisualAudio(visualBuf, visualExt, bergerak, audioBuf, audioExt) {
+    const os = require('os');
+    const cap = Date.now() + '-' + Math.random().toString(36).slice(2);
+    const vIn = path.join(os.tmpdir(), 'antiswgc-' + cap + '-v.' + visualExt);
+    const aIn = path.join(os.tmpdir(), 'antiswgc-' + cap + '-a.' + audioExt);
+    const keluar = path.join(os.tmpdir(), 'antiswgc-' + cap + '-out.mp4');
+    fs.writeFileSync(vIn, visualBuf); fs.writeFileSync(aIn, audioBuf);
+    try {
+      const args = bergerak
+        ? ['-y', '-stream_loop', '-1', '-i', vIn, '-i', aIn, '-map', '0:v:0', '-map', '1:a:0', '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2,format=yuv420p', '-r', '15', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-c:a', 'aac', '-shortest', '-movflags', '+faststart', keluar]
+        : ['-y', '-loop', '1', '-i', vIn, '-i', aIn, '-map', '0:v:0', '-map', '1:a:0', '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2,format=yuv420p', '-r', '15', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-c:a', 'aac', '-shortest', '-movflags', '+faststart', keluar];
+      await jalankanFfmpeg(args);
+      const hasil = fs.readFileSync(keluar);
+      if (!hasil.length) throw new Error('hasil gabungan kosong');
+      return hasil;
+    } finally { for (const f of [vIn, aIn, keluar]) try { fs.unlinkSync(f); } catch {} }
+  }
+
+  // ---- bank soal adu otak (buatan sendiri): [soal, [opsi], indexBenar]
+  const BANK_ADU = [
+    ['Ibu kota provinsi Jawa Barat?', ['Bandung', 'Semarang', 'Surabaya', 'Medan'], 0],
+    ['Hasil 7 x 8?', ['54', '56', '63', '48'], 1],
+    ['Planet terbesar di tata surya?', ['Saturnus', 'Neptunus', 'Jupiter', 'Mars'], 2],
+    ['Simbol kimia emas?', ['Ag', 'Fe', 'Pb', 'Au'], 3],
+    ['Gunung tertinggi di Indonesia?', ['Kerinci', 'Puncak Jaya', 'Semeru', 'Rinjani'], 1],
+    ['Penulis novel Laskar Pelangi?', ['Andrea Hirata', 'Tere Liye', 'Dewi Lestari', 'Pramoedya'], 0],
+    ['Berapa sisi segienam?', ['5', '7', '6', '8'], 2],
+    ['Hewan yang dikenal sebagai raja hutan?', ['Harimau', 'Singa', 'Gajah', 'Serigala'], 1],
+    ['Mata uang Jepang?', ['Won', 'Yuan', 'Ringgit', 'Yen'], 3],
+    ['Air mendidih pada suhu (tekanan normal)?', ['90°C', '100°C', '80°C', '120°C'], 1],
+    ['Benua terbesar di dunia?', ['Afrika', 'Amerika', 'Asia', 'Eropa'], 2],
+    ['Siapa proklamator kemerdekaan Indonesia bersama Hatta?', ['Soekarno', 'Soeharto', 'Sudirman', 'Diponegoro'], 0],
+    ['Hasil akar kuadrat 144?', ['14', '16', '11', '12'], 3],
+    ['Organ tubuh untuk memompa darah?', ['Paru-paru', 'Jantung', 'Hati', 'Ginjal'], 1],
+    ['Bahasa resmi Brasil?', ['Spanyol', 'Portugis', 'Prancis', 'Italia'], 1],
+    ['Candi Buddha terbesar di Indonesia?', ['Prambanan', 'Penataran', 'Borobudur', 'Muara Takus'], 2],
+    ['Berapa menit dalam 2,5 jam?', ['125', '150', '140', '160'], 1],
+    ['Gas yang dibutuhkan tumbuhan untuk fotosintesis?', ['Oksigen', 'Nitrogen', 'Karbon dioksida', 'Hidrogen'], 2],
+    ['Sungai terpanjang di dunia?', ['Amazon', 'Nil', 'Mississippi', 'Yangtze'], 1],
+    ['Alat musik gesek berdawai empat?', ['Gitar', 'Biola', 'Piano', 'Seruling'], 1],
+    ['Warna hasil campuran biru dan kuning?', ['Ungu', 'Oranye', 'Hijau', 'Cokelat'], 2],
+    ['Ibu kota Australia?', ['Sydney', 'Melbourne', 'Perth', 'Canberra'], 3],
+    ['Berapa jumlah pemain satu tim sepak bola di lapangan?', ['10', '11', '9', '12'], 1],
+    ['Logam cair pada suhu ruang?', ['Besi', 'Tembaga', 'Raksa', 'Aluminium'], 2],
+  ];
+
+  // ---- akinator lokal: pool + atribut, pertanyaan ya/tidak
+  const AKI_TEMA = {
+    1: { nama: 'Karakter', tanya: [['manusia', 'Apakah dia manusia?'], ['anime', 'Apakah dia dari anime/manga?'], ['super', 'Apakah dia punya kekuatan super?'], ['perempuan', 'Apakah dia perempuan?'], ['anak', 'Apakah dia anak-anak?'], ['game', 'Apakah dia tokoh video game?'], ['hewan', 'Apakah dia hewan?'], ['topi', 'Apakah dia khas memakai topi?']],
+      pool: [
+        ['Naruto', { manusia: 1, anime: 1, super: 1, anak: 1 }], ['Luffy', { manusia: 1, anime: 1, super: 1, topi: 1 }],
+        ['Doraemon', { anime: 1, hewan: 1, super: 1 }], ['Pikachu', { anime: 1, hewan: 1, super: 1, game: 1 }],
+        ['Mario', { manusia: 1, game: 1, topi: 1 }], ['Elsa', { manusia: 1, perempuan: 1, super: 1 }],
+        ['Batman', { manusia: 1, super: 1 }], ['SpongeBob', { hewan: 1, anak: 1 }],
+        ['Harry Potter', { manusia: 1, super: 1, anak: 1 }], ['Iron Man', { manusia: 1, super: 1 }],
+        ['Upin', { manusia: 1, anak: 1 }], ['BoBoiBoy', { manusia: 1, anak: 1, super: 1, topi: 1 }],
+      ] },
+    2: { nama: 'Hewan', tanya: [['kaki4', 'Apakah berkaki empat?'], ['terbang', 'Apakah bisa terbang?'], ['air', 'Apakah hidup di air?'], ['buas', 'Apakah hewan buas/pemangsa?'], ['besar', 'Apakah ukurannya besar (di atas manusia)?'], ['peliharaan', 'Apakah umum dipelihara di rumah?'], ['bertelur', 'Apakah bertelur?'], ['melompat', 'Apakah khas melompat jauh?']],
+      pool: [
+        ['Kucing', { kaki4: 1, buas: 1, peliharaan: 1 }], ['Anjing', { kaki4: 1, peliharaan: 1 }],
+        ['Gajah', { kaki4: 1, besar: 1 }], ['Singa', { kaki4: 1, buas: 1, besar: 1 }],
+        ['Elang', { terbang: 1, buas: 1, bertelur: 1 }], ['Ayam', { bertelur: 1, peliharaan: 1 }],
+        ['Ikan hiu', { air: 1, buas: 1, besar: 1 }], ['Lumba-lumba', { air: 1, besar: 1 }],
+        ['Kanguru', { melompat: 1, besar: 1 }], ['Kelinci', { kaki4: 1, peliharaan: 1, melompat: 1 }],
+        ['Ular', { buas: 1, bertelur: 1 }], ['Kuda', { kaki4: 1, besar: 1, peliharaan: 1 }],
+      ] },
+    3: { nama: 'Benda', tanya: [['elektronik', 'Apakah benda elektronik?'], ['dapur', 'Apakah dipakai di dapur?'], ['kendaraan', 'Apakah kendaraan?'], ['layar', 'Apakah punya layar?'], ['kecil', 'Apakah muat di saku?'], ['tulis', 'Apakah untuk menulis/menggambar?'], ['duduk', 'Apakah untuk duduk?'], ['waktu', 'Apakah menunjukkan waktu?']],
+      pool: [
+        ['HP', { elektronik: 1, layar: 1, kecil: 1, waktu: 1 }], ['Laptop', { elektronik: 1, layar: 1 }],
+        ['Televisi', { elektronik: 1, layar: 1 }], ['Kulkas', { elektronik: 1, dapur: 1 }],
+        ['Kompor', { dapur: 1 }], ['Pisau', { dapur: 1, kecil: 1 }],
+        ['Motor', { kendaraan: 1, elektronik: 1 }], ['Sepeda', { kendaraan: 1 }],
+        ['Pensil', { tulis: 1, kecil: 1 }], ['Buku tulis', { tulis: 1 }],
+        ['Kursi', { duduk: 1 }], ['Jam tangan', { waktu: 1, kecil: 1, elektronik: 1 }],
+      ] },
+  };
+  const PET_POOL = [
+    ['Kucing Oren', 'Common', 34], ['Kelinci Mini', 'Common', 34], ['Anak Bebek', 'Common', 34],
+    ['Rubah Kecil', 'Rare', 14], ['Anak Beruang', 'Rare', 14], ['Panda Mini', 'Rare', 14],
+    ['Anak Naga Api', 'Mythic', 4], ['Pegasus Kecil', 'Mythic', 4], ['Unicorn Mini', 'Mythic', 4],
+    ['Rubah Ekor Sembilan', 'Legendary', 1],
+  ];
+  const KLUB_BOLA = ['Real Madrid', 'Barcelona', 'Liverpool', 'Arsenal', 'Chelsea', 'Inter Milan', 'AC Milan', 'Juventus', 'Bayern Munchen', 'Dortmund', 'PSG', 'Manchester City', 'Manchester United', 'Atletico Madrid', 'Porto', 'Ajax', 'PSV', 'Lazio', 'Napoli', 'Tottenham'];
+
+  // ---- ADU OTAK: solo / duel gantian / rebutan / lobi berkode
+  function aduPapan(room) {
+    return room.players.map((p) => '• ' + tagDari(p.jid) + ' — *' + p.skor + '* poin' +
+      (room.mode === 'rebutan' ? '' : ' ' + (p.nyawa > 0 ? '❤️'.repeat(Math.min(p.nyawa, 5)) : '💀')) +
+      (p.streak >= 2 ? ' 🔥' + p.streak : '')).join('\n');
+  }
+  async function aduSelesai(C, room, alasan, penyerah) {
+    clearTimeout(room.timer);
+    if (aduSesi.get(C.groupJid) === room) aduSesi.delete(C.groupJid);
+    const urut = [...room.players].sort((a, b) => ((b === penyerah ? -1e9 : 0) + b.skor * 1000 + Math.max(0, b.nyawa)) - ((a === penyerah ? -1e9 : 0) + a.skor * 1000 + Math.max(0, a.nyawa)));
+    const juara = urut.filter((p) => p.skor === urut[0].skor && p !== penyerah);
+    let judul;
+    if (room.mode === 'solo') judul = 'Skor akhir: *' + room.players[0].skor + '* poin';
+    else if (penyerah) judul = '🏳️ ' + tagDari(penyerah.jid) + ' menyerah.\n🏆 Pemenang: ' + juara.map((p) => tagDari(p.jid)).join(' & ');
+    else if (juara.length > 1) judul = '🤝 *SERI!* ' + juara.map((p) => tagDari(p.jid)).join(' & ');
+    else judul = '🏆 Pemenang: ' + tagDari(juara[0].jid);
+    if (room.mode !== 'solo' && juara.length === 1) poinUser(juara[0].sid, 50);
+    await C.reply('🏁 *ADU OTAK SELESAI!*\n\n' + judul + '\n──────────\n' + aduPapan(room) + '\n\nMain lagi: *.adu solo* / *.adu @tag*',
+      room.players.map((p) => p.jid));
+  }
+  async function aduSoalBaru(C, room) {
+    const pool = BANK_ADU.filter((s) => !room.used.has(s[0]));
+    const s = acakDari(pool.length ? pool : BANK_ADU);
+    room.used.add(s[0]);
+    const benarTeks = s[1][s[2]];
+    const opsi = kocok(s[1]);
+    room.q = { q: s[0], opsi, benar: opsi.indexOf(benarTeks), mulai: Date.now(), hintDipakai: false };
+    room.lock = new Set();
+    room.no++;
+    const giliran = room.mode === 'rebutan' ? null : room.players[room.cur];
+    const detik = Math.round(envMs('ANTISWGC_ADU_MS', 30000) / 1000);
+    await C.reply('🧠 *ADU OTAK* • Soal ' + room.no + '/' + room.total + '\n' +
+      (room.mode === 'solo' ? '🎮 Mode solo' : giliran ? '🎯 Giliran ' + tagDari(giliran.jid) : '⚡ REBUTAN! Yang benar duluan dapat poin') +
+      '\n\n' + s[0] + '\n\n' + opsi.map((o, i) => '*' + 'ABCD'[i] + '.* ' + o).join('\n') +
+      '\n\n⏱️ ' + detik + ' detik • ketik *A/B/C/D* langsung\n──────────\n' + aduPapan(room),
+      room.players.map((p) => p.jid));
+    clearTimeout(room.timer);
+    room.timer = setTimeout(async () => {
+      if (aduSesi.get(C.groupJid) !== room || room.status !== 'play') return;
+      const q = room.q;
+      let ekstra = '';
+      if (room.mode !== 'rebutan') {
+        const p = room.players[room.cur];
+        p.nyawa--; p.streak = 0;
+        ekstra = '\n' + tagDari(p.jid) + ' kehabisan waktu, nyawa sisa ' + Math.max(0, p.nyawa) + '.';
+      }
+      await C.reply('⏰ Waktu habis! Jawaban: *' + 'ABCD'[q.benar] + '. ' + q.opsi[q.benar] + '*' + ekstra, room.players.map((p) => p.jid)).catch(() => {});
+      await aduLanjut(C, room);
+    }, envMs('ANTISWGC_ADU_MS', 30000));
+    room.timer.unref?.();
+  }
+  async function aduLanjut(C, room) {
+    if (aduSesi.get(C.groupJid) !== room) return;
+    const hidup = room.players.filter((p) => p.nyawa > 0);
+    if (room.mode === 'solo' && room.players[0].nyawa <= 0) return aduSelesai(C, room, 'nyawa');
+    if (room.mode === 'gantian' && hidup.length <= 1 && room.players.length > 1) return aduSelesai(C, room, 'nyawa');
+    if (room.no >= room.total) return aduSelesai(C, room, 'soal');
+    if (room.mode !== 'rebutan') {
+      let n = room.cur;
+      do { n = (n + 1) % room.players.length; } while (room.players[n].nyawa <= 0);
+      room.cur = n;
+    }
+    return aduSoalBaru(C, room);
+  }
+  async function aduMulai(C, room) {
+    room.status = 'play';
+    room.players.forEach((p) => { p.skor = 0; p.nyawa = 3; p.streak = 0; });
+    room.cur = 0; room.no = 0; room.used = new Set();
+    room.total = room.mode === 'solo' ? (room.rounds || 10)
+      : room.mode === 'gantian' ? (room.rounds || 5) * room.players.length
+      : (room.rounds || 10);
+    await C.reply('🧠 *ADU OTAK DIMULAI!* Mode *' + room.mode + '* • ' + room.total + ' soal\n' +
+      room.players.map((p) => tagDari(p.jid)).join(' vs ') + '\nJawab ketik *A/B/C/D*. *.hint* buang 1 opsi salah, *.nyerah* menyerah.',
+      room.players.map((p) => p.jid));
+    return aduSoalBaru(C, room);
+  }
+  async function aduJawab(C, huruf) {
+    const room = aduSesi.get(C.groupJid);
+    if (!room || room.status !== 'play' || !room.q) return false;
+    const p = room.players.find((x) => x.sid === C.sid);
+    if (!p) return false;
+    if (room.mode !== 'rebutan' && room.players[room.cur] !== p) {
+      await C.reply('⏳ Bukan giliranmu, tunggu ' + tagDari(room.players[room.cur].jid) + '.', [room.players[room.cur].jid]);
+      return true;
+    }
+    if (room.lock.has(p.sid)) { await C.reply('🚩 Kamu sudah salah di soal ini, tunggu soal berikutnya.'); return true; }
+    const i = 'abcd'.indexOf(huruf.toLowerCase());
+    if (i < 0 || i >= room.q.opsi.length) return false;
+    const q = room.q;
+    if (i === q.benar) {
+      clearTimeout(room.timer);
+      const detik = (Date.now() - q.mulai) / 1000;
+      const cepat = Math.max(0, Math.round(5 * (1 - detik / (envMs('ANTISWGC_ADU_MS', 30000) / 1000))));
+      p.streak++;
+      const poin = 10 + cepat + (p.streak >= 2 ? Math.min(p.streak - 1, 5) : 0);
+      p.skor += poin;
+      await C.reply('✅ ' + tagDari(p.jid) + ' benar! +' + poin + ' poin (total ' + p.skor + ')', [p.jid]);
+      await aduLanjut(C, room);
+    } else if (room.mode === 'rebutan') {
+      room.lock.add(p.sid); p.streak = 0;
+      await C.reply('❌ ' + tagDari(p.jid) + ' salah, terkunci di soal ini. Yang lain masih bisa rebut!', [p.jid]);
+      if (room.lock.size >= room.players.length) {
+        clearTimeout(room.timer);
+        await C.reply('Semua salah! Jawaban: *' + 'ABCD'[q.benar] + '. ' + q.opsi[q.benar] + '*');
+        await aduLanjut(C, room);
+      }
+    } else {
+      clearTimeout(room.timer);
+      p.nyawa--; p.streak = 0;
+      await C.reply('❌ Salah! Jawaban: *' + 'ABCD'[q.benar] + '. ' + q.opsi[q.benar] + '*\nNyawa ' + tagDari(p.jid) + ' sisa ' + Math.max(0, p.nyawa) + '.', [p.jid]);
+      await aduLanjut(C, room);
+    }
+    return true;
+  }
+  async function tanganiAdu(C, arg) {
+    const kata = String(arg || '').trim().split(/\s+/).filter(Boolean);
+    const sub = (kata[0] || '').toLowerCase();
+    const room = aduSesi.get(C.groupJid);
+    if (/^[a-d]$/i.test(sub) && room) return aduJawab(C, sub);
+    if (['stop', 'nyerah', 'menyerah', 'batal', 'keluar'].includes(sub)) {
+      if (!room) { await C.reply('Tidak ada sesi Adu Otak di grup ini.'); return true; }
+      const p = room.players.find((x) => x.sid === C.sid);
+      if (!p) { await C.reply('Kamu bukan pemain di sesi ini.'); return true; }
+      if (room.status === 'wait' || room.mode === 'solo') { clearTimeout(room.timer); aduSesi.delete(C.groupJid); await C.reply('🏳️ Sesi Adu Otak dibatalkan.'); return true; }
+      return aduSelesai(C, room, 'menyerah', p), true;
+    }
+    if (['terima', 'acc', 'gas', 'ok', 'oke'].includes(sub)) {
+      if (!room || room.status !== 'wait' || !room.undang) { await C.reply('Tidak ada tantangan Adu Otak yang menunggu diterima.'); return true; }
+      if (room.undang !== C.sid) { await C.reply('Tantangan ini bukan buat kamu.'); return true; }
+      room.players.push({ sid: C.sid, jid: C.sender, skor: 0, nyawa: 3, streak: 0 });
+      room.undang = null;
+      await aduMulai(C, room);
+      return true;
+    }
+    if (['tolak', 'gamau', 'nanti'].includes(sub)) {
+      if (room && room.status === 'wait' && room.undang === C.sid) {
+        aduSesi.delete(C.groupJid);
+        await C.reply('❌ Tantangan Adu Otak ditolak, sesi dibatalkan.');
+      } else await C.reply('Tidak ada tantangan buat kamu.');
+      return true;
+    }
+    if (sub === 'gabung' || sub === 'join') {
+      if (!room || room.status !== 'wait' || room.undang) { await C.reply('Tidak ada lobi Adu Otak terbuka. Buat: *.adu buat*'); return true; }
+      if (kata[1] && kata[1].toUpperCase() !== room.code) { await C.reply('Kode lobi salah.'); return true; }
+      if (room.players.some((p) => p.sid === C.sid)) { await C.reply('Kamu sudah di lobi.'); return true; }
+      if (room.players.length >= 6) { await C.reply('Lobi penuh (maks 6).'); return true; }
+      room.players.push({ sid: C.sid, jid: C.sender, skor: 0, nyawa: 3, streak: 0 });
+      await C.reply('✅ ' + tagDari(C.sender) + ' bergabung! (' + room.players.length + '/6)\nHost ketik *.adu mulai*', [C.sender]);
+      return true;
+    }
+    if (sub === 'mulai') {
+      if (!room || room.status !== 'wait') { await C.reply('Tidak ada lobi yang bisa dimulai.'); return true; }
+      if (room.players[0].sid !== C.sid) { await C.reply('Hanya host yang bisa memulai.'); return true; }
+      if (room.players.length < 2) { await C.reply('Minimal 2 pemain. Ajak teman: *.adu gabung ' + room.code + '*'); return true; }
+      await aduMulai(C, room);
+      return true;
+    }
+    if (room) { await C.reply('Masih ada sesi Adu Otak (' + (room.status === 'wait' ? 'lobi' : 'berjalan') + ') di grup ini. Selesaikan atau *.adu stop*.'); return true; }
+    // opsi mode + jumlah soal di mana saja di argumen
+    let mode = 'gantian', rounds = 0;
+    for (const k of kata) {
+      const t = k.toLowerCase();
+      if (['gantian', 'giliran'].includes(t)) mode = 'gantian';
+      else if (['rebutan', 'cepat'].includes(t)) mode = 'rebutan';
+      else if (/^\d{1,2}$/.test(t)) rounds = Math.min(20, Math.max(3, parseInt(t, 10)));
+    }
+    if (sub === 'solo' || sub === 'sendiri') {
+      const r = { mode: 'solo', status: 'wait', rounds, players: [{ sid: C.sid, jid: C.sender, skor: 0, nyawa: 3, streak: 0 }] };
+      aduSesi.set(C.groupJid, r);
+      await aduMulai(C, r);
+      return true;
+    }
+    if (sub === 'buat') {
+      const code = Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
+      const r = { mode, status: 'wait', rounds, code, players: [{ sid: C.sid, jid: C.sender, skor: 0, nyawa: 3, streak: 0 }] };
+      aduSesi.set(C.groupJid, r);
+      await C.reply('🧠 *LOBI ADU OTAK* Mode *' + mode + '*\nKode: *' + code + '*\nTeman gabung: *.adu gabung ' + code + '*\nSetelah ≥2 orang, host ketik *.adu mulai*.');
+      return true;
+    }
+    const ci = ctxInfo(C.msg);
+    const target = (ci.mentionedJid || [])[0] || ci.participant;
+    if (target) {
+      if (jidId(target) === C.sid) { await C.reply('Tidak bisa menantang diri sendiri 😅 Coba *.adu solo*'); return true; }
+      const r = { mode, status: 'wait', rounds, undang: jidId(target), players: [{ sid: C.sid, jid: C.sender, skor: 0, nyawa: 3, streak: 0 }] };
+      aduSesi.set(C.groupJid, r);
+      await C.reply('🧠 ' + tagDari(C.sender) + ' menantang ' + tagDari(target) + ' Adu Otak mode *' + mode + '*!\n' + tagDari(target) + ' ketik *terima* untuk mulai, *tolak* untuk menolak.', [C.sender, target]);
+      return true;
+    }
+    await C.reply('🧠 *ADU OTAK*\n● *.adu solo* — main sendiri\n● *.adu @tag* — tantang teman (gantian)\n● *.adu @tag rebutan 10* — rebutan, 10 soal\n● *.adu buat* — lobi berkode, teman *.adu gabung KODE*, host *.adu mulai*\nJawab ketik *A/B/C/D* langsung. *.adu stop* berhenti.');
+    return true;
+  }
+
+  // ---- AKINATOR lokal
+  function akiSkor(sesi) {
+    const tema = AKI_TEMA[sesi.tema];
+    const bobot = { 1: 2, 2: -2, 3: 0, 4: 0.7, 5: -0.7 };
+    return tema.pool
+      .filter(([nama]) => !sesi.buang.has(nama))
+      .map(([nama, attr]) => {
+        let skor = 0;
+        sesi.jawaban.forEach((j, i) => { if (j) skor += (attr[tema.tanya[i][0]] ? 1 : -1) * bobot[j]; });
+        return { nama, skor };
+      })
+      .sort((a, b) => b.skor - a.skor);
+  }
+  async function akiTanya(C, sesi) {
+    const tema = AKI_TEMA[sesi.tema];
+    const peringkat = akiSkor(sesi);
+    const terjawab = sesi.jawaban.filter(Boolean).length;
+    const sisaTanya = tema.tanya.findIndex((_, i) => !sesi.jawaban[i]);
+    const yakin = peringkat.length && terjawab >= 3 && peringkat[0].skor >= 5 && (peringkat.length === 1 || peringkat[0].skor - peringkat[1].skor >= 3);
+    if (yakin || sisaTanya < 0) {
+      if (!peringkat.length) {
+        akiSesi.delete(C.groupJid + '|' + C.sid);
+        await C.reply('😵 Akinator menyerah! Aku tidak bisa menebak yang kamu pikirkan.');
+        return;
+      }
+      sesi.state = 'confirm';
+      sesi.tebakan = peringkat[0].nama;
+      await C.reply('🎯 *TEBAKAN AKINATOR*\n\nApakah yang kamu pikirkan *' + sesi.tebakan + '*?\nBalas *1* (Ya) atau *2* (Tidak)');
+      return;
+    }
+    sesi.state = 'question';
+    sesi.tanyaKe = sisaTanya;
+    const persen = Math.min(95, Math.round((terjawab / tema.tanya.length) * 100));
+    await C.reply('🧠 *AKINATOR* • Tema ' + tema.nama + ' • Progress ' + persen + '%\n\n❓ ' + tema.tanya[sisaTanya][1] +
+      '\n\n1. Ya\n2. Tidak\n3. Tidak tahu\n4. Mungkin\n5. Mungkin tidak\n0. Kembali\n\nBalas angkanya langsung, atau *.akinator <angka>*');
+  }
+  async function akiJawab(C, input) {
+    const key = C.groupJid + '|' + C.sid;
+    const sesi = akiSesi.get(key);
+    if (!sesi) return false;
+    if (sesi.state === 'theme') {
+      if (!AKI_TEMA[input]) return false;
+      sesi.tema = Number(input); sesi.jawaban = []; sesi.buang = new Set();
+      await akiTanya(C, sesi);
+      return true;
+    }
+    if (sesi.state === 'confirm') {
+      if (['1', 'ya', 'y'].includes(input)) {
+        const total = sesi.jawaban.filter(Boolean).length;
+        akiSesi.delete(key);
+        await C.reply('🎯 *KETEBAK!* Yang kamu pikirkan: *' + sesi.tebakan + '*\nTotal pertanyaan: ' + total + '\nMain lagi: *.akinator*');
+        return true;
+      }
+      if (['2', 'tidak', 'n'].includes(input)) {
+        sesi.buang.add(sesi.tebakan);
+        await C.reply('❌ Bukan itu? Oke, Akinator lanjut mencari...');
+        await akiTanya(C, sesi);
+        return true;
+      }
+      return false;
+    }
+    if (input === '0') {
+      const terakhir = sesi.jawaban.map((j, i) => j ? i : -1).filter((i) => i >= 0).pop();
+      if (terakhir === undefined) { await C.reply('⚠️ Belum ada pertanyaan sebelumnya.'); return true; }
+      sesi.jawaban[terakhir] = null;
+      await akiTanya(C, sesi);
+      return true;
+    }
+    if (!['1', '2', '3', '4', '5'].includes(input)) return false;
+    sesi.jawaban[sesi.tanyaKe] = Number(input);
+    await akiTanya(C, sesi);
+    return true;
+  }
+  async function tanganiAkinator(C, arg) {
+    const key = C.groupJid + '|' + C.sid;
+    const input = String(arg || '').trim().toLowerCase();
+    if (['stop', 'nyerah', 'batal'].includes(input)) {
+      if (!akiSesi.has(key)) { await C.reply('Tidak ada game Akinator aktif buat kamu.'); return true; }
+      akiSesi.delete(key);
+      await C.reply('🏳️ Game Akinator dihentikan.');
+      return true;
+    }
+    if (akiSesi.has(key)) {
+      if (await akiJawab(C, input)) return true;
+      await C.reply('Selesaikan Akinator kamu dulu, balas angkanya, atau *.akinator stop*.');
+      return true;
+    }
+    akiSesi.set(key, { state: 'theme', jawaban: [], buang: new Set() });
+    if (AKI_TEMA[input]) { await akiJawab(C, input); return true; }
+    await C.reply('🎭 *AKINATOR*\nPikirkan satu hal, aku akan menebaknya.\nPilih tema:\n1. Karakter\n2. Hewan\n3. Benda\n\nBalas angka *1*, *2*, atau *3*. Batal: *.akinator stop*');
+    return true;
+  }
+
+  // ---- BOMB 3x3
+  const ANGKA_EMOJI = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣'];
+  function bombPapan(sesi) {
+    return [0, 3, 6].map((r) => sesi.kotak.slice(r, r + 3).map((k, i) => k.buka ? k.isi : ANGKA_EMOJI[r + i]).join('')).join('\n');
+  }
+  async function bombBuka(C, n) {
+    const sesi = bombSesi.get(C.groupJid);
+    if (!sesi) return false;
+    if (!(n >= 1 && n <= 9)) { await C.reply('🚩 Kirim angka 1-9 untuk membuka kotak.'); return true; }
+    const kotak = sesi.kotak[n - 1];
+    if (kotak.buka) { await C.reply('🚩 Kotak ' + ANGKA_EMOJI[n - 1] + ' sudah dibuka, pilih yang lain.'); return true; }
+    kotak.buka = true;
+    if (kotak.isi === '💥') {
+      clearTimeout(sesi.timer); bombSesi.delete(C.groupJid);
+      const poin = poinUser(C.sid, -10);
+      await C.reply('💥 *BOOM!* Kotak ' + ANGKA_EMOJI[n - 1] + ' berisi bom!\n\n' + bombPapan(sesi) + '\n\nPermainan selesai. Poin ' + tagDari(C.sender) + ': ' + poin + ' (-10)', [C.sender]);
+      return true;
+    }
+    const terbuka = sesi.kotak.filter((k) => k.buka).length;
+    const hadiah = 5 + Math.floor(Math.random() * 16);
+    const poin = poinUser(C.sid, hadiah);
+    if (terbuka >= 8) {
+      clearTimeout(sesi.timer); bombSesi.delete(C.groupJid);
+      sesi.kotak.forEach((k) => { k.buka = true; });
+      await C.reply('🎉 *MENANG!* Semua kotak aman terbuka, bom tidak kena!\n\n' + bombPapan(sesi) + '\n\nPoin ' + tagDari(C.sender) + ': ' + poin + ' (+' + hadiah + ')', [C.sender]);
+      return true;
+    }
+    await C.reply('💣 *BOMB*\n\n' + bombPapan(sesi) + '\n\nAman! +' + hadiah + ' poin (total ' + poin + '). Kotak aman: ' + terbuka + '/8\nBuka lagi: ketik angka *1-9*', [C.sender]);
+    return true;
+  }
+  async function tanganiBomb(C, arg) {
+    const sesi = bombSesi.get(C.groupJid);
+    const n = parseInt(String(arg || '').trim(), 10);
+    if (sesi && Number.isInteger(n)) return bombBuka(C, n);
+    if (sesi) { await C.reply('Sesi Bomb belum selesai!\n\n' + bombPapan(sesi) + '\n\nKetik angka *1-9*, atau *.nyerah*'); return true; }
+    const isi = kocok(['💥', '✅', '✅', '✅', '✅', '✅', '✅', '✅', '✅']);
+    const baru = { kotak: isi.map((x) => ({ isi: x, buka: false })), timer: null };
+    baru.timer = setTimeout(async () => {
+      if (bombSesi.get(C.groupJid) !== baru) return;
+      bombSesi.delete(C.groupJid);
+      const idx = baru.kotak.findIndex((k) => k.isi === '💥');
+      await C.sock.sendMessage(C.groupJid, { text: '⏰ Waktu Bomb habis! Bom berada di kotak ' + ANGKA_EMOJI[idx] + '.' }).catch(() => {});
+    }, envMs('ANTISWGC_BOMB_MS', 180000));
+    baru.timer.unref?.();
+    bombSesi.set(C.groupJid, baru);
+    await C.reply('💣 *B O M B*\n\nBuka 9 kotak di bawah ini, satu berisi bom. Buka semua yang aman untuk menang!\n\n' + bombPapan(baru) + '\n\nKetik angka *1-9* langsung, atau *.bomb <angka>*\nTimeout 3 menit • *.nyerah* menyerah');
+    return true;
+  }
+
+  // ---- MINESWEEPER 6x6, 6 bom, klik pertama aman
+  const MINE_N = 6, MINE_BOM = 6;
+  const mineTetangga = (i) => {
+    const r = Math.floor(i / MINE_N), c = i % MINE_N, out = [];
+    for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+      if (!dr && !dc) continue;
+      const nr = r + dr, nc = c + dc;
+      if (nr >= 0 && nr < MINE_N && nc >= 0 && nc < MINE_N) out.push(nr * MINE_N + nc);
+    }
+    return out;
+  };
+  function minePapan(g, bukaSemua) {
+    const kolom = ['🇦', '🇧', '🇨', '🇩', '🇪', '🇫'];
+    const baris = ['⬛' + kolom.join('')];
+    for (let r = 0; r < MINE_N; r++) {
+      let line = ANGKA_EMOJI[r];
+      for (let c = 0; c < MINE_N; c++) {
+        const i = r * MINE_N + c;
+        if (g.bom && g.bom.has(i) && (bukaSemua || g.terbuka.has(i))) line += g.kena === i ? '💥' : '💣';
+        else if (g.terbuka.has(i)) line += g.angka[i] ? ANGKA_EMOJI[g.angka[i] - 1] : '🟦';
+        else line += '⬜';
+      }
+      baris.push(line);
+    }
+    return baris.join('\n');
+  }
+  async function mineBuka(C, koordinat) {
+    const g = mineSesi.get(C.groupJid);
+    if (!g) return false;
+    const m = /^([a-f])([1-6])$/i.exec(String(koordinat || '').trim());
+    if (!m) { await C.reply('🚩 Format koordinat: huruf A-F + angka 1-6, contoh *.minesweeper B3*'); return true; }
+    if (g.pemilik !== C.sid) { await C.reply('Sesi Minesweeper ini punya ' + tagDari(g.jid) + ', tunggu selesai atau dia *.nyerah*.', [g.jid]); return true; }
+    const i = (Number(m[2]) - 1) * MINE_N + (m[1].toLowerCase().charCodeAt(0) - 97);
+    if (g.terbuka.has(i)) { await C.reply('🚩 Kotak ' + koordinat.toUpperCase() + ' sudah terbuka.'); return true; }
+    if (!g.bom) {
+      const aman = new Set([i, ...mineTetangga(i)]);
+      const pool = kocok(Array.from({ length: MINE_N * MINE_N }, (_, k) => k).filter((k) => !aman.has(k)));
+      g.bom = new Set(pool.slice(0, MINE_BOM));
+      g.angka = Array.from({ length: MINE_N * MINE_N }, (_, k) => mineTetangga(k).filter((n) => g.bom.has(n)).length);
+    }
+    if (g.bom.has(i)) {
+      g.kena = i;
+      mineSesi.delete(C.groupJid);
+      await C.reply('💥 *BOOM!* Kamu menginjak bom di ' + koordinat.toUpperCase() + '.\n\n' + minePapan(g, true) + '\n\nMain lagi: *.minesweeper*');
+      return true;
+    }
+    const tumpuk = [i];
+    while (tumpuk.length) {
+      const k = tumpuk.pop();
+      if (g.terbuka.has(k) || g.bom.has(k)) continue;
+      g.terbuka.add(k);
+      if (!g.angka[k]) tumpuk.push(...mineTetangga(k));
+    }
+    const target = MINE_N * MINE_N - MINE_BOM;
+    if (g.terbuka.size >= target) {
+      mineSesi.delete(C.groupJid);
+      const poin = poinUser(C.sid, 100);
+      await C.reply('🎉 *MENANG!* Semua kotak aman terbuka!\n\n' + minePapan(g, true) + '\n\n+100 poin, total ' + poin + '.', [C.sender]);
+      return true;
+    }
+    await C.reply('💣 *MINESWEEPER*\n\n' + minePapan(g) + '\n\nKotak aman terbuka: ' + g.terbuka.size + '/' + target + '\nBuka lagi: ketik koordinat, contoh *B3*');
+    return true;
+  }
+  async function tanganiMine(C, arg) {
+    const g = mineSesi.get(C.groupJid);
+    const input = String(arg || '').trim();
+    if (['stop', 'nyerah', 'batal'].includes(input.toLowerCase())) {
+      if (!g) { await C.reply('Tidak ada Minesweeper aktif.'); return true; }
+      mineSesi.delete(C.groupJid);
+      await C.reply('🏳️ Minesweeper dihentikan. Posisi bom:\n\n' + minePapan(g, true));
+      return true;
+    }
+    if (g && input) return mineBuka(C, input);
+    if (g) { await C.reply('Masih ada Minesweeper di grup ini.\n\n' + minePapan(g) + '\n\nKetik koordinat contoh *B3*, atau *.minesweeper stop*'); return true; }
+    const baru = { pemilik: C.sid, jid: C.sender, terbuka: new Set(), bom: null, angka: [], kena: -1 };
+    mineSesi.set(C.groupJid, baru);
+    await C.reply('💣 *MINESWEEPER* 6x6 • 6 bom\n\n' + minePapan(baru) + '\n\nKetik koordinat untuk membuka kotak, contoh: *B3* (kolom B, baris 3).\nBuka semua kotak aman untuk menang. Klik pertama selalu aman.');
+    return true;
+  }
+
+  // ---- SUIT PVP: tantang di grup, pilih lewat chat pribadi bot
+  const suitMenang = (a, b) => (a === 'batu' && b === 'gunting') || (a === 'gunting' && b === 'kertas') || (a === 'kertas' && b === 'batu');
+  async function suitSelesai(C, room) {
+    clearTimeout(room.timer);
+    if (suitSesi.get(room.groupJid) === room) suitSesi.delete(room.groupJid);
+    const seri = room.pilih1 === room.pilih2;
+    const menang = seri ? null : (suitMenang(room.pilih1, room.pilih2) ? room.p1 : room.p2);
+    const kalah = menang === room.p1 ? room.p2 : room.p1;
+    if (!seri) { poinUser(menang.sid, 50); poinUser(kalah.sid, -10); }
+    await C.sock.sendMessage(room.groupJid, {
+      text: '✊✌️🖐️ *HASIL SUIT PvP*' + (seri ? '\nSERI!' : '') + '\n\n' +
+        tagDari(room.p1.jid) + ' (' + room.pilih1 + ')' + (seri ? '' : menang === room.p1 ? ' 🏆 Menang +50 poin' : ' Kalah -10 poin') + '\n' +
+        tagDari(room.p2.jid) + ' (' + room.pilih2 + ')' + (seri ? '' : menang === room.p2 ? ' 🏆 Menang +50 poin' : ' Kalah -10 poin'),
+      mentions: [room.p1.jid, room.p2.jid],
+    }).catch(() => {});
+  }
+  async function suitPilih(C, pilihan) {
+    for (const room of suitSesi.values()) {
+      if (room.status !== 'play') continue;
+      const saya = room.p1.sid === C.sid ? 'pilih1' : room.p2.sid === C.sid ? 'pilih2' : null;
+      if (!saya) continue;
+      if (room[saya]) { await C.reply('Kamu sudah memilih ' + room[saya] + ', tunggu lawan.'); return true; }
+      room[saya] = pilihan;
+      const lawan = saya === 'pilih1' ? room.p2 : room.p1;
+      await C.reply('Kamu memilih *' + pilihan + '*.' + (room.pilih1 && room.pilih2 ? '' : ' Menunggu lawan memilih...'));
+      if (room.pilih1 && room.pilih2) await suitSelesai(C, room);
+      else await C.sock.sendMessage(lawan.jid, { text: '✊ Lawan sudah memilih suit. Sekarang giliran kamu: balas *batu*, *gunting*, atau *kertas* di chat pribadi ini.' }).catch(() => {});
+      return true;
+    }
+    return false;
+  }
+  async function tanganiSuitPvp(C, arg) {
+    const input = String(arg || '').trim().toLowerCase();
+    if (['batu', 'gunting', 'kertas'].includes(input)) {
+      if (await suitPilih(C, input)) return true;
+      await C.reply('Tidak ada suit PvP aktif buat kamu. Tantang dulu di grup: *.suitpvp @tag*');
+      return true;
+    }
+    const room = suitSesi.get(C.groupJid);
+    if (['terima', 'acc', 'gas', 'ok', 'oke'].includes(input)) {
+      if (!room || room.status !== 'wait' || room.p2.sid !== C.sid) { await C.reply('Tidak ada tantangan suit buat kamu.'); return true; }
+      room.status = 'play';
+      clearTimeout(room.timer);
+      room.timer = setTimeout(async () => {
+        if (suitSesi.get(C.groupJid) !== room) return;
+        suitSesi.delete(C.groupJid);
+        if (!room.pilih1 && !room.pilih2) {
+          await C.sock.sendMessage(C.groupJid, { text: 'Kedua pemain tidak memilih, suit dibatalkan.' }).catch(() => {});
+        } else {
+          const menang = room.pilih1 ? room.p1 : room.p2;
+          const kalah = room.pilih1 ? room.p2 : room.p1;
+          poinUser(menang.sid, 50);
+          await C.sock.sendMessage(C.groupJid, { text: tagDari(kalah.jid) + ' tidak memilih suit, ' + tagDari(menang.jid) + ' menang +50 poin.', mentions: [menang.jid, kalah.jid] }).catch(() => {});
+        }
+      }, envMs('ANTISWGC_SUIT_MS', 60000));
+      room.timer.unref?.();
+      await C.reply('✊ Suit dimulai! ' + tagDari(room.p1.jid) + ' dan ' + tagDari(room.p2.jid) + ', pilih di *chat pribadi bot* biar tidak ketahuan lawan: balas *batu*, *gunting*, atau *kertas*.\nKalau bot belum bisa chat duluan, chat bot dulu sekali lalu balas pilihannya.', [room.p1.jid, room.p2.jid]);
+      for (const p of [room.p1, room.p2]) {
+        await C.sock.sendMessage(p.jid, { text: '✊✌️🖐️ *SUIT PvP*\nMenang +50 poin, kalah -10 poin.\nBalas *batu*, *gunting*, atau *kertas* di sini.' }).catch(() => {});
+      }
+      return true;
+    }
+    if (['tolak', 'gamau', 'nanti', 'gabisa'].includes(input)) {
+      if (room && room.status === 'wait' && room.p2.sid === C.sid) {
+        clearTimeout(room.timer); suitSesi.delete(C.groupJid);
+        await C.reply('❌ ' + tagDari(C.sender) + ' menolak suit, dibatalkan.', [C.sender]);
+      } else await C.reply('Tidak ada tantangan suit buat kamu.');
+      return true;
+    }
+    if (room) { await C.reply('Masih ada suit PvP berjalan di grup ini, tunggu selesai.'); return true; }
+    const ci = ctxInfo(C.msg);
+    const target = (ci.mentionedJid || [])[0] || ci.participant;
+    if (!target) { await C.reply('Siapa yang mau ditantang? Tag orangnya: *.suitpvp @tag*'); return true; }
+    if (jidId(target) === C.sid) { await C.reply('Tidak bisa menantang diri sendiri.'); return true; }
+    const baru = { groupJid: C.groupJid, status: 'wait', p1: { sid: C.sid, jid: C.sender }, p2: { sid: jidId(target), jid: target }, pilih1: null, pilih2: null, timer: null };
+    baru.timer = setTimeout(async () => {
+      if (suitSesi.get(C.groupJid) !== baru) return;
+      suitSesi.delete(C.groupJid);
+      await C.sock.sendMessage(C.groupJid, { text: '⏰ Waktu suit habis, tantangan dibatalkan.' }).catch(() => {});
+    }, envMs('ANTISWGC_SUIT_MS', 60000));
+    baru.timer.unref?.();
+    suitSesi.set(C.groupJid, baru);
+    await C.reply('✊✌️🖐️ *SUIT PvP*\n\n' + tagDari(C.sender) + ' menantang ' + tagDari(target) + '.\n' + tagDari(target) + ' ketik *terima* untuk mulai, *tolak* untuk menolak.', [C.sender, target]);
+    return true;
+  }
+
+  // ---- JUDI BOLA: room, taruhan poin, vote klub
+  async function judiSelesai(C, room) {
+    if (judiSesi.get(C.groupJid) !== room) return;
+    judiSesi.delete(C.groupJid);
+    const hitung = { 1: 0, 2: 0 };
+    Object.values(room.votes).forEach((v) => { if (hitung[v] !== undefined) hitung[v]++; });
+    const menang = hitung[1] === hitung[2] ? String(1 + Math.floor(Math.random() * 2)) : (hitung[1] > hitung[2] ? '1' : '2');
+    const klub = room.clubs[Number(menang) - 1];
+    const pemenang = room.players.filter((p) => room.votes[p.sid] === menang);
+    pemenang.forEach((p) => poinUser(p.sid, 200));
+    await C.sock.sendMessage(C.groupJid, {
+      text: '⚽ Pertandingan selesai!\nPemenang: *' + klub + '* (' + hitung[1] + ' vs ' + hitung[2] + ' suara)\n\n' +
+        (pemenang.length ? 'Yang memilih ' + klub + ':\n' + pemenang.map((p) => '• ' + tagDari(p.jid)).join('\n') + '\n\nMasing-masing +200 poin.' : 'Tidak ada yang memilih klub pemenang.'),
+      mentions: pemenang.map((p) => p.jid),
+    }).catch(() => {});
+  }
+  async function tanganiJudiBola(C, arg) {
+    const kata = String(arg || '').trim().split(/\s+/).filter(Boolean);
+    const sub = (kata[0] || 'help').toLowerCase();
+    const room = judiSesi.get(C.groupJid);
+    if (sub === 'create' || sub === 'buat') {
+      if (room) { await C.reply('Room Judi Bola sudah ada di grup ini.'); return true; }
+      judiSesi.set(C.groupJid, { status: 'open', owner: C.sid, players: [], clubs: [], votes: {} });
+      await C.reply('⚽ Room Judi Bola dibuat. Gabung: *.judibola join* (taruhan 10 poin)');
+      return true;
+    }
+    if (sub === 'join' || sub === 'gabung') {
+      if (!room) { await C.reply('Belum ada room. Buat dulu: *.judibola create*'); return true; }
+      if (room.status !== 'open') { await C.reply('Game sudah dimulai, tidak bisa gabung.'); return true; }
+      if (room.players.some((p) => p.sid === C.sid)) { await C.reply('Kamu sudah bergabung.'); return true; }
+      if (poinUser(C.sid) < 10) { await C.reply('❌ Poin tidak cukup, taruhan 10 poin. Poinmu: ' + poinUser(C.sid)); return true; }
+      poinUser(C.sid, -10);
+      room.players.push({ sid: C.sid, jid: C.sender, paid: 10 });
+      await C.reply('✅ ' + tagDari(C.sender) + ' bergabung, taruhan 10 poin terpasang. (' + room.players.length + ' pemain)', [C.sender]);
+      return true;
+    }
+    if (sub === 'player' || sub === 'pemain') {
+      if (!room) { await C.reply('Belum ada room. Buat dulu: *.judibola create*'); return true; }
+      await C.reply('Pemain Judi Bola:\n' + (room.players.map((p, i) => (i + 1) + '. ' + tagDari(p.jid)).join('\n') || '(belum ada)'), room.players.map((p) => p.jid));
+      return true;
+    }
+    if (sub === 'mulai' || sub === 'start') {
+      if (!room) { await C.reply('Belum ada room. Buat dulu: *.judibola create*'); return true; }
+      if (room.status !== 'open') { await C.reply('Game sudah dimulai.'); return true; }
+      if (room.players.length < 2) { await C.reply('Minimal 2 pemain untuk memulai.'); return true; }
+      room.clubs = kocok(KLUB_BOLA).slice(0, 2);
+      room.status = 'voting';
+      await C.reply('⚽ Game dimulai! Pertandingan: *1 ' + room.clubs[0] + '* vs *2 ' + room.clubs[1] + '*\nPilih: *.judibola vote 1* atau *.judibola vote 2*');
+      return true;
+    }
+    if (sub === 'vote') {
+      if (!room) { await C.reply('Belum ada room. Buat dulu: *.judibola create*'); return true; }
+      if (room.status === 'open') { await C.reply('Game belum dimulai. Ketik *.judibola mulai*'); return true; }
+      if (room.status === 'running') { await C.reply('Pertandingan sedang berjalan.'); return true; }
+      const v = String(kata[1] || '');
+      if (!['1', '2'].includes(v)) { await C.reply('Pilihan tidak valid. Pakai *.judibola vote 1* atau *2*.'); return true; }
+      if (!room.players.some((p) => p.sid === C.sid)) { await C.reply('Kamu belum bergabung di room.'); return true; }
+      room.votes[C.sid] = v;
+      await C.reply('✅ ' + tagDari(C.sender) + ' memilih klub ' + v + ' (' + room.clubs[Number(v) - 1] + ').', [C.sender]);
+      if (Object.keys(room.votes).length === room.players.length) {
+        room.status = 'running';
+        await C.reply('⚽ Semua sudah vote. Pertandingan berjalan, hasil sebentar lagi...');
+        const t = setTimeout(() => judiSelesai(C, room), envMs('ANTISWGC_JUDIBOLA_MS', 10000));
+        t.unref?.();
+      }
+      return true;
+    }
+    if (sub === 'delete' || sub === 'hapus' || sub === 'batal') {
+      if (!room) { await C.reply('Belum ada room.'); return true; }
+      if (room.status === 'running') { await C.reply('Pertandingan sedang berjalan, tunggu selesai.'); return true; }
+      if (room.owner !== C.sid && !C.canAdmin) { await C.reply('❌ Hanya pembuat room/admin yang bisa menghapus room.'); return true; }
+      room.players.forEach((p) => { if (p.paid) poinUser(p.sid, p.paid); });
+      judiSesi.delete(C.groupJid);
+      await C.reply('Room Judi Bola dihapus, taruhan dikembalikan ke semua pemain.');
+      return true;
+    }
+    await C.reply('⚽ *JUDI BOLA*\n● *.judibola create* — buat room\n● *.judibola join* — ikut (taruhan 10 poin)\n● *.judibola player* — daftar pemain\n● *.judibola mulai* — mulai, dua klub acak\n● *.judibola vote 1/2* — pilih klub pemenang\n● *.judibola delete* — hapus room, taruhan kembali\nKlub dengan suara terbanyak menang, pemilihnya +200 poin. Minimal 2 pemain.');
+    return true;
+  }
+
+  // ---- GACHA PET
+  async function tanganiGachaPet(C, arg) {
+    data.__gachapet = data.__gachapet || {};
+    const input = String(arg || '').trim().toLowerCase();
+    let milik = data.__gachapet[C.sid];
+    const roll = async () => {
+      const totalBobot = PET_POOL.reduce((a, p) => a + p[2], 0);
+      let r = Math.random() * totalBobot, pet = PET_POOL[0];
+      for (const p of PET_POOL) { r -= p[2]; if (r <= 0) { pet = p; break; } }
+      const rerollSisa = milik ? Math.max(0, milik.reroll - 1) : 3;
+      milik = { nama: pet[0], rarity: pet[1], level: 1, exp: 0, kenyang: 100, stamina: 100, senang: 100, reroll: rerollSisa };
+      data.__gachapet[C.sid] = milik;
+      saveData(data);
+      await C.reply('🐾 *HASIL GACHA PET*\n\nPet: *' + pet[0] + '*\nRarity: *' + pet[1] + '*\nLevel 1 • EXP 0/100\n🔄 Sisa reroll: ' + rerollSisa + '/3\n\n*.gachapet reroll* acak ulang • *.gachapet* lihat status');
+    };
+    if (input === 'reroll') {
+      if (!milik) { await C.reply('Kamu belum punya pet. Ketik *.gachapet* dulu.'); return true; }
+      if (milik.reroll <= 0) { await C.reply('❌ Kesempatan reroll habis, pet terakhir tersimpan permanen.'); return true; }
+      await roll();
+      return true;
+    }
+    if (!milik) { await roll(); return true; }
+    const bar = (v) => '🟩'.repeat(Math.floor(v / 20)) + '⬜'.repeat(5 - Math.floor(v / 20));
+    await C.reply('🐾 *' + milik.nama + '* (' + milik.rarity + ')\n⭐ Level ' + milik.level + ' • EXP ' + milik.exp + '/100\n\n🍖 Kenyang: ' + bar(milik.kenyang) + ' (' + milik.kenyang + '%)\n⚡ Stamina: ' + bar(milik.stamina) + ' (' + milik.stamina + '%)\n❤️ Kebahagiaan: ' + bar(milik.senang) + ' (' + milik.senang + '%)\n\n🔄 Sisa reroll: ' + milik.reroll + '/3');
+    return true;
+  }
+
+  // ---- PATROLI: polisi & pencuri acak dari member grup
+  async function tanganiPatroli(C) {
+    const peserta = (C.participants || []).map((p) => p.id || p.phoneNumber || p.lid).filter(Boolean)
+      .filter((jid) => jidId(jid) !== jidId(C.sock.user && C.sock.user.id));
+    if (peserta.length < 4) { await C.reply('Minimal 4 member di grup untuk patroli.'); return true; }
+    const acak = kocok(peserta);
+    const polisi = acak[0], pencuri = acak[1];
+    const tahun = 1 + Math.floor(Math.random() * 3);
+    await C.reply('🚨 *Patroli Berhasil, Maling Telah Ditemukan!!*\n\n👮 Polisi: ' + tagDari(polisi) + '\n🕵️ Pencuri: ' + tagDari(pencuri) + '\n\nPencuri ditangkap dan dipenjara selama ' + tahun + ' tahun!', [polisi, pencuri]);
+    return true;
+  }
+
+  // ---- BF: stok Blox Fruits dari wiki, jujur bila tidak terbaca
+  async function tanganiBf(C) {
+    const buah = ['Rocket', 'Spin', 'Blade', 'Spring', 'Bomb', 'Smoke', 'Spike', 'Flame', 'Falcon', 'Ice', 'Sand', 'Dark', 'Diamond', 'Light', 'Rubber', 'Barrier', 'Ghost', 'Magma', 'Quake', 'Buddha', 'Love', 'Spider', 'Sound', 'Phoenix', 'Portal', 'Rumble', 'Pain', 'Blizzard', 'Gravity', 'Mammoth', 'T-Rex', 'Dough', 'Shadow', 'Venom', 'Control', 'Spirit', 'Dragon', 'Leopard', 'Kitsune'];
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 10000);
+      const res = await fetch('https://blox-fruits.fandom.com/api.php?action=parse&page=Blox_Fruit_Dealer&prop=text&format=json', {
+        headers: { 'User-Agent': 'Mozilla/5.0' }, signal: ctrl.signal,
+      });
+      clearTimeout(t);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const json = await res.json();
+      const html = json && json.parse && json.parse.text && json.parse.text['*'];
+      if (!html) throw new Error('data stok kosong');
+      const teks = String(html).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+      const idx = teks.toLowerCase().indexOf('current stock');
+      const segmen = idx >= 0 ? teks.slice(idx, idx + 1200) : '';
+      const stok = buah.filter((b) => new RegExp('\\b' + b.replace('-', '\\-') + '\\b').test(segmen));
+      if (!stok.length) {
+        await C.reply('🍎 *BLOX FRUITS STOCK*\nStok saat ini tidak terbaca dari wiki (halaman berubah/JS). Cek langsung: https://blox-fruits.fandom.com/wiki/Blox_Fruit_Dealer\nStok reset tiap 4 jam.');
+        return true;
+      }
+      await C.reply('🍎 *BLOX FRUITS STOCK*\n\nStok terdeteksi di wiki:\n' + stok.map((s) => '• ' + s).join('\n') + '\n\nReset tiap 4 jam. Sumber: blox-fruits.fandom.com');
+    } catch (e) {
+      await C.reply('🍎 *BLOX FRUITS STOCK*\nGagal ambil stok dari wiki (' + e.message + '). Cek langsung: https://blox-fruits.fandom.com/wiki/Blox_Fruit_Dealer\nStok reset tiap 4 jam.');
+    }
+    return true;
+  }
+
+  // ---- nyerah/hint untuk game baru; return true bila ditangani
+  async function tanganiNyerahHintBaru(C, cmd) {
+    if (cmd === 'nyerah') {
+      const room = aduSesi.get(C.groupJid);
+      if (room && room.players.some((p) => p.sid === C.sid)) return tanganiAdu(C, 'stop');
+      const key = C.groupJid + '|' + C.sid;
+      if (akiSesi.has(key)) return tanganiAkinator(C, 'stop');
+      const bomb = bombSesi.get(C.groupJid);
+      if (bomb) {
+        clearTimeout(bomb.timer); bombSesi.delete(C.groupJid);
+        const idx = bomb.kotak.findIndex((k) => k.isi === '💥');
+        await C.reply('🏳️ Menyerah ya? Bom berada di kotak ' + ANGKA_EMOJI[idx] + '.');
+        return true;
+      }
+      const mine = mineSesi.get(C.groupJid);
+      if (mine && mine.pemilik === C.sid) return tanganiMine(C, 'stop');
+      return false;
+    }
+    if (cmd === 'hint') {
+      const room = aduSesi.get(C.groupJid);
+      if (room && room.status === 'play' && room.q) {
+        if (room.q.hintDipakai) { await C.reply('Petunjuk soal ini sudah dipakai.'); return true; }
+        room.q.hintDipakai = true;
+        const salah = room.q.opsi.map((o, i) => i).filter((i) => i !== room.q.benar);
+        const buang = acakDari(salah);
+        await C.reply('💡 Petunjuk: opsi *' + 'ABCD'[buang] + '. ' + room.q.opsi[buang] + '* itu salah.');
+        return true;
+      }
+      const sesi = akiSesi.get(C.groupJid + '|' + C.sid);
+      if (sesi && sesi.tema) {
+        const peringkat = akiSkor(sesi);
+        await C.reply('💡 Akinator lagi condong ke: *' + (peringkat[0] ? peringkat[0].nama : '?') + '* (skor ' + (peringkat[0] ? peringkat[0].skor : 0) + ')');
+        return true;
+      }
+      const mine = mineSesi.get(C.groupJid);
+      if (mine && mine.pemilik === C.sid) {
+        await C.reply('💡 Angka di kotak = jumlah bom di 8 kotak sekitarnya. Kotak aman terbuka: ' + mine.terbuka.size + '/' + (MINE_N * MINE_N - MINE_BOM));
+        return true;
+      }
+      if (bombSesi.has(C.groupJid)) { await C.reply('💡 Bomb tidak ada petunjuk, murni keberuntungan. Buka kotak yang belum dibuka.'); return true; }
+      return false;
+    }
+    return false;
+  }
+
+  // ---- jawaban teks biasa saat sesi aktif (tanpa prefix)
+  async function jawabGamePolos(sock, msg, text) {
+    const groupJid = msg.key && msg.key.remoteJid;
+    const sender = (msg.key && (msg.key.participant || msg.key.participantAlt)) || groupJid;
+    const sid = jidId(msg.key && msg.key.participantAlt) || jidId(sender);
+    const reply = (t, mentions) => sock.sendMessage(groupJid, { text: t, ...(mentions ? { mentions } : {}) }, { quoted: msg }).catch(() => {});
+    const C = { sock, msg, groupJid, sender, sid, reply, participants: [], canAdmin: false };
+    const t = String(text || '').trim();
+    const rendah = t.toLowerCase();
+    // suit: pilihan di chat pribadi
+    if (['batu', 'gunting', 'kertas'].includes(rendah) && suitSesi.size) {
+      if (await suitPilih(C, rendah)) return true;
+    }
+    if (!groupJid || !groupJid.endsWith('@g.us')) return false;
+    const adu = aduSesi.get(groupJid);
+    if (adu) {
+      if (adu.status === 'wait' && ['terima', 'acc', 'gas', 'ok', 'oke', 'tolak', 'gamau', 'nanti'].includes(rendah)) return tanganiAdu(C, rendah);
+      if (adu.status === 'play' && /^[a-d]$/i.test(t) && adu.players.some((p) => p.sid === sid)) return aduJawab(C, t);
+    }
+    const suit = suitSesi.get(groupJid);
+    if (suit && suit.status === 'wait' && suit.p2.sid === sid && ['terima', 'acc', 'gas', 'ok', 'oke', 'tolak', 'gamau', 'nanti', 'gabisa'].includes(rendah)) {
+      return tanganiSuitPvp(C, rendah);
+    }
+    if (akiSesi.has(groupJid + '|' + sid) && /^[0-5]$/.test(t)) return akiJawab(C, t);
+    if (bombSesi.has(groupJid) && /^[1-9]$/.test(t)) return bombBuka(C, Number(t));
+    const mine = mineSesi.get(groupJid);
+    if (mine && mine.pemilik === sid && /^[a-f][1-6]$/i.test(t)) return mineBuka(C, t);
+    return false;
+  }
+
+  // ---- SMUSIK: sesi visual -> audio. Stiker bersuara asli butuh
+  // prepareWAMessageMedia + proto audioStickerMessage yang tidak
+  // disediakan index.js ke modul ini, jadi hasil jujurnya video
+  // MP4 (visual + suara) dalam satu pesan, bukan stiker bersuara.
+  async function selesaikanSmusik(sock, groupJid, sid, audioBuf, audioExt, quotedMsg) {
+    const key = groupJid + '|' + sid;
+    const sesi = smusikSesi.get(key);
+    if (!sesi) return false;
+    smusikSesi.delete(key);
+    const mp4 = await gabungVisualAudio(sesi.webp, 'webp', sesi.animated, audioBuf, audioExt);
+    await sock.sendMessage(groupJid, {
+      video: mp4,
+      caption: '🎵 Hasil .smusik (visual + suara jadi video). Stiker bersuara asli tidak bisa dibuat bot ini karena index.js tidak menyediakan prepareWAMessageMedia/proto audio sticker.',
+    }, quotedMsg ? { quoted: quotedMsg } : undefined);
+    return true;
+  }
+
+  // ---- ANTIDESAH: hash daftar hitam + daemon model opsional.
+  // Deteksi desah asli butuh model audio (CLAP/AST dsb); tanpa
+  // daemon, yang jalan hanya media yang hash-nya pernah ditandai
+  // admin lewat .antidesah add. Tidak pura-pura bisa menilai suara.
+  function hashMediaNode(node) {
+    const h = node && (node.fileSha256 || node.fileEncSha256);
+    if (!h) return '';
+    try { return Buffer.from(h).toString('base64'); } catch { return ''; }
+  }
+  function nodeMediaDesah(m) {
+    const cari = (node, depth) => {
+      if (!node || typeof node !== 'object' || depth > 6) return null;
+      if (node.audioStickerMessage) return { jenis: 'stiker suara', node: node.audioStickerMessage.message?.stickerMessage || node.audioStickerMessage };
+      if (node.audioMessage) return { jenis: 'voice note/audio', node: node.audioMessage };
+      if (node.videoMessage) return { jenis: 'video', node: node.videoMessage };
+      if (node.stickerMessage && node.stickerMessage.audioMessage) return { jenis: 'stiker suara', node: node.stickerMessage };
+      for (const v of Object.values(node)) { const r = cari(v, depth + 1); if (r) return r; }
+      return null;
+    };
+    return cari(m, 0);
+  }
+  async function nilaiDesahDaemon(buf, ext) {
+    const url = process.env.ANTIDESAH_DAEMON_URL;
+    if (!url) return null;
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 8000);
+    try {
+      const res = await fetch(url.replace(/\/+$/, '') + '/scan', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ audioBase64: buf.toString('base64'), ext: ext || 'ogg' }),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) return null;
+      const json = await res.json().catch(() => null);
+      if (!json) return null;
+      const skor = Number(json.score ?? json.moanScore ?? json.prob ?? NaN);
+      return { desah: json.desah === true || json.moan === true || (Number.isFinite(skor) && skor >= 0.7), skor };
+    } catch { return null; } finally { clearTimeout(t); }
+  }
   const escSvg = (t) => String(t ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   function bungkusTeks(teks, maks, maksBaris) {
     const kata = String(teks || 'halo').slice(0, 300).split(/\s+/).filter(Boolean);
@@ -922,6 +1980,20 @@ function createAntiSwgc(options = {}) {
       e.chatCount[sid] = (e.chatCount[sid] || 0) + 1;
       e.lastChat[sid] = Date.now();
 
+      // smusik: audio yang dikirim sesudah .smusik menyelesaikan sesi
+      if (smusikSesi.has(groupJid + '|' + sid) && msg.message && msg.message.audioMessage) {
+        try {
+          const { buf, jenis, node } = await unduhMediaNode(sock, groupJid, msg.message, msg.key.id, sender);
+          if (await selesaikanSmusik(sock, groupJid, sid, buf, extDariNode(jenis, node), msg)) return true;
+        } catch (err) {
+          await sock.sendMessage(groupJid, { text: 'Gagal .smusik: ' + err.message }, { quoted: msg }).catch(() => {});
+          return true;
+        }
+      }
+      // jawaban game teks biasa (A/B/C/D, angka, koordinat, terima/tolak)
+      if (text && !captchaWait.has(groupJid + '|' + sid)) {
+        if (await jawabGamePolos(sock, msg, text)) return true;
+      }
       if (owners.includes(sid) || owners.includes(jidId(sender))) return false;
 
       const anyOn = GUARD_FEATURES.some((f) => guardCfg(groupJid, f).on) || e.antiaudiosticker || e.antiranjau || e.antidesah || e.mutes.includes(sid) || (e.banchat || []).includes(sid) || (e.banchat || []).includes(jidId(sender));
@@ -1015,6 +2087,28 @@ function createAntiSwgc(options = {}) {
         const key = hash ? Buffer.from(hash).toString('base64') : '';
         if (key && (e.blstik || []).includes(key)) {
           return punish(sock, groupJid, msg, sender, 'stiker ini ada di daftar hitam (antiranjau).', false);
+        }
+      }
+      if (e.antidesah) {
+        const media = nodeMediaDesah(m);
+        if (media) {
+          const hash = hashMediaNode(media.node);
+          let kena = !!(hash && (e.desahBl || []).includes(hash));
+          let alasan = 'media desah daftar hitam';
+          if (!kena && process.env.ANTIDESAH_DAEMON_URL && typeof sock.downloadMediaMessage === 'function') {
+            try {
+              const buf = await sock.downloadMediaMessage(msg, 'buffer', {});
+              const nilai = buf && buf.length ? await nilaiDesahDaemon(Buffer.from(buf), 'ogg') : null;
+              if (nilai && nilai.desah) { kena = true; alasan = 'terdeteksi desah oleh daemon model' + (Number.isFinite(nilai.skor) ? ' (skor ' + Math.round(nilai.skor * 100) + '%)' : ''); }
+            } catch {}
+          }
+          if (kena) {
+            e.desahWarn = e.desahWarn || {};
+            e.desahWarn[sid] = (e.desahWarn[sid] || 0) + 1;
+            const warn = e.desahWarn[sid];
+            saveData(data);
+            return punish(sock, groupJid, msg, sender, media.jenis + ' ' + alasan + ' dilarang di grup ini. Warn ' + warn + '/3.', warn >= 3);
+          }
         }
       }
       for (const [name, test, reason] of checks) {
@@ -1221,31 +2315,25 @@ function createAntiSwgc(options = {}) {
     lastSock = sock;
     const raw = String(text || '').trim();
     const m = /^[.!#/](\w+)(?:\s+([\s\S]+))?$/.exec(raw);
-    if (!m) return false;
+    if (!m) return jawabGamePolos(sock, msg, raw);
     let cmd = m[1].toLowerCase();
-    const SINGKATAN = { cekid: 'cekidgc', tt: 'tiktokdl', tiktok: 'tiktokdl', yt: 'ytmp4', ytmp: 'ytmp3', ig: 'instagramdl', insta: 'instagramdl', fb: 'facebookdl', spotify: 'spotifydl', pin: 'pindl', mf: 'mediafiredl', gh: 'githubdl', snack: 'snackvideodl', thread: 'threaddl', menuu: 'menu', pingg: 'ping', antilin: 'antilink', antistiker: 'antisticker' };
     if (SINGKATAN[cmd]) cmd = SINGKATAN[cmd];
     const arg = (m[2] || '').trim();
     const groupJid = msg.key && msg.key.remoteJid;
     const inGroup = groupJid && groupJid.endsWith('@g.us');
     const sender = msg.key.participant || msg.key.participantAlt;
-    const isOwner = msg.key.fromMe || owners.includes(jidId(sender)) || owners.includes(jidId(msg.key.participantAlt));
+    const isOwner = await cekOwner(sock, groupJid, msg);
     const reply = (t, mentions) => sock.sendMessage(groupJid, { text: t, ...(mentions ? { mentions } : {}) }, { quoted: msg }).catch(() => {});
     if (inGroup && cmd !== 'botmode' && groupData(groupJid).extra.botmode === 'self' && !isOwner) return true;
 
     const ALIAS = { antispam: 'antiflood', antipromote: 'antikudeta', antitagsw: null, antilongtext: null };
     const feature = ALIAS[cmd] === undefined ? cmd : ALIAS[cmd];
-    const ADMIN_CMDS = ['kick', 'add', 'promote', 'demote', 'hidetag', 'tagall', 'mute', 'unmute',
-      'warn', 'unwarn', 'listwarn', 'resetwarn', 'votekick', 'opengc', 'closegc', 'link', 'resetlink',
-      'setnamegc', 'setdescgc', 'setppgc', 'delete', 'pinpesan', 'setrules', 'setwelcome', 'setgoodbye',
-      'setintro', 'jadwalgc', 'absen', 'note', 'poll'];
     const isFeature = GUARD_FEATURES.includes(feature);
-    const KNOWN = isFeature || ADMIN_CMDS.includes(cmd) ||
-      ['rules', 'infogc', 'listadmin', 'listonline', 'listinaktif', 'totalchat', 'rankgrup',
-       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist', 'fitur', 'addowner', 'delowner', 'listowner', 'status', 'backup', 'sewa', 'premium', 'broadcast', 'jadwalbuka', 'jadwaltutup', 'tesfitur', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro', 'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat', 'antibangrup', 'tiktokdl', 'ytmp4', 'ytmp3', 'instagramdl', 'facebookdl', 'spotifydl', 'capcutdl', 'pindl', 'mediafiredl', 'githubdl', 'terabox', 'snackvideodl', 'douyindl', 'threaddl', 'aio', 'dl', 'brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme', 'temagc', 'antidesah', 'antiranjau', 'autoclear', 'antiaudiosticker', 'blstik', 'whitesticker', 'listblstik', 'iqc', 'fakewa', 'fakestory', 'faketweet', 'idch', 'fakecall', 'fakecall2', 'fakech', 'fakedana', 'fakedev', 'fakedev2', 'fakedev3', 'fakedev4', 'fakedev7', 'afinitasml', 'afinitasml2', 'amongustext', 'tiktokchat', 'topixel', 'ttkomen', 'ttqc', 'typographytext', 'uhdpaper', 'underwatertext', 'adu', 'aduon', 'akinator', 'asahotak', 'bf', 'bomb', 'bonanza', 'caklontong', 'dadu', 'gachapet', 'hangman', 'hint', 'jawab', 'judibola', 'kataacak', 'minesweeper', 'nyerah', 'patroli', 'quiz', 'quizon', 'sambungkata', 'siapakahaku', 'siapakahakuon', 'slot', 'suitbot', 'suitpvp', 'susunkata', 'tebakanmlon', 'tebakbendaon', 'tebakgameon', 'tebakkaguyaon', 'tebaklaguon', 'tebaklirikon', 'tebaklogoon', 'tebakgambar', 'tebaklogo', 'tebaklagu', 'tebakbenda', 'tebakgame', 'tebakml', 'tebaklirik', 'tekateki', 'tictactoe'].includes(cmd);
+    const KNOWN = SEMUA_PERINTAH.includes(cmd);
     if (!KNOWN) {
-      const semua = [...GUARD_FEATURES, ...ADMIN_CMDS,
-        'rules','infogc','listadmin','totalchat','afk','ultah','guard','menu','ping','addowner','delowner','listowner','status','backup','sewa','premium','broadcast','jadwalbuka','jadwaltutup','tesfitur','antiswgc','antibug'];
+      // Kode salah: langsung kasih list kode yang paling mendekati
+      // (tanpa reaksi emoji, itu diatur index.js lewat perintahDikenal).
+      const semua = SEMUA_PERINTAH;
       const jarak = (a, b) => {
         const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
         for (let j = 1; j <= b.length; j++) d[0][j] = j;
@@ -1253,19 +2341,15 @@ function createAntiSwgc(options = {}) {
           d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1));
         return d[a.length][b.length];
       };
-      const dekat = semua
-        .map((k) => [k, Math.min(jarak(cmd, k), k.includes(cmd) || cmd.includes(k) ? 1 : 99)])
-        .filter(([, n]) => n <= 3)
-        .sort((a, b) => a[1] - b[1])
-        .slice(0, 3)
+      const dekat = [...new Set(semua)]
+        .map((k) => [k, Math.min(jarak(cmd, k), k.startsWith(cmd) || cmd.startsWith(k) ? 1 : k.includes(cmd) || cmd.includes(k) ? 2 : 99)])
+        .sort((a, b) => a[1] - b[1] || a[0].length - b[0].length)
+        .slice(0, 5)
         .map(([k]) => '.' + k);
-      if (dekat.length) {
-        await reply('Perintah *.' + cmd + '* tidak ditemukan. Mungkin maksudmu:\n' + dekat.join('\n'));
-        return true;
-      }
-      return false;
+      await reply('Perintah *.' + cmd + '* tidak ditemukan. Mungkin maksudmu:\n' + dekat.join('\n'));
+      return true;
     }
-    if (!inGroup && !['menu', 'help', 'ping', 'menulist', 'fitur'].includes(cmd)) { await reply('Perintah ini khusus di dalam grup.'); return true; }
+    if (!inGroup && !['menu', 'help', 'ping', 'menulist', 'fitur', 'suitpvp'].includes(cmd)) { await reply('Perintah ini khusus di dalam grup.'); return true; }
 
     if (['addowner', 'delowner', 'listowner'].includes(cmd)) {
       if (!isOwner) { await reply('Perintah ini khusus owner bot.'); return true; }
@@ -1276,7 +2360,7 @@ function createAntiSwgc(options = {}) {
       const ci = ctxInfo(msg);
       let nomor = '';
       const target = (ci.mentionedJid || [])[0] || ci.participant || '';
-      if (target) nomor = jidId(target);
+      if (target) nomor = await nomorAsli(sock, groupJid, target);
       if (!nomor) {
         nomor = arg.replace(/\D/g, '');
         if (nomor.startsWith('0')) nomor = '62' + nomor.slice(1);
@@ -1626,7 +2710,7 @@ function createAntiSwgc(options = {}) {
       return true;
     }
     if (['acc', 'resetwelcome', 'resetgoodbye', 'resetintro', 'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat'].includes(cmd)) {
-      if (cmd === 'cekidgc') { await reply('ID grup: ' + groupJid); return true; }
+      if (cmd === 'cekidgc') { await kirimIdSalin(sock, groupJid, msg, 'ID grup', groupJid); return true; }
       if (!(await needAdmin())) return true;
       if (cmd === 'acc') {
         try {
@@ -1692,17 +2776,123 @@ function createAntiSwgc(options = {}) {
         const PRESET = { pink:'ff69b4', biru:'1e90ff', ungu:'9b59b6', hitam:'121212', hijau:'2ecc71', merah:'e74c3c', kuning:'f1c40f', oren:'e67e22', putih:'f5f6fa' };
         const q = arg.toLowerCase();
         const hex = PRESET[q] || (/^#?[0-9a-f]{6}$/i.test(q) ? q.replace('#','') : null);
-        if (!hex && q !== 'reset') { await reply('Pilih warna tema grup:\n' + Object.keys(PRESET).map(w => '● .temagc ' + w).join('\n') + '\n● .temagc reset'); return true; }
+        const urlFoto = /^https?:\/\/\S+$/i.test(arg.trim()) ? arg.trim() : null;
+        // Foto dari reply, dari caption foto itu sendiri, atau dokumen gambar
+        const ciT = ctxInfo(msg);
+        const unwrap = (mm) => {
+          let cur = mm || {};
+          for (let i = 0; i < 5; i++) {
+            const inner = cur.ephemeralMessage?.message || cur.viewOnceMessage?.message ||
+              cur.viewOnceMessageV2?.message || cur.documentWithCaptionMessage?.message;
+            if (!inner) break;
+            cur = inner;
+          }
+          return cur;
+        };
+        const quoted = unwrap(ciT.quotedMessage);
+        const sendiri = unwrap(msg.message);
+        const fotoDari = (mm) => {
+          if (mm.imageMessage) return mm;
+          if (mm.documentMessage && /^image\//i.test(mm.documentMessage.mimetype || '')) return mm;
+          return null;
+        };
+        const fotoQuoted = fotoDari(quoted);
+        const fotoSendiri = fotoDari(sendiri);
+        if (!hex && q !== 'reset' && !fotoQuoted && !fotoSendiri && !urlFoto) {
+          await reply('Pilih tema grup:\n' + Object.keys(PRESET).map(w => '● .temagc ' + w).join('\n') +
+            '\n● .temagc #ff69b4 (kode hex)\n● Reply foto dengan .temagc (wallpaper foto)\n● .temagc <link foto>\n● .temagc reset');
+          return true;
+        }
         try {
+          // --- encoding protobuf tema chat (cara Kaguya) ---
           const varint = (v) => { let n = BigInt(v); if (n < 0n) n += 1n << 64n; const o = []; while (n > 0x7fn) { o.push(Number(n & 0x7fn) | 0x80); n >>= 7n; } o.push(Number(n)); return Buffer.from(o); };
           const tag = (f, w) => varint((f << 3) | w);
           const fV = (f, v) => Buffer.concat([tag(f, 0), varint(v)]);
           const fB = (f, b) => { const buf = Buffer.isBuffer(b) ? b : Buffer.from(b); return Buffer.concat([tag(f, 2), varint(buf.length), buf]); };
           const f32 = (f, v) => { const b = Buffer.alloc(4); b.writeUInt32LE(v >>> 0); return Buffer.concat([tag(f, 5), b]); };
-          const cor = hex ? ((0xff000000 | parseInt(hex, 16)) >>> 0) : 0;
-          const theme = q === 'reset'
-            ? Buffer.concat([fV(1, Date.now()), fV(2, 1)])
-            : Buffer.concat([fV(1, Date.now()), fB(11, Buffer.concat([f32(1, cor), f32(2, cor), fV(3, 1)]))]);
+          const fFloat = (f, v) => { const b = Buffer.alloc(4); b.writeFloatLE(v); return Buffer.concat([tag(f, 5), b]); };
+
+          let theme;
+          let label;
+          if (q === 'reset') {
+            theme = Buffer.concat([fV(1, Date.now()), fV(2, 1)]);
+            label = 'reset ke bawaan';
+          } else if (hex) {
+            const cor = (0xff000000 | parseInt(hex, 16)) >>> 0;
+            theme = Buffer.concat([fV(1, Date.now()), fB(11, Buffer.concat([f32(1, cor), f32(2, cor), fV(3, 1)]))]);
+            label = q;
+          } else {
+            // Wallpaper foto: unduh, enkripsi ala chat-wallpaper, upload MMS
+            let imgBuf;
+            if (urlFoto) {
+              const res = await fetch(urlFoto, { signal: AbortSignal.timeout(20000) });
+              if (!res.ok) throw new Error('link foto menjawab ' + res.status);
+              if (!/^image\//i.test(res.headers.get('content-type') || '')) throw new Error('link itu bukan file gambar');
+              imgBuf = Buffer.from(await res.arrayBuffer());
+            } else {
+              if (typeof sock.downloadMediaMessage !== 'function') throw new Error('bot tidak bisa unduh foto');
+              const sumber = fotoQuoted
+                ? { key: { remoteJid: groupJid, id: ciT.stanzaId, participant: ciT.participant }, message: quoted }
+                : msg;
+              imgBuf = await sock.downloadMediaMessage(sumber, 'buffer', {});
+            }
+            if (!Buffer.isBuffer(imgBuf) || !imgBuf.length) throw new Error('foto kosong/gagal diunduh');
+
+            const mediaKey = crypto.randomBytes(32);
+            const expanded = Buffer.from(crypto.hkdfSync('sha256', mediaKey, Buffer.alloc(32), Buffer.from('WhatsApp Chat Wallpaper Keys'), 112));
+            const iv = expanded.subarray(0, 16);
+            const cipher = crypto.createCipheriv('aes-256-cbc', expanded.subarray(16, 48), iv);
+            const enc = Buffer.concat([cipher.update(imgBuf), cipher.final()]);
+            const mac = crypto.createHmac('sha256', expanded.subarray(48, 80)).update(Buffer.concat([iv, enc])).digest().subarray(0, 10);
+            const encFile = Buffer.concat([enc, mac]);
+            const fileSha256 = crypto.createHash('sha256').update(imgBuf).digest();
+            const fileEncSha256 = crypto.createHash('sha256').update(encFile).digest();
+
+            let directPath = null;
+            const mediaConn = (sock.refreshMediaConn && await sock.refreshMediaConn(false).catch(() => null)) ||
+              (sock.refreshMediaConn && await sock.refreshMediaConn(true).catch(() => null));
+            if (mediaConn && mediaConn.auth) {
+              const token = fileEncSha256.toString('base64url');
+              const hosts = (mediaConn.hosts && mediaConn.hosts.length) ? mediaConn.hosts : [{ hostname: 'mmg.whatsapp.net' }];
+              for (const h of hosts) {
+                const host = h.hostname || h;
+                try {
+                  const res = await fetch('https://' + host + '/mms/chat-wallpaper-image/' + encodeURIComponent(token) +
+                    '?auth=' + encodeURIComponent(mediaConn.auth) + '&token=' + encodeURIComponent(token), {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/octet-stream', Origin: 'https://web.whatsapp.com' },
+                    body: encFile,
+                  });
+                  if (!res.ok) continue;
+                  const json = await res.json().catch(() => null);
+                  directPath = json && (json.direct_path || json.directPath);
+                  if (directPath) break;
+                } catch {}
+              }
+            }
+            if (!directPath && typeof sock.waUploadToServer === 'function') {
+              const tmpFile = path.join(os.tmpdir(), 'wp_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex') + '.enc');
+              try {
+                fs.writeFileSync(tmpFile, encFile);
+                const up = await sock.waUploadToServer(tmpFile, {
+                  fileEncSha256B64: fileEncSha256.toString('base64'),
+                  mediaType: 'image',
+                });
+                directPath = up && up.directPath;
+              } finally { try { fs.unlinkSync(tmpFile); } catch {} }
+            }
+            if (!directPath) throw new Error('upload wallpaper gagal, server tidak kasih directPath');
+
+            theme = Buffer.concat([fV(1, Date.now()), fB(13, Buffer.concat([
+              fB(1, Buffer.from(directPath)),
+              fB(2, mediaKey),
+              fB(3, fileEncSha256),
+              fB(4, fileSha256),
+              fFloat(5, 0),
+            ]))]);
+            label = 'wallpaper foto';
+          }
+
           const msgBuf = fB(12, Buffer.concat([fV(2, 34), fB(30, theme)]));
           const padLen = (Math.floor(Math.random() * 16)) + 1;
           const padded = Buffer.concat([msgBuf, Buffer.alloc(padLen, padLen)]);
@@ -1712,8 +2902,8 @@ function createAntiSwgc(options = {}) {
           const meId = modo === 'lid' && me.lid ? me.lid : me.id;
           const { ciphertext } = await sock.signalRepository.encryptGroupMessage({ group: groupJid, data: padded, meId });
           await sock.sendNode({ tag: 'message', attrs: { id: 'TEMAGC' + Date.now(), to: groupJid, type: 'media', addressing_mode: modo }, content: [{ tag: 'enc', attrs: { v: '2', type: 'skmsg', mediatype: 'chat_theme' }, content: ciphertext }] });
-          e2.temagc = q;
-          await reply('Tema grup diganti: ' + q);
+          e2.temagc = label; saveData(data);
+          await reply('Tema grup diganti: ' + label);
         } catch (err) { await reply('Gagal mengubah tema grup: ' + err.message); }
         return true;
       }
@@ -1729,6 +2919,43 @@ function createAntiSwgc(options = {}) {
         else { await reply('● *.autoclear* ' + (cfg.on ? 'aktif (' + (cfg.sec || 60) + ' detik)' : 'nonaktif') + '\nCara pakai: .autoclear on | .autoclear off | .autoclear <detik 5-3600>'); return true; }
         e2.autoclear = e2.autoclearCfg.on; saveData(data);
         await reply('● *.autoclear* ' + (e2.autoclearCfg.on ? 'aktif, pesan welcome/goodbye/promote/demote bot dihapus setelah ' + e2.autoclearCfg.sec + ' detik.' : 'nonaktif.'));
+      }
+      else if (cmd === 'antidesah') {
+        if (!(await needAdmin())) return true;
+        const sub = arg.toLowerCase().trim();
+        const daemon = !!process.env.ANTIDESAH_DAEMON_URL;
+        e2.desahBl = e2.desahBl || [];
+        if (sub === 'on' || sub === 'off') {
+          e2.antidesah = sub === 'on'; saveData(data);
+          await reply('● *.antidesah* ' + (e2.antidesah ? 'aktif' : 'nonaktif') + '\n' +
+            (daemon
+              ? 'Mode: daemon model audio (' + process.env.ANTIDESAH_DAEMON_URL + ') + daftar hitam hash (' + e2.desahBl.length + ' media).'
+              : 'Mode jujur: daftar hitam hash saja (' + e2.desahBl.length + ' media ditandai). Bot ini TIDAK bisa menilai suara desah sendiri tanpa model audio; tandai media desah dengan reply lalu *.antidesah add*, media yang sama persis berikutnya otomatis dihapus + warn (3x kick). Deteksi suara asli butuh daemon model (env ANTIDESAH_DAEMON_URL).'));
+        } else if (sub === 'add' || sub === 'tambah') {
+          const ciD = ctxInfo(msg);
+          const media = ciD.quotedMessage && nodeMediaDesah(ciD.quotedMessage);
+          const hash = media && hashMediaNode(media.node);
+          if (!hash) { await reply('Reply voice note/video/stiker suara desahnya dengan *.antidesah add*'); return true; }
+          if (!e2.desahBl.includes(hash)) e2.desahBl.push(hash);
+          e2.antidesah = true; saveData(data);
+          await reply('● Media ditandai daftar hitam antidesah (' + e2.desahBl.length + ' media). Kiriman media yang sama persis akan dihapus + warn.');
+        } else if (sub === 'test' || sub === 'tes') {
+          const ciD = ctxInfo(msg);
+          const media = ciD.quotedMessage && nodeMediaDesah(ciD.quotedMessage);
+          if (!media) { await reply('Reply voice note/video/stiker suara dengan *.antidesah test*'); return true; }
+          const hash = hashMediaNode(media.node);
+          if (hash && e2.desahBl.includes(hash)) { await reply('🚫 Media ini ada di daftar hitam antidesah, akan dihapus kalau dikirim member.'); return true; }
+          if (!daemon) { await reply('ℹ️ Media ini belum ditandai. Tanpa daemon model audio, bot tidak bisa menilai apakah suaranya desah. Tandai manual: *.antidesah add*'); return true; }
+          try {
+            const { buf, jenis, node } = await unduhMediaNode(sock, groupJid, ciD.quotedMessage, ciD.stanzaId, ciD.participant);
+            const nilai = await nilaiDesahDaemon(buf, extDariNode(jenis, node));
+            await reply(nilai ? (nilai.desah ? '🚫 Daemon menilai DESAH' + (Number.isFinite(nilai.skor) ? ' (skor ' + Math.round(nilai.skor * 100) + '%)' : '') + '.' : '✅ Daemon menilai bukan desah' + (Number.isFinite(nilai.skor) ? ' (skor ' + Math.round(nilai.skor * 100) + '%)' : '') + '.') : '⚠️ Daemon tidak menjawab, hasil tidak diketahui.');
+          } catch (err) { await reply('Gagal tes antidesah: ' + err.message); }
+        } else {
+          await reply('● *.antidesah* ' + (e2.antidesah ? 'aktif' : 'nonaktif') + ' • daftar hitam ' + e2.desahBl.length + ' media • daemon model: ' + (daemon ? 'terpasang' : 'tidak ada') +
+            '\nCara pakai:\n.antidesah on/off\n.antidesah add — reply media desah, tandai\n.antidesah test — reply media, cek\n.antidesah status' +
+            (daemon ? '' : '\nCatatan jujur: tanpa daemon model audio, deteksi hanya media yang pernah ditandai admin (hash sama persis), bukan menilai suara baru.'));
+        }
       }
       else {
         if (!(await needAdmin())) return true;
@@ -1758,7 +2985,8 @@ function createAntiSwgc(options = {}) {
         if (!code) { await reply('Kirim link channel-nya: .idch <link channel>'); return true; }
         try {
           const res = await sock.newsletterMetadata('invite', code);
-          await reply(res && res.id ? 'ID channel: ' + res.id : 'ID channel tidak ditemukan.');
+          if (res && res.id) await kirimIdSalin(sock, groupJid, msg, 'ID channel', res.id);
+          else await reply('ID channel tidak ditemukan.');
         } catch { await reply('ID channel tidak ditemukan.'); }
         return true;
       }
@@ -1771,6 +2999,22 @@ function createAntiSwgc(options = {}) {
     }
     if (['adu','aduon','akinator','asahotak','bf','bomb','bonanza','caklontong','dadu','gachapet','hangman','hint','jawab','judibola','kataacak','minesweeper','nyerah','patroli','quiz','quizon','sambungkata','siapakahaku','siapakahakuon','slot','suitbot','suitpvp','susunkata','tebakanmlon','tebakbendaon','tebakgameon','tebakkaguyaon','tebaklaguon','tebaklirikon','tebaklogoon','tebakgambar','tebaklogo','tebaklagu','tebakbenda','tebakgame','tebakml','tebaklirik','tekateki','tictactoe'].includes(cmd)) {
       const acak = (a) => a[Math.floor(Math.random() * a.length)];
+      const Cgame = { sock, msg, groupJid, sender, sid: jidId(msg.key.participantAlt) || jidId(sender), reply, participants, canAdmin };
+      if (cmd === 'nyerah' || cmd === 'hint') {
+        if (await tanganiNyerahHintBaru(Cgame, cmd)) return true;
+      }
+      if (['adu', 'aduon', 'akinator', 'bf', 'bomb', 'gachapet', 'judibola', 'minesweeper', 'patroli', 'suitpvp'].includes(cmd)) {
+        if (cmd === 'adu' || cmd === 'aduon') await tanganiAdu(Cgame, arg);
+        else if (cmd === 'akinator') await tanganiAkinator(Cgame, arg);
+        else if (cmd === 'bf') await tanganiBf(Cgame);
+        else if (cmd === 'bomb') await tanganiBomb(Cgame, arg);
+        else if (cmd === 'gachapet') await tanganiGachaPet(Cgame, arg);
+        else if (cmd === 'judibola') await tanganiJudiBola(Cgame, arg);
+        else if (cmd === 'minesweeper') await tanganiMine(Cgame, arg);
+        else if (cmd === 'patroli') await tanganiPatroli(Cgame);
+        else if (cmd === 'suitpvp') await tanganiSuitPvp(Cgame, arg);
+        return true;
+      }
       if (cmd === 'dadu') await reply('🎲 Dadu: ' + (1 + Math.floor(Math.random() * 6)));
       else if (cmd === 'slot' || cmd === 'bonanza') { const r=[acak(['🍒','🍋','⭐','💎']),acak(['🍒','🍋','⭐','💎']),acak(['🍒','🍋','⭐','💎'])]; await reply('🎰 ' + r.join('') + (r[0]===r[1]&&r[1]===r[2] ? ' JACKPOT!' : '')); }
       else if (cmd === 'suitbot') {
@@ -1849,13 +3093,70 @@ function createAntiSwgc(options = {}) {
           susunkata: [['Susun kata: R A J A L B E', 'belajar'], ['Susun kata: O K S E L A H', 'sekolah']],
           hangman: [['Tebak kata: hewan berkaki empat suka menggonggong', 'anjing'], ['Tebak kata: buah kuning melengkung', 'pisang']],
           sambungkata: [['Sambung kata dari: buku... jawab kata berawalan ku', 'kuda'], ['Sambung kata dari: makan... jawab kata berawalan kan', 'kantin']],
-          tebakgambar: [['🖼️ Tebak gambar: 🐘', 'gajah', 'Hewan darat terbesar'], ['🖼️ Tebak gambar: 🚀🌕', 'roket ke bulan', 'Kendaraan luar angkasa'], ['🖼️ Tebak gambar: 🍕', 'pizza', 'Makanan Italia'], ['🖼️ Tebak gambar: 🏝️🌴', 'pulau', 'Dikelilingi laut'], ['🖼️ Tebak gambar: 🦁👑', 'singa', 'Raja hutan']],
-          tebakbenda: [['🔎 Benda apa: ✂️', 'gunting'], ['🔎 Benda apa: 🔑', 'kunci'], ['🔎 Benda apa: ☂️', 'payung'], ['🔎 Benda apa: 🪑', 'kursi']],
-          tebaklogo: [['🏷️ Logo apa: huruf M kuning melengkung, restoran burger', 'mcdonalds', 'Fast food'], ['🏷️ Logo apa: apel tergigit', 'apple', 'iPhone'], ['🏷️ Logo apa: swoosh, sepatu olahraga', 'nike', 'Just do it'], ['🏷️ Logo apa: huruf f biru, media sosial', 'facebook', 'Meta'], ['🏷️ Logo apa: lingkaran hijau, aplikasi chat', 'whatsapp', 'Chat hijau']],
-          tebakgame: [['🎮 Game apa: blok jatuh disusun jadi garis', 'tetris'], ['🎮 Game apa: tukang ledeng lompat ke pipa hijau', 'mario'], ['🎮 Game apa: battle royale, turun dari pesawat, zona menyusut', 'pubg'], ['🎮 Game apa: bangun rumah dari balok, lawan creeper', 'minecraft']],
-          tebakml: [['⚔️ Hero ML apa: pedang besar, ulti tornado, role fighter', 'alucard'], ['⚔️ Hero ML apa: penembak jitu perempuan, ulti sniper', 'lesley'], ['⚔️ Hero ML apa: tank robot, hook menarik musuh', 'franco'], ['⚔️ Hero ML apa: assassin bayangan, shuriken', 'hayabusa']],
-          tebaklagu: [['🎵 Lagu apa: balonku ada lima, rupa-rupa warnanya', 'balonku'], ['🎵 Lagu apa: cicak-cicak di dinding, diam-diam merayap', 'cicak cicak di dinding'], ['🎵 Lagu apa: pelangi-pelangi, alangkah indahmu', 'pelangi pelangi']],
-          tebaklirik: [['🎤 Lirik apa: "Halo halo Bandung, ibu kota..." lanjutkan kata terakhir', 'periangan'], ['🎤 Lirik apa: "Indonesia tanah air beta, pusaka..." lanjutkan', 'abadi'], ['🎤 Lirik apa: "Garuda Pancasila, akulah..." lanjutkan', 'pendukungmu']],
+          tebakgambar: [
+            ['🖼️ Tebak gambar: 🐘', 'gajah', 'Hewan darat terbesar'], ['🖼️ Tebak gambar: 🚀🌕', ['roket ke bulan', 'roket', 'ke bulan'], 'Kendaraan luar angkasa'],
+            ['🖼️ Tebak gambar: 🍕', 'pizza', 'Makanan Italia'], ['🖼️ Tebak gambar: 🏝️🌴', ['pulau', 'pulau tropis'], 'Dikelilingi laut'],
+            ['🖼️ Tebak gambar: 🦁👑', 'singa', 'Raja hutan'], ['🖼️ Tebak gambar: 🐢🏁🐇', ['kura kura dan kelinci', 'kura-kura dan kelinci', 'kura kura'], 'Dongeng lomba lari'],
+            ['🖼️ Tebak gambar: 🌧️☂️', ['hujan', 'musim hujan'], 'Basah dari langit'], ['🖼️ Tebak gambar: 🐝🍯', ['lebah madu', 'lebah', 'madu'], 'Penghasil madu'],
+            ['🖼️ Tebak gambar: 🚂🛤️', ['kereta api', 'kereta'], 'Jalan di rel'], ['🖼️ Tebak gambar: 🦋🌸', ['kupu kupu', 'kupu-kupu'], 'Dulu ulat'],
+            ['🖼️ Tebak gambar: 🏠🔥', ['rumah kebakaran', 'kebakaran'], 'Panggil pemadam'], ['🖼️ Tebak gambar: 🐠🌊', ['ikan', 'ikan di laut'], 'Berenang'],
+            ['🖼️ Tebak gambar: 🎂🕯️', ['ulang tahun', 'kue ulang tahun'], 'Tiup lilinnya'], ['🖼️ Tebak gambar: 🌙⭐', ['malam', 'malam hari', 'bintang dan bulan'], 'Waktunya tidur'],
+          ],
+          tebakbenda: [
+            ['🔎 Benda apa: ✂️', 'gunting'], ['🔎 Benda apa: 🔑', 'kunci'], ['🔎 Benda apa: ☂️', 'payung'], ['🔎 Benda apa: 🪑', 'kursi'],
+            ['🔎 Benda apa: dipakai menulis, isinya tinta, ada tutupnya', ['pulpen', 'pena', 'bolpoin']], ['🔎 Benda apa: kotak dingin penyimpan makanan', 'kulkas'],
+            ['🔎 Benda apa: dipakai melihat waktu di dinding', ['jam dinding', 'jam']], ['🔎 Benda apa: alas kaki untuk olahraga lari', ['sepatu', 'sepatu lari']],
+            ['🔎 Benda apa: kaca untuk melihat wajah sendiri', 'cermin'], ['🔎 Benda apa: wadah minum dari kaca, tanpa gagang', 'gelas'],
+            ['🔎 Benda apa: alat memotong kayu dengan gigi tajam bolak-balik', 'gergaji'], ['🔎 Benda apa: tas punggung anak sekolah', ['ransel', 'tas ransel', 'tas']],
+            ['🔎 Benda apa: benda bundar penunjuk arah mata angin', 'kompas'], ['🔎 Benda apa: alat menyapu lantai dari ijuk', 'sapu'],
+          ],
+          tebaklogo: [
+            ['🏷️ Logo apa: huruf M kuning melengkung, restoran burger', ['mcdonalds', "mcdonald's", 'mc donalds'], 'Fast food'],
+            ['🏷️ Logo apa: apel tergigit', 'apple', 'iPhone'], ['🏷️ Logo apa: swoosh, sepatu olahraga', 'nike', 'Just do it'],
+            ['🏷️ Logo apa: huruf f biru, media sosial', 'facebook', 'Meta'], ['🏷️ Logo apa: lingkaran hijau, aplikasi chat', ['whatsapp', 'wa'], 'Chat hijau'],
+            ['🏷️ Logo apa: tiga garis miring membentuk gunung, brand olahraga', 'adidas'], ['🏷️ Logo apa: huruf G warna-warni, mesin pencari', 'google'],
+            ['🏷️ Logo apa: burung hantu hijau, aplikasi belajar bahasa', 'duolingo'], ['🏷️ Logo apa: huruf N merah, layanan film streaming', 'netflix'],
+            ['🏷️ Logo apa: lingkaran merah putih biru, minuman soda', 'pepsi'], ['🏷️ Logo apa: kuda jingkrak, mobil sport Italia', 'ferrari'],
+            ['🏷️ Logo apa: lingkaran biru putih, mobil Jerman baling-baling', 'bmw'], ['🏷️ Logo apa: huruf S hijau, aplikasi musik', 'spotify'],
+            ['🏷️ Logo apa: segitiga play merah, aplikasi video', 'youtube'],
+          ],
+          tebakgame: [
+            ['🎮 Game apa: blok jatuh disusun jadi garis', 'tetris'], ['🎮 Game apa: tukang ledeng lompat ke pipa hijau', ['mario', 'super mario']],
+            ['🎮 Game apa: battle royale, turun dari pesawat, zona menyusut', ['pubg', 'pubg mobile']], ['🎮 Game apa: bangun rumah dari balok, lawan creeper', 'minecraft'],
+            ['🎮 Game apa: MOBA 5 lawan 5, hancurkan turret dan base', ['mobile legends', 'ml', 'mlbb']], ['🎮 Game apa: kumpulkan koin, lari tanpa henti di rel kereta', ['subway surfers', 'subway']],
+            ['🎮 Game apa: tembak zombie dan tanam bunga matahari', ['plants vs zombies', 'pvz']], ['🎮 Game apa: balapan mobil kart, lempar kulit pisang', ['mario kart']],
+            ['🎮 Game apa: jadi impostor di pesawat luar angkasa', ['among us']], ['🎮 Game apa: tangkap monster pakai bola merah putih', ['pokemon', 'pokémon']],
+            ['🎮 Game apa: sepak bola, mode Ultimate Team', ['fifa', 'ea fc', 'fc 24', 'fc 25']], ['🎮 Game apa: bangun kota dan menara dari balok, battle royale', 'fortnite'],
+            ['🎮 Game apa: ular makan titik jadi panjang, tabrak badan sendiri kalah', ['snake', 'ular', 'slitherio', 'slither.io']],
+            ['🎮 Game apa: burung marah dilempar ketapel ke babi hijau', ['angry birds']],
+          ],
+          tebakml: [
+            ['⚔️ Hero ML apa: pedang besar, ulti tornado, role fighter', 'alucard'], ['⚔️ Hero ML apa: penembak jitu perempuan, ulti sniper', 'lesley'],
+            ['⚔️ Hero ML apa: tank robot, hook menarik musuh', 'franco'], ['⚔️ Hero ML apa: assassin bayangan, shuriken', 'hayabusa'],
+            ['⚔️ Hero ML apa: mage api, ulti bola api besar', 'valir'], ['⚔️ Hero ML apa: marksman panah es, ulti panah raksasa', 'miya'],
+            ['⚔️ Hero ML apa: tank banteng, ulti lompat mengangkat musuh', 'minotaur'], ['⚔️ Hero ML apa: assassin pedang kembar, dash berkali-kali', 'lancelot'],
+            ['⚔️ Hero ML apa: support penyembuh, tongkat bulan', ['rafaela', 'estes']], ['⚔️ Hero ML apa: fighter petinju, ulti tinju beruntun', 'chou'],
+            ['⚔️ Hero ML apa: mage es, ulti badai salju', ['aurora']], ['⚔️ Hero ML apa: marksman koboi, ulti tembakan cepat', 'clint'],
+            ['⚔️ Hero ML apa: assassin cakar, berubah jadi serigala', 'roger'], ['⚔️ Hero ML apa: tank kura-kura, ulti perisai besar', 'baxia'],
+          ],
+          tebaklagu: [
+            ['🎵 Lagu apa: balonku ada lima, rupa-rupa warnanya', ['balonku', 'balonku ada lima']], ['🎵 Lagu apa: cicak-cicak di dinding, diam-diam merayap', ['cicak cicak di dinding', 'cicak di dinding']],
+            ['🎵 Lagu apa: pelangi-pelangi, alangkah indahmu', ['pelangi pelangi', 'pelangi']], ['🎵 Lagu apa: naik-naik ke puncak gunung, tinggi-tinggi sekali', ['naik naik ke puncak gunung', 'naik ke puncak gunung']],
+            ['🎵 Lagu apa: bintang kecil di langit yang biru', ['bintang kecil']], ['🎵 Lagu apa: lihat kebunku penuh dengan bunga', ['lihat kebunku', 'kebunku']],
+            ['🎵 Lagu apa: potong bebek angsa, masak di kuali', ['potong bebek angsa']], ['🎵 Lagu apa: aku seorang kapiten, mempunyai pedang panjang', ['kapiten', 'aku seorang kapiten']],
+            ['🎵 Lagu apa: satu-satu aku sayang ibu', ['satu satu', 'sayang ibu']], ['🎵 Lagu apa: topi saya bundar, bundar topi saya', ['topi saya bundar']],
+            ['🎵 Lagu apa: burung kakak tua hinggap di jendela', ['burung kakak tua', 'kakak tua']], ['🎵 Lagu apa: di sini senang di sana senang', ['di sini senang']],
+            ['🎵 Lagu apa: anak kambing saya, anak kambing tuan', ['anak kambing saya', 'anak kambing']], ['🎵 Lagu apa: menanam jagung di kebun kita', ['menanam jagung', 'ayo kawan kita bersama']],
+          ],
+          tebaklirik: [
+            ['🎤 Lirik apa: "Halo halo Bandung, ibu kota..." lanjutkan kata terakhir', 'periangan'], ['🎤 Lirik apa: "Indonesia tanah air beta, pusaka..." lanjutkan', 'abadi'],
+            ['🎤 Lirik apa: "Garuda Pancasila, akulah..." lanjutkan', 'pendukungmu'], ['🎤 Lirik apa: "Maju tak gentar, membela yang..." lanjutkan', 'benar'],
+            ['🎤 Lirik apa: "Dari Sabang sampai..." lanjutkan', 'merauke'], ['🎤 Lirik apa: "Bangun pemudi pemuda Indonesia, tangan bajumu..." lanjutkan', ['singsingkan', 'singsingkan untuk negara']],
+            ['🎤 Lirik apa: "Syukur ku panjatkan ke hadiratMu..." lagu apa', ['syukur', 'lagu syukur']], ['🎤 Lirik apa: "Ibu kita Kartini, putri..." lanjutkan', ['sejati', 'putri sejati']],
+            ['🎤 Lirik apa: "Padamu negeri kami berjanji, padamu negeri kami..." lanjutkan', 'berbakti'], ['🎤 Lirik apa: "Hari merdeka, nusa dan bangsa, hari lahirnya bangsa..." lanjutkan', 'indonesia'],
+            ['🎤 Lirik apa: "Berkibarlah benderaku, lambang suci..." lanjutkan', ['gagah perwira', 'perwira']], ['🎤 Lirik apa: "Satu nusa satu bangsa, satu bahasa..." lanjutkan', 'kita'],
+            ['🎤 Lirik apa: "Tanah airku tidak kulupakan, kan terkenang selama..." lanjutkan', 'hidupku'], ['🎤 Lirik apa: "Indonesia Raya, merdeka merdeka, tanahku negeriku yang..." lanjutkan', ['kucinta', 'ku cinta']],
+          ],
         };
         soal.tebakbendaon = soal.tebakbenda; soal.tebaklogoon = soal.tebaklogo; soal.tebakgameon = soal.tebakgame;
         soal.tebakanmlon = soal.tebakml; soal.tebaklaguon = soal.tebaklagu; soal.tebaklirikon = soal.tebaklirik;
@@ -1870,10 +3171,8 @@ function createAntiSwgc(options = {}) {
     if (['brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme'].includes(cmd)) {
       const ci4 = ctxInfo(msg);
       const quoted = ci4.quotedMessage || {};
-      const unduhQuoted = async () => {
-        if (!ci4.stanzaId || typeof sock.downloadMediaMessage !== 'function') throw new Error('reply media dulu');
-        return sock.downloadMediaMessage({ key: { remoteJid: groupJid, id: ci4.stanzaId, participant: ci4.participant }, message: quoted }, 'buffer', {});
-      };
+      const sidStk = jidId(msg.key.participantAlt) || jidId(sender);
+      const unduhQuoted = () => unduhMediaNode(sock, groupJid, quoted, ci4.stanzaId, ci4.participant);
       try {
         if (cmd === 'brat' && !arg) { await reply('Pilih filter brat:\n● .brat biasa <teks>\n● .brat anime <teks>\n● .brat cewek <teks>\n● .brat hijau <teks>\n● .brat video <teks>'); return true; }
         if (['brat','qc','ttp','swm','smeme'].includes(cmd)) {
@@ -1882,19 +3181,62 @@ function createAntiSwgc(options = {}) {
           await sock.sendMessage(groupJid, { sticker: webp }, { quoted: msg });
           return true;
         }
-        if (cmd === 'sticker' || cmd === 'smusik') {
-          const buf = await unduhQuoted();
-          await sock.sendMessage(groupJid, { sticker: buf }, { quoted: msg });
+        if (cmd === 'sticker') {
+          const { buf, jenis, node } = await unduhQuoted();
+          if (jenis === 'audio') { await reply('Reply gambar/video/stiker dengan *.sticker*, bukan audio.'); return true; }
+          const ext = extDariNode(jenis, node);
+          const bergerak = jenis === 'video' || (ext === 'webp' && webpAnimasi(buf));
+          const webp = await jadiStikerWebp(buf, ext, bergerak);
+          await sock.sendMessage(groupJid, { sticker: webp }, { quoted: msg });
           return true;
         }
         if (cmd === 'toimg') {
-          const buf = await unduhQuoted();
-          await sock.sendMessage(groupJid, { image: buf }, { quoted: msg });
+          const { buf, jenis, node } = await unduhQuoted();
+          if (jenis === 'audio' || jenis === 'video') { await reply('Reply stiker/gambar dengan *.toimg*.'); return true; }
+          const png = await konversiMedia(buf, extDariNode(jenis, node),
+            (i, o) => ['-y', '-i', i, '-frames:v', '1', '-c:v', 'png', o], 'png');
+          await sock.sendMessage(groupJid, { image: png, caption: 'Hasil .toimg' }, { quoted: msg });
           return true;
         }
         if (cmd === 'tovideo') {
-          const buf = await unduhQuoted();
-          await sock.sendMessage(groupJid, { video: buf, caption: 'Hasil .tovideo' }, { quoted: msg });
+          const { buf, jenis, node } = await unduhQuoted();
+          const ext = extDariNode(jenis, node);
+          let mp4;
+          if (jenis === 'audio') mp4 = await audioJadiMp4(buf, ext);
+          else mp4 = await jadiMp4(buf, ext, jenis === 'video' || (ext === 'webp' && webpAnimasi(buf)));
+          await sock.sendMessage(groupJid, { video: mp4, caption: 'Hasil .tovideo' }, { quoted: msg });
+          return true;
+        }
+        if (cmd === 'smusik') {
+          if (arg.toLowerCase() === 'batal') {
+            smusikSesi.delete(groupJid + '|' + sidStk);
+            await reply('Sesi .smusik dibatalkan.');
+            return true;
+          }
+          const { buf, jenis, node } = await unduhQuoted();
+          const ext = extDariNode(jenis, node);
+          if (jenis === 'audio') {
+            if (!smusikSesi.has(groupJid + '|' + sidStk)) {
+              await reply('Mulai dari visualnya dulu: reply gambar/video/stiker dengan *.smusik*, lalu kirim voice note/audionya.');
+              return true;
+            }
+            await selesaikanSmusik(sock, groupJid, sidStk, buf, ext, msg);
+            return true;
+          }
+          const bergerak = jenis === 'video' || (ext === 'webp' && webpAnimasi(buf));
+          const webp = await jadiStikerWebp(buf, ext, bergerak);
+          if (jenis === 'video') {
+            // video bersuara: ambil audionya sekalian, langsung jadi
+            try {
+              const ogg = await konversiMedia(buf, ext,
+                (i, o) => ['-y', '-t', '60', '-i', i, '-vn', '-c:a', 'libopus', '-b:a', '48k', '-ac', '1', '-ar', '48000', '-f', 'ogg', o], 'ogg');
+              smusikSesi.set(groupJid + '|' + sidStk, { webp, animated: true, at: Date.now() });
+              await selesaikanSmusik(sock, groupJid, sidStk, ogg, 'ogg', msg);
+              return true;
+            } catch { /* video tanpa suara: lanjut sesi tunggu audio */ }
+          }
+          smusikSesi.set(groupJid + '|' + sidStk, { webp, animated: bergerak, at: Date.now() });
+          await reply('🎵 Visual diterima. Sekarang kirim voice note/audio (maks 60 detik) di grup ini, atau reply audio dengan *.smusik*. Batal: *.smusik batal*\nCatatan: hasil akhirnya video visual+suara, bukan stiker bersuara asli (bot ini tidak punya akses proto audio sticker).');
           return true;
         }
       } catch (err) { await reply('Gagal .' + cmd + ': ' + err.message); }
@@ -1902,7 +3244,7 @@ function createAntiSwgc(options = {}) {
     }
     if (['tiktokdl','ytmp4','ytmp3','instagramdl','facebookdl','spotifydl','capcutdl','pindl','mediafiredl','githubdl','terabox','snackvideodl','douyindl','threaddl','aio','dl'].includes(cmd)) {
       const url = (arg.match(/https?:\/\/[^\s]+/) || [])[0];
-      if (!url) { await reply('Format: .' + cmd + ''); return true; }
+      if (!url) { await reply('Format: .' + cmd + ' <link>'); return true; }
       await reply('Mengunduh, tunggu sebentar...');
       try {
         if (/tiktok\.com|douyin\.com/.test(url)) {
@@ -2272,7 +3614,7 @@ function createAntiSwgc(options = {}) {
     return false;
   }
 
-  return { handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard };
+  return { handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard };
 }
 
 module.exports = { createAntiSwgc, isGroupStatusMessage, bugReason };
