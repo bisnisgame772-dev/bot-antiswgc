@@ -743,6 +743,7 @@ function createAntiSwgc(options = {}) {
           return punish(sock, groupJid, msg, sender, 'member baru belum boleh kirim link/media (10 menit pertama).', false);
         }
       }
+      log('guard cek:', Object.keys(m).join(','), '| dari:', sender);
       const checks = [
         ['antilink', () => {
           const c = guardCfg(groupJid, 'antilink');
