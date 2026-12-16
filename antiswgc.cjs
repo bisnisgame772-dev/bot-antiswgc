@@ -1090,7 +1090,7 @@ function createAntiSwgc(options = {}) {
           : (cat.id === 'admin'
               ? '.kick @member\n.add 628xxx\n.promote @member\n.demote @member\n.hidetag <teks>\n.tagall <teks>\n.mute @member\n.warn @member\n.closegc | .opengc\n.link | .resetlink'
               : '.rules\n.infogc\n.listadmin\n.totalchat\n.listinaktif\n.ultah 17-08\n.afk <alasan>');
-        await reply('*' + cat.title + '*\n\n' + baris + '\n● *.acc* — terima permintaan gabung\n● *.cekidgc* — lihat ID grup\n● *.delppgc* — hapus foto grup\n● *.clearchat* — bersihkan chat\n● *.botmode* — mode public/self\n● *.banchat* — larang user chat\n● *.resetwelcome* — reset sambutan\n● *.resetgoodbye* — reset perpisahan\n● *.resetintro* — reset perkenalan\n\nKetik .menu untuk kembali ke kategori.');
+        await reply('*' + cat.title + '*\n\n' + baris + '\n● *.acc* — terima permintaan gabung\n● *.cekidgc* — lihat ID grup\n● *.delppgc* — hapus foto grup\n● *.clearchat* — bersihkan chat\n● *.botmode* — mode public/self\n● *.banchat* — larang user chat\n● *.unbanchat* — bolehkan chat lagi\n● *.resetwelcome* — reset sambutan\n● *.resetgoodbye* — reset perpisahan\n● *.resetintro* — reset perkenalan\n\nKetik .menu untuk kembali ke kategori.');
         return true;
       }
       if (cmd === 'fitur' && arg) {
