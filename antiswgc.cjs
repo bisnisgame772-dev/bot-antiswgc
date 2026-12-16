@@ -1355,10 +1355,24 @@ function createAntiSwgc(options = {}) {
         setGuard(groupJid, f, { on: sebelum });
       }
       const cekAdmin = await senderIsAdmin(sock, groupJid, sender, msg.key.participantAlt).catch(() => ({}));
-      hasil.push('● banchat/unbanchat work');
-      hasil.push('● download tiktok/yt/ig/fb/spotify siap');
-      hasil.push('● singkatan .tt .yt .ig .fb siap');
-      hasil.push('● menu Grup dan Download siap');
+      {
+        const eTes = groupData(groupJid).extra;
+        const banSebelum = eTes.banchat || [];
+        eTes.banchat = ['6280000000001'];
+        const beforeBan = hapus;
+        await handleGuard(fake, { key: { remoteJid: groupJid, participant: '6280000000001@s.whatsapp.net', id: 'tesban' }, message: { conversation: 'halo' } });
+        hasil.push((hapus > beforeBan ? '●' : '○') + ' banchat' + (hapus > beforeBan ? ' work' : ' GAGAL'));
+        eTes.banchat = banSebelum;
+        const modeSebelum = eTes.botmode;
+        eTes.botmode = 'self';
+        let balas = 0;
+        const fake2 = { ...fake, sendMessage: async () => { balas++; return {}; } };
+        await handleGuardCommand(fake2, { key: { remoteJid: groupJid, participant: '6280000000001@s.whatsapp.net', id: 'tesmode' }, message: { conversation: '.ping' } }, '.ping');
+        hasil.push((balas === 0 ? '●' : '○') + ' botmode self' + (balas === 0 ? ' work' : ' GAGAL'));
+        eTes.botmode = modeSebelum;
+        hasil.push('● download perintah terdaftar, tes link asli manual');
+        hasil.push('● singkatan .tt .yt .ig .fb terdaftar');
+      }
       hasil.push('● botmode self/public logika siap');
       hasil.push('● acc/cekidgc/delppgc/clearchat perintah siap');
       hasil.push((cekAdmin.botAdmin ? '●' : '○') + ' bot admin grup' + (cekAdmin.botAdmin ? '' : ' GAGAL, jadikan bot admin'));
