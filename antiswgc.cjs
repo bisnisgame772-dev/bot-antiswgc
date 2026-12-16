@@ -663,9 +663,18 @@ function createAntiSwgc(options = {}) {
   async function handleGuard(sock, msg) {
     try {
       lastSock = sock;
-      const lr = msg && msg.message && (msg.message.listResponseMessage || msg.message.buttonsResponseMessage);
-      if (lr) {
-        const picked = lr.singleSelectReply && lr.singleSelectReply.selectedRowId || lr.selectedButtonId || '';
+      const mm = (msg && msg.message) || {};
+      const lr = mm.listResponseMessage || mm.buttonsResponseMessage;
+      const ir = mm.interactiveResponseMessage;
+      if (lr || ir) {
+        let picked = (lr && ((lr.singleSelectReply && lr.singleSelectReply.selectedRowId) || lr.selectedButtonId)) || '';
+        if (!picked && ir && ir.nativeFlowResponseMessage) {
+          try {
+            const params = JSON.parse(ir.nativeFlowResponseMessage.paramsJson || '{}');
+            picked = params.id || params.rowId || '';
+          } catch {}
+        }
+        log('menu: pilihan diterima:', picked || '(kosong)');
         if (picked) return handleCommand(sock, msg, picked);
         return false;
       }
