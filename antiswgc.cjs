@@ -990,6 +990,7 @@ function createAntiSwgc(options = {}) {
     const sender = msg.key.participant || msg.key.participantAlt;
     const isOwner = msg.key.fromMe || owners.includes(jidId(sender)) || owners.includes(jidId(msg.key.participantAlt));
     const reply = (t, mentions) => sock.sendMessage(groupJid, { text: t, ...(mentions ? { mentions } : {}) }, { quoted: msg }).catch(() => {});
+    if (inGroup && cmd !== 'botmode' && groupData(groupJid).extra.botmode === 'self' && !isOwner) return true;
 
     const ALIAS = { antispam: 'antiflood', antipromote: 'antikudeta', antitagsw: null, antilongtext: null };
     const feature = ALIAS[cmd] === undefined ? cmd : ALIAS[cmd];
