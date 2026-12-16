@@ -1333,6 +1333,7 @@ function createAntiSwgc(options = {}) {
         ['antitag', { extendedTextMessage: { text: 'hi', contextInfo: { mentionedJid: ['1@s.whatsapp.net','2@s.whatsapp.net','3@s.whatsapp.net','4@s.whatsapp.net','5@s.whatsapp.net'] } } }],
         ['antikontak', { contactMessage: { displayName: 'x' } }],
         ['antiforward', { extendedTextMessage: { text: 'fwd', contextInfo: { isForwarded: true } } }],
+        ['antijudol', { conversation: 'slot gacor maxwin depo 10k' }],
       ];
       const hasil = [];
       for (const [f, m] of tes) {
