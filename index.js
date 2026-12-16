@@ -1316,13 +1316,13 @@ async function perintahUpdate(sock, msg) {
         fs.writeFileSync(path.join(__dirname, 'banner.jpg'), Buffer.from(await resBanner.arrayBuffer()));
       }
     } catch {}
-    if (true) {
+    if (indexBerubah) {
       await sock.sendMessage(
         jid,
-        { text: '✅ Update terpasang. Bot restart sendiri sekarang biar semua update kepakai...' },
+        { text: '✅ Update terpasang. File utama berubah, klik Start di panel sekali biar kepakai...' },
         { quoted: msg }
       );
-      setTimeout(() => process.exit(0), 1500); // panel menjalankan ulang bot
+      // panel tidak auto-restart, bot tetap jalan; index baru kepakai sesudah Start manual
     } else {
       await sock.sendMessage(
         jid,
