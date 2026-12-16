@@ -36,31 +36,50 @@ function muatAntiSwgc() {
     notify: true,
     debug: true,
     buatList: async (sock, jid, sections) => {
+      // Cara yang sama seperti sc MD: InteractiveMessage dibuat pakai
+      // proto, lalu relay dengan node 'biz' native_flow. Tanpa node
+      // biz itu WhatsApp membuang tombol list-nya.
+      const IM = proto.Message.InteractiveMessage;
+      const interactiveMessage = IM.create({
+        header: IM.Header.create({ title: 'BOT ANTISWGC', hasMediaAttachment: false }),
+        body: IM.Body.create({
+          text: 'Penjaga grup WhatsApp. Ketuk tombol di bawah, pilih kategori, lalu pilih perintahnya.',
+        }),
+        footer: IM.Footer.create({ text: 'Bot harus jadi admin grup' }),
+        nativeFlowMessage: IM.NativeFlowMessage.create({
+          buttons: [
+            {
+              name: 'single_select',
+              buttonParamsJson: JSON.stringify({ title: '📂 Buka Menu', sections }),
+            },
+          ],
+          messageParamsJson: '',
+        }),
+      });
       const msg = generateWAMessageFromContent(
         jid,
-        proto.Message.fromObject({
-          viewOnceMessage: {
-            message: {
-              interactiveMessage: {
-                header: { title: 'BOT ANTISWGC', hasMediaAttachment: false },
-                body: { text: 'Penjaga grup WhatsApp. Ketuk tombol di bawah, pilih kategori, lalu pilih perintahnya.' },
-                footer: { text: 'Bot harus jadi admin grup' },
-                nativeFlowMessage: {
-                  buttons: [
-                    {
-                      name: 'single_select',
-                      buttonParamsJson: JSON.stringify({ title: '📂 Buka Menu', sections }),
-                    },
-                  ],
-                  messageParamsJson: '',
-                },
-              },
-            },
-          },
-        }),
+        {
+          messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
+          interactiveMessage,
+        },
         { userJid: sock.user.id }
       );
-      await sock.relayMessage(jid, msg.message, { messageId: msg.key.id });
+      await sock.relayMessage(jid, msg.message, {
+        messageId: msg.key.id,
+        additionalNodes: [
+          {
+            tag: 'biz',
+            attrs: {},
+            content: [
+              {
+                tag: 'interactive',
+                attrs: { type: 'native_flow', v: '1' },
+                content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }],
+              },
+            ],
+          },
+        ],
+      });
     },
   });
   return antiSwgc;
