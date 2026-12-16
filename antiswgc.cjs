@@ -1098,13 +1098,13 @@ function createAntiSwgc(options = {}) {
               ? '.kick @member\n.add 628xxx\n.promote @member\n.demote @member\n.hidetag <teks>\n.tagall <teks>\n.mute @member\n.warn @member\n.closegc | .opengc\n.link | .resetlink'
               : '.rules\n.infogc\n.listadmin\n.totalchat\n.listinaktif\n.ultah 17-08\n.afk <alasan>');
         await reply('*' + cat.title + '*\n\n' + (cat.id === 'maker'
-          ? '● *.fakecall* ● *.fakech* ● *.fakedana* ● *.fakedev*\n● *.afinitasml* ● *.amongustext* ● *.tiktokchat*\n● *.topixel* ● *.ttkomen* ● *.ttqc*\n● *.typographytext* ● *.uhdpaper* ● *.underwatertext*\n● *.iqc* ● *.fakewa* ● *.fakestory*'
+          ? '● *.fakecall*\n● *.fakech*\n● *.fakedana*\n● *.fakedev*\n● *.afinitasml*\n● *.amongustext*\n● *.tiktokchat*\n● *.topixel*\n● *.ttkomen*\n● *.ttqc*\n● *.typographytext*\n● *.uhdpaper*\n● *.underwatertext*\n● *.iqc*\n● *.fakewa*\n● *.fakestory*'
           : cat.id === 'game'
-          ? '● *.suitbot* ● *.dadu* ● *.slot* ● *.quiz* ● *.tictactoe*\n● *.asahotak* ● *.caklontong* ● *.hangman*\nKetik .menu untuk kembali.'
-          : cat.id === 'sticker' ? '● *.brat* <teks> — stiker brat, pilih filter\n● *.qc* <teks> — quote jadi stiker\n● *.tovideo* — reply stiker bergerak jadi video\n● *.smusik* — stiker ada audionya\n● *.sticker* — reply foto jadi stiker\n● *.ttp* <teks> — teks jadi stiker\n● *.toimg* — reply stiker jadi gambar\n● *.swm* <nama> — stiker watermark\n● *.smeme* <teks> — stiker meme'
+          ? '● *.suitbot*\n● *.dadu*\n● *.slot*\n● *.quiz*\n● *.tictactoe*\n● *.asahotak*\n● *.caklontong*\n● *.hangman*\nKetik .menu untuk kembali.'
+          : cat.id === 'sticker' ? '● *.brat*\n● *.qc*\n● *.tovideo*\n● *.smusik*\n● *.sticker*\n● *.ttp*\n● *.toimg*\n● *.swm*\n● *.smeme*'
           : cat.id === 'download'
           ? '● *.tiktokdl* <link>\n● *.ytmp4* <link>\n● *.ytmp3* <link>\n● *.instagramdl* <link>\n● *.facebookdl* <link>\n● *.spotifydl* <link>\n● *.capcutdl* <link>\n● *.pindl* <link>\n● *.mediafiredl* <link>\n● *.githubdl* <link>\n● *.terabox* <link>\n● *.snackvideodl* <link>\n● *.douyindl* <link>\n● *.threaddl* <link>\n● *.aio* <link>'
-          : baris + '\n● *.acc* — terima permintaan gabung\n● *.cekidgc* — lihat ID grup\n● *.delppgc* — hapus foto grup\n● *.clearchat* — bersihkan chat\n● *.botmode* — mode public/self\n● *.banchat* — larang user chat\n● *.unbanchat* — bolehkan chat lagi\n● *.resetwelcome* — reset sambutan\n● *.resetgoodbye* — reset perpisahan\n● *.resetintro* — reset perkenalan\n● *.temagc* — tema grup\n● *.antiaudiosticker* — anti stiker bersuara\n● *.antidesah* — anti desah\n● *.antiranjau* — anti ranjau\n● *.autoclear* — bersihkan otomatis\n● *.idch* — ID channel') + '\n\nKetik .menu untuk kembali ke kategori.');
+          : baris + '\n● *.acc*\n● *.cekidgc*\n● *.delppgc*\n● *.clearchat*\n● *.botmode*\n● *.banchat*\n● *.unbanchat*\n● *.resetwelcome*\n● *.resetgoodbye*\n● *.resetintro*\n● *.temagc*\n● *.antiaudiosticker*\n● *.antidesah*\n● *.antiranjau*\n● *.autoclear*\n● *.idch*') + '\n\nKetik .menu untuk kembali ke kategori.');
         return true;
       }
       if (cmd === 'fitur' && arg) {
