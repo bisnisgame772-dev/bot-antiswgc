@@ -99,7 +99,7 @@ async function perintahUpdate(sock, msg) {
   }
   try {
     await sock.sendMessage(jid, { text: '⏳ Mengambil update...' }, { quoted: msg });
-    const res = await fetch(updateUrl);
+    const res = await fetch(updateUrl + (updateUrl.includes('?') ? '&' : '?') + 't=' + Date.now()); // anti cache
     if (!res.ok) throw new Error(`server menjawab ${res.status}`);
     const kode = await res.text();
     if (!kode.includes('createAntiSwgc') || kode.length < 1000) {
