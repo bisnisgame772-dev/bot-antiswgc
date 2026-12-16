@@ -1450,12 +1450,26 @@ function createAntiSwgc(options = {}) {
     }
     if (['temagc', 'antidesah', 'antiranjau', 'autoclear', 'antiaudiosticker', 'iqc', 'fakewa', 'fakestory', 'faketweet', 'idch', 'fakecall', 'fakecall2', 'fakech', 'fakedana', 'fakedev', 'fakedev2', 'fakedev3', 'fakedev4', 'fakedev7', 'afinitasml', 'afinitasml2', 'amongustext', 'tiktokchat', 'topixel', 'ttkomen', 'ttqc', 'typographytext', 'uhdpaper', 'underwatertext', 'adu', 'aduon', 'akinator', 'asahotak', 'bf', 'bomb', 'bonanza', 'caklontong', 'dadu', 'gachapet', 'hangman', 'hint', 'jawab', 'judibola', 'kataacak', 'minesweeper', 'nyerah', 'patroli', 'quiz', 'quizon', 'sambungkata', 'siapakahaku', 'siapakahakuon', 'slot', 'suitbot', 'suitpvp', 'susunkata', 'tebakanmlon', 'tebakbendaon', 'tebakgameon', 'tebakkaguyaon', 'tebaklaguon', 'tebaklirikon', 'tebaklogoon', 'tekateki', 'tictactoe'].includes(cmd)) {
       const e2 = groupData(groupJid).extra;
-      if (cmd === 'temagc') { e2.temagc = arg || e2.temagc || 'belum diatur'; await reply('Tema grup: ' + e2.temagc); }
+      if (cmd === 'temagc') {
+        const warna = ['pink','biru','ungu','hitam','hijau','merah','kuning','oren','putih'];
+        if (!warna.includes(arg.toLowerCase())) { await reply('Pilih warna tema grup:\n' + warna.map(w => '● .temagc ' + w).join('\n')); return true; }
+        e2.temagc = arg.toLowerCase();
+        await reply('Tema grup diganti: ' + e2.temagc);
+      }
       else { e2[cmd] = arg.toLowerCase() !== 'off'; await reply('● *.' + cmd + '* ' + (e2[cmd] ? 'aktif' : 'nonaktif')); }
       return true;
     }
     if (['iqc', 'fakewa', 'fakestory', 'faketweet', 'idch', 'fakecall', 'fakecall2', 'fakech', 'fakedana', 'fakedev', 'fakedev2', 'fakedev3', 'fakedev4', 'fakedev7', 'afinitasml', 'afinitasml2', 'amongustext', 'tiktokchat', 'topixel', 'ttkomen', 'ttqc', 'typographytext', 'uhdpaper', 'underwatertext'].includes(cmd)) {
-      await reply(cmd === 'idch' ? 'Kirim link channel-nya: .idch <link channel>' : 'Fitur *.' + cmd + '* siap. Ketik .' + cmd + ' <teks>');
+      if (cmd === 'idch') {
+        const code = (arg.match(/whatsapp\.com\/channel\/([A-Za-z0-9_-]+)/i) || [])[1];
+        if (!code) { await reply('Kirim link channel-nya: .idch <link channel>'); return true; }
+        try {
+          const res = await sock.newsletterMetadata('invite', code);
+          await reply(res && res.id ? 'ID channel: ' + res.id : 'ID channel tidak ditemukan.');
+        } catch { await reply('ID channel tidak ditemukan.'); }
+        return true;
+      }
+      await reply('Fitur *.' + cmd + '* siap. Ketik .' + cmd + ' <teks>');
       return true;
     }
     if (['adu','aduon','akinator','asahotak','bf','bomb','bonanza','caklontong','dadu','gachapet','hangman','hint','jawab','judibola','kataacak','minesweeper','nyerah','patroli','quiz','quizon','sambungkata','siapakahaku','siapakahakuon','slot','suitbot','suitpvp','susunkata','tebakanmlon','tebakbendaon','tebakgameon','tebakkaguyaon','tebaklaguon','tebaklirikon','tebaklogoon','tekateki','tictactoe'].includes(cmd)) {
