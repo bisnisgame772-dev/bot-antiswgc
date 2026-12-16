@@ -1417,10 +1417,10 @@ async function startBot() {
           continue;
         }
         if (/^[.!#/.]/.test(teks)) {
-          await sock.sendMessage(jid, { react: { text: '⏳', key: msg.key } }).catch(() => {});
+          await sock.sendMessage(jid, { react: { text: '⏳', key: msg.key } }).catch((e) => console.error('Reaksi gagal:', e.message));
         }
         if (await antiSwgc.handleCommand(sock, msg, teks)) {
-          await sock.sendMessage(jid, { react: { text: '✅', key: msg.key } }).catch(() => {});
+          await sock.sendMessage(jid, { react: { text: '✅', key: msg.key } }).catch((e) => console.error('Reaksi gagal:', e.message));
           continue;
         }
 
