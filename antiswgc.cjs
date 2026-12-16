@@ -1046,19 +1046,19 @@ function createAntiSwgc(options = {}) {
         judul = 'Pilih';
         isi =
           sapa + ', ' + namaUser + '!\n' +
-          'Aku Bot AntiSWGC, penjaga grup kamu 🛡️\n\n' +
-          '┌─「 🤖 INFO BOT 」\n' +
+          'Aku *Bot AntiSWGC*, siap menjaga grup kamu 🛡️\n\n' +
+          '╭─「 🤖 *INFO BOT* 」\n' +
           '│ ◦ Nama    : Bot AntiSWGC\n' +
           '│ ◦ Versi   : 1.0\n' +
           '│ ◦ Mode    : Khusus Grup\n' +
           '│ ◦ Prefix  : [ . ]\n' +
           '│ ◦ Uptime  : ' + uptime + '\n' +
           '│ ◦ Fitur   : 60+ command\n' +
-          '└─────────────────\n\n' +
-          '┌─「 👤 INFO PENGGUNA 」\n' +
+          '╰─────────────────\n\n' +
+          '╭─「 👤 *INFO PENGGUNA* 」\n' +
           '│ ◦ Nama    : ' + namaUser + '\n' +
           '│ ◦ Status  : ' + statusUser + '\n' +
-          '└─────────────────\n\n' +
+          '╰─────────────────\n\n' +
           'Tekan *Pilih* di bawah untuk\n' +
           'membuka kategori fitur 👇';
         sections = [{ title: '📋 PILIH KATEGORI', rows: MENU_CATS.map((c) =>
