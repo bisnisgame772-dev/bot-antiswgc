@@ -11,6 +11,14 @@ dari member biasa. Bot harus jadi admin grup.
 - `.antiswgc on` / `.antiswgc off` / `.antiswgc status`
 - Admin grup, owner, dan bot sendiri bebas posting SWGC.
 
+## Antibug
+
+Pesan bug/virtex dari member biasa (teks raksasa, karakter rusak
+massal, mention massal, struktur tidak wajar) otomatis dihapus.
+Bawaan aktif, mode hapus saja. Atur dengan `.antibug on/off/status`,
+`.antibug hapus`, atau `.antibug kick`. Admin/owner bebas.
+Semua jalan di server pemilik bot, tanpa server pihak lain.
+
 ## Update tanpa restart
 
 - Ketik `.update` (khusus owner): bot mengambil `antiswgc.cjs`

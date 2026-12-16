@@ -207,6 +207,7 @@ async function startBot() {
                 '.ping — cek bot hidup\n' +
                 '.antiswgc on/off/status — atur anti status grup\n' +
                 '.antiswgc hapus — mode hapus saja, tidak kick (bawaan)\n' +
+                '.antibug on/off/status/hapus/kick — anti pesan bug/virtex\n' +
                 '.antiswgc kick — mode hapus + kick\n' +
                 '.swgc <teks> — bot posting status grup (buat tes)\n' +
                 '.update — update fitur tanpa restart (owner)\n\n' +

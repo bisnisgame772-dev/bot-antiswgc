@@ -17,6 +17,12 @@
  *   .antiswgc status  -> lihat status fitur di grup ini
  *
  * Pengaturan per grup disimpan di antiswgc.json (di folder yang sama).
+ *
+ * Sekalian ada ANTIBUG: menyaring pesan bug/virtex dari member biasa
+ * berdasarkan struktur pesannya (teks raksasa, karakter rusak massal,
+ * mention massal, tipe pesan tidak wajar), lalu menghapusnya.
+ * Perintah: .antibug on/off/status/hapus/kick
+ * Jalan sepenuhnya di server pemilik bot, tanpa server pihak lain.
  */
 
 const fs = require('fs');
@@ -87,6 +93,67 @@ function isGroupStatusMessage(msg) {
   return false;
 }
 
+
+/**
+ * Deteksi pesan bug/virtex dari struktur pesannya.
+ * Ambang dibuat tinggi: yang kena hanya pesan yang tidak mungkin
+ * dibuat wajar dari aplikasi WhatsApp biasa.
+ * Return alasan (string) kalau bug, null kalau normal.
+ */
+function bugReason(msg) {
+  if (!msg || !msg.message) return null;
+  const m = msg.message;
+
+  // Kumpulkan teks dari semua bentuk pesan yang dikenal
+  const texts = [
+    m.conversation,
+    m.extendedTextMessage && m.extendedTextMessage.text,
+    m.imageMessage && m.imageMessage.caption,
+    m.videoMessage && m.videoMessage.caption,
+    m.documentMessage && m.documentMessage.caption,
+  ].filter((t) => typeof t === 'string');
+
+  for (const body of texts) {
+    if (body.length > 4000) return 'teks raksasa (' + body.length + ' karakter)';
+    const marks = (body.match(/\p{M}/gu) || []).length;
+    if (marks > 80 && marks / Math.max(body.length, 1) > 0.3) {
+      return 'karakter gabungan rusak massal';
+    }
+    const invisible = (body.match(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u0000-\u0008\u000b\u000c\u000e-\u001f]/g) || []).length;
+    if (invisible > 40) return 'karakter tak terlihat/kontrol massal';
+    if ((body.match(/\n/g) || []).length > 200) return 'baris kosong massal';
+    // satu karakter yang sama diulang ribuan kali
+    if (/(.)\1{999,}/s.test(body)) return 'karakter diulang ribuan kali';
+  }
+
+  // Mention massal (bug tag)
+  const ci =
+    (m.extendedTextMessage && m.extendedTextMessage.contextInfo) ||
+    (m.imageMessage && m.imageMessage.contextInfo) ||
+    (m.videoMessage && m.videoMessage.contextInfo) ||
+    {};
+  const mentions = (ci.mentionedJid || []).length + (ci.groupMentions || []).length;
+  if (mentions >= 50) return 'mention massal (' + mentions + ' nomor)';
+
+  // Media dengan ukuran/dimensi tidak masuk akal
+  for (const key of ['imageMessage', 'videoMessage', 'documentMessage', 'stickerMessage']) {
+    const media = m[key];
+    if (!media) continue;
+    const size = Number(media.fileLength || 0);
+    if (size > 500 * 1024 * 1024) return 'ukuran media tidak wajar';
+    if (Number(media.width || 0) > 20000 || Number(media.height || 0) > 20000) {
+      return 'dimensi media tidak wajar';
+    }
+  }
+
+  // Struktur pesan raksasa / tipe tidak dikenal dengan isi besar
+  let rawSize = 0;
+  try { rawSize = JSON.stringify(m).length; } catch { rawSize = 0; }
+  if (rawSize > 100000) return 'struktur pesan raksasa';
+
+  return null;
+}
+
 function createAntiSwgc(options = {}) {
   const {
     // Nomor owner bot, contoh: ['6281234567890']
@@ -114,7 +181,7 @@ function createAntiSwgc(options = {}) {
     if (typeof raw === 'boolean') return { aktif: raw, mode: defaultMode };
     if (raw && typeof raw === 'object') {
       return {
-        aktif: raw.aktif === true,
+        aktif: raw.aktif === undefined ? defaultEnabled : raw.aktif === true,
         mode: raw.mode === 'kick' ? 'kick' : 'hapus',
       };
     }
@@ -130,12 +197,30 @@ function createAntiSwgc(options = {}) {
   }
 
   function setEnabled(groupJid, value) {
-    data[groupJid] = { aktif: value === true, mode: getMode(groupJid) };
+    const prev = data[groupJid] && typeof data[groupJid] === 'object' ? data[groupJid] : {};
+    data[groupJid] = { ...prev, aktif: value === true, mode: getMode(groupJid) };
     saveData(data);
   }
 
   function setMode(groupJid, mode) {
-    data[groupJid] = { aktif: true, mode: mode === 'kick' ? 'kick' : 'hapus' };
+    const prev = data[groupJid] && typeof data[groupJid] === 'object' ? data[groupJid] : {};
+    data[groupJid] = { ...prev, aktif: true, mode: mode === 'kick' ? 'kick' : 'hapus' };
+    saveData(data);
+  }
+
+  // --- Antibug: pengaturan nempel di data grup yang sama ---
+  function bugSetting(groupJid) {
+    const raw = data[groupJid];
+    const bug = raw && typeof raw === 'object' ? raw.bug : null;
+    if (bug && typeof bug === 'object') {
+      return { aktif: bug.aktif !== false, mode: bug.mode === 'kick' ? 'kick' : 'hapus' };
+    }
+    return { aktif: true, mode: 'hapus' }; // bawaan: aktif, hapus saja
+  }
+
+  function setBug(groupJid, patch) {
+    const prev = data[groupJid] && typeof data[groupJid] === 'object' ? data[groupJid] : {};
+    data[groupJid] = { ...prev, bug: { ...bugSetting(groupJid), ...patch } };
     saveData(data);
   }
 
@@ -285,6 +370,74 @@ function createAntiSwgc(options = {}) {
     }
   }
 
+
+  /**
+   * Antibug: periksa satu pesan grup biasa.
+   * Return true kalau pesan bug dan sudah ditindaklanjuti.
+   */
+  async function handleBug(sock, msg) {
+    try {
+      if (!msg || !msg.key || !msg.message || msg.key.fromMe) return false;
+      const groupJid = msg.key.remoteJid;
+      if (!groupJid || !groupJid.endsWith('@g.us')) return false;
+      const setting = bugSetting(groupJid);
+      if (!setting.aktif) return false;
+
+      const reason = bugReason(msg);
+      if (!reason) return false;
+
+      const sender = msg.key.participant || msg.key.participantAlt;
+      if (!sender) return false;
+      if (owners.includes(jidId(sender)) || owners.includes(jidId(msg.key.participantAlt))) {
+        return false; // owner bebas
+      }
+      if (alreadyHandled(msg)) return true;
+
+      const metadata = await sock.groupMetadata(groupJid).catch(() => null);
+      const participants = (metadata && metadata.participants) || [];
+      const senderData = participants.find((p) => samePerson([sender, msg.key.participantAlt], p));
+      const botData = participants.find((p) =>
+        samePerson([sock.user && sock.user.id, sock.user && sock.user.lid], p)
+      );
+      if (!botData || !botData.admin) {
+        log('antibug: bot bukan admin, pesan bug tidak bisa dihapus');
+        return false;
+      }
+      if (exemptAdmin && senderData && senderData.admin) return false;
+
+      log('antibug: pesan bug terdeteksi | alasan:', reason, '| dari:', sender);
+      let deleted = false;
+      try {
+        await sock.sendMessage(groupJid, { delete: msg.key });
+        deleted = true;
+      } catch (e) {
+        log('antibug: gagal hapus pesan bug -', e.message);
+      }
+
+      let kicked = false;
+      if (setting.mode === 'kick') {
+        try {
+          await sock.groupParticipantsUpdate(groupJid, [sender], 'remove');
+          kicked = true;
+        } catch (e) {
+          log('antibug: gagal kick pengirim bug -', e.message);
+        }
+      }
+
+      if (notify && (deleted || kicked)) {
+        const number = jidId(msg.key.participantAlt) || jidId(sender);
+        const text = kicked
+          ? `🛡️ @${number} dikeluarkan karena mengirim pesan bug (${reason}).`
+          : `🛡️ Pesan bug dari @${number} dihapus (${reason}). Jangan kirim bug di grup ini.`;
+        await sock.sendMessage(groupJid, { text, mentions: [sender] }).catch(() => {});
+      }
+      return true;
+    } catch (e) {
+      console.error('[antiswgc] antibug error:', e);
+      return false;
+    }
+  }
+
   /**
    * Proses event messages.upsert utuh.
    * Return daftar pesan yang BUKAN SWGC terlarang, untuk diteruskan
@@ -304,7 +457,7 @@ function createAntiSwgc(options = {}) {
 
     const rest = [];
     for (const msg of messages) {
-      const acted = await handleMessage(sock, msg);
+      const acted = (await handleMessage(sock, msg)) || (await handleBug(sock, msg));
       if (!acted) rest.push(msg);
     }
     return rest;
@@ -315,10 +468,11 @@ function createAntiSwgc(options = {}) {
    * Panggil dengan teks pesan; return true kalau perintah ini yang jalan.
    */
   async function handleCommand(sock, msg, text) {
-    const match = /^[.!#/]antiswgc(?:\s+(on|off|status|hapus|kick))?\s*$/i.exec(
+    const match = /^[.!#/](antiswgc|antibug)(?:\s+(on|off|status|hapus|kick))?\s*$/i.exec(
       String(text || '').trim()
     );
     if (!match) return false;
+    const fitur = match[1].toLowerCase();
 
     const groupJid = msg.key && msg.key.remoteJid;
     if (!groupJid || !groupJid.endsWith('@g.us')) {
@@ -347,10 +501,26 @@ function createAntiSwgc(options = {}) {
       }
     }
 
-    const arg = (match[1] || 'status').toLowerCase();
+    const arg = (match[2] || 'status').toLowerCase();
     if (arg === 'on') setEnabled(groupJid, true);
     if (arg === 'off') setEnabled(groupJid, false);
     if (arg === 'hapus' || arg === 'kick') setMode(groupJid, arg);
+
+    if (fitur === 'antibug') {
+      if (arg === 'on') setBug(groupJid, { aktif: true });
+      if (arg === 'off') setBug(groupJid, { aktif: false });
+      if (arg === 'hapus' || arg === 'kick') setBug(groupJid, { aktif: true, mode: arg });
+      const bug = bugSetting(groupJid);
+      await sock.sendMessage(groupJid, {
+        text: bug.aktif
+          ? `🛡️ *Antibug aktif* di grup ini.\nMode: *${bug.mode === 'kick' ? 'hapus + kick' : 'hapus saja'}*\n` +
+            'Pesan bug/virtex dari member biasa akan dihapus' +
+            (bug.mode === 'kick' ? ' dan pengirimnya dikeluarkan.' : ', pengirimnya tidak dikick.') +
+            '\n\nGanti mode: *.antibug hapus* atau *.antibug kick*\nPastikan bot jadi admin grup ya.'
+          : '❌ *Antibug nonaktif* di grup ini.\nAktifkan dengan *.antibug on*',
+      });
+      return true;
+    }
 
     const aktif = isEnabled(groupJid);
     const mode = getMode(groupJid);
@@ -365,7 +535,7 @@ function createAntiSwgc(options = {}) {
     return true;
   }
 
-  return { handleMessage, handleUpsert, handleCommand, isEnabled, setEnabled, getMode, setMode };
+  return { handleMessage, handleBug, handleUpsert, handleCommand, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug };
 }
 
-module.exports = { createAntiSwgc, isGroupStatusMessage };
+module.exports = { createAntiSwgc, isGroupStatusMessage, bugReason };
