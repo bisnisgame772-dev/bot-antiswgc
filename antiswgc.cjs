@@ -1424,12 +1424,18 @@ function createAntiSwgc(options = {}) {
           return true;
         }
         const { execFile } = require('child_process');
-        const out = await new Promise((resolve, reject) => {
-          execFile('yt-dlp', ['-g', '--no-playlist', url], { timeout: 60000 }, (err, stdout) => {
-            if (err) reject(new Error('yt-dlp belum terpasang di panel atau link tidak didukung'));
-            else resolve(stdout.trim().split('\n')[0]);
-          });
+        const jalankan = (bin, args) => new Promise((resolve, reject) => {
+          execFile(bin, args, { timeout: 120000 }, (err, stdout) => err ? reject(err) : resolve(stdout));
         });
+        let out = '';
+        try {
+          out = (await jalankan('yt-dlp', ['-g', '--no-playlist', url])).trim().split('\n')[0];
+        } catch {
+          await reply('Memasang yt-dlp dulu, sekali saja...');
+          await jalankan('python3', ['-m', 'pip', 'install', '--user', 'yt-dlp']).catch(() =>
+            jalankan('pip', ['install', '--user', 'yt-dlp']));
+          out = (await jalankan('python3', ['-m', 'yt_dlp', '-g', '--no-playlist', url])).trim().split('\n')[0];
+        }
         if (!out) throw new Error('link unduhan tidak ditemukan');
         if (cmd === 'ytmp3' || cmd === 'spotifydl') {
           await sock.sendMessage(groupJid, { audio: { url: out }, mimetype: 'audio/mpeg' }, { quoted: msg });
