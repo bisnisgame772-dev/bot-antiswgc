@@ -579,6 +579,16 @@ function createAntiSwgc(options = {}) {
   const LINK_WA = /chat\.whatsapp\.com\/[A-Za-z0-9]+/i;
   const LINK_ALL = /(https?:\/\/|www\.)[^\s]+/i;
 
+
+  const MENU_CATS = [
+    { id: 'swgc', title: '🛡️ Anti SWGC & Bug', desc: 'Status grup dan pesan bug', features: ['antiswgc', 'antibug'] },
+    { id: 'linkspam', title: '🚫 Guard Link & Spam', desc: 'Link, flood, tag, promo, phishing', features: ['antilink', 'antiflood', 'antitag', 'antipromo', 'antiphishing'] },
+    { id: 'konten', title: '🚫 Guard Konten', desc: 'Stiker, media, forward, kontak, toxic', features: ['antisticker', 'antimedia', 'antiforward', 'antikontak', 'antitoxic', 'slowmode'] },
+    { id: 'pantau', title: '👁️ Guard Pantau', desc: 'Delete, edit, add, kudeta, bot, newbie', features: ['antidelete', 'antiedit', 'antiadd', 'antikudeta', 'antibot', 'newbie'] },
+    { id: 'sambutan', title: '👋 Sambutan Member', desc: 'Welcome, goodbye, intro, captcha', features: ['welcome', 'goodbye', 'intro', 'captcha'] },
+    { id: 'admin', title: '👑 Admin Grup', desc: 'Perintah khusus admin grup', features: [] },
+    { id: 'member', title: '👥 Info & Member', desc: 'Perintah semua member', features: [] },
+  ];
   let lastSock = null;
   const floodLog = new Map(); // group|sender -> [{text, at}]
   const slowLog = new Map();
@@ -930,14 +940,14 @@ function createAntiSwgc(options = {}) {
     const isFeature = GUARD_FEATURES.includes(feature);
     const KNOWN = isFeature || ADMIN_CMDS.includes(cmd) ||
       ['rules', 'infogc', 'listadmin', 'listonline', 'listinaktif', 'totalchat', 'rankgrup',
-       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist'].includes(cmd);
+       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist', 'fitur'].includes(cmd);
     if (!KNOWN) return false;
-    if (!inGroup && !['menu', 'help', 'ping', 'menulist'].includes(cmd)) { await reply('Perintah ini khusus di dalam grup.'); return true; }
+    if (!inGroup && !['menu', 'help', 'ping', 'menulist', 'fitur'].includes(cmd)) { await reply('Perintah ini khusus di dalam grup.'); return true; }
 
     const g = groupData(groupJid);
     const e = g.extra;
     // menu/ping tidak butuh metadata grup, jangan sampai nyangkut di situ
-    const skipMeta = ['menu', 'help', 'ping', 'menulist'].includes(cmd);
+    const skipMeta = ['menu', 'help', 'ping', 'menulist', 'fitur'].includes(cmd);
     const { isAdmin, botAdmin, metadata, participants } = skipMeta
       ? { isAdmin: false, botAdmin: false, metadata: null, participants: [] }
       : await senderIsAdmin(sock, groupJid, sender, msg.key.participantAlt);
@@ -956,73 +966,62 @@ function createAntiSwgc(options = {}) {
       return [...new Set(list)];
     };
 
-    if (cmd === 'menu' || cmd === 'help' || cmd === 'menulist') {
+    if (cmd === 'menu' || cmd === 'help' || cmd === 'menulist' || cmd === 'fitur') {
+      // Folder kategori: pilih kategori -> pilih fitur -> aktifkan manual
       const row = (title, description, rowId) => ({ title, description, rowId });
-      const sections = [
-        { title: '⭐ Utama', rows: [
-          row('Ping Bot', 'Cek bot aktif', '.ping'),
-          row('Daftar Guard', 'Fitur guard yang nyala/mati', '.guard'),
-          row('Info Grup', 'Info dan statistik grup', '.infogc'),
-        ]},
-        { title: '🛡️ Anti SWGC & Bug', rows: [
-          row('Status Anti SWGC', 'Lihat mode antiswgc grup ini', '.antiswgc status'),
-          row('Anti SWGC: Hapus Saja', 'Status grup dihapus, orangnya tetap', '.antiswgc hapus'),
-          row('Anti SWGC: Hapus + Kick', 'Status dihapus, orangnya dikeluarkan', '.antiswgc kick'),
-          row('Status Antibug', 'Lihat mode antibug grup ini', '.antibug status'),
-          row('Antibug: Hapus Saja', 'Pesan bug dihapus, orangnya tetap', '.antibug hapus'),
-          row('Antibug: Hapus + Kick', 'Pesan bug dihapus, orangnya dikeluarkan', '.antibug kick'),
-        ]},
-        { title: '🚫 Guard: Anti Link & Spam', rows: [
-          row('Antilink ON', 'Hapus link grup WA dari member', '.antilink on'),
-          row('Antilink Semua Link', 'Blokir semua link', '.antilink semua'),
-          row('Antiflood ON', 'Hapus flood/spam berulang', '.antiflood on'),
-          row('Antitag ON', 'Hapus tag massal', '.antitag on'),
-          row('Antipromo ON', 'Hapus promosi/jualan', '.antipromo on'),
-          row('Antiphishing ON', 'Hapus link phishing', '.antiphishing on'),
-        ]},
-        { title: '🚫 Guard: Anti Konten', rows: [
-          row('Antisticker ON', 'Larang stiker', '.antisticker on'),
-          row('Antimedia ON', 'Larang foto/video/dokumen', '.antimedia on'),
-          row('Antiforward ON', 'Larang pesan diteruskan', '.antiforward on'),
-          row('Antikontak ON', 'Larang kirim kontak', '.antikontak on'),
-          row('Antitoxic ON', 'Filter kata kasar', '.antitoxic on'),
-          row('Slowmode 10 Detik', 'Jeda antar pesan member', '.slowmode 10'),
-        ]},
-        { title: '👁️ Guard: Pantau Pesan', rows: [
-          row('Antidelete ON', 'Tampilkan pesan yang dihapus', '.antidelete on'),
-          row('Antiedit ON', 'Tampilkan pesan sebelum diedit', '.antiedit on'),
-          row('Antiadd ON', 'Member biasa dilarang nambah orang', '.antiadd on'),
-          row('Antikudeta ON', 'Batalkan promosi/demosi ilegal', '.antikudeta on'),
-          row('Antibot ON', 'Keluarkan bot lain yang masuk', '.antibot on'),
-          row('Newbie ON', 'Member baru dibatasi 10 menit', '.newbie on'),
-        ]},
-        { title: '👋 Sambutan Member', rows: [
-          row('Welcome ON', 'Sambutan member baru', '.welcome on'),
-          row('Goodbye ON', 'Pesan member keluar', '.goodbye on'),
-          row('Intro ON', 'Format perkenalan member baru', '.intro on'),
-          row('Captcha ON', 'Verifikasi member baru', '.captcha on'),
-          row('Aturan Grup', 'Lihat rules grup', '.rules'),
-        ]},
-        { title: '👑 Admin Grup', rows: [
-          row('Link Grup', 'Ambil link undangan grup', '.link'),
-          row('Reset Link Grup', 'Buat link undangan baru', '.resetlink'),
+      let sections;
+      let judul = 'BOT ANTISWGC';
+      let isi = 'Penjaga grup WhatsApp. Pilih kategori dulu, fiturnya diaktifkan manual oleh admin.';
+      const cat = MENU_CATS.find((c) => c.id === arg.toLowerCase());
+      if (cmd === 'fitur' && arg) {
+        const f = arg.toLowerCase();
+        judul = f.toUpperCase();
+        isi = 'Pilih tindakan untuk fitur ' + f + ' di grup ini. Pengaturan hanya berubah kalau admin memilih.';
+        sections = [{ title: '⚙️ Atur ' + f, rows: [
+          row('Aktifkan', 'Nyalakan ' + f + ' mode hapus saja', '.' + f + ' on'),
+          row('Matikan', 'Matikan ' + f + ' di grup ini', '.' + f + ' off'),
+          row('Mode Hapus + Kick', 'Pelanggar langsung dikeluarkan', '.' + f + ' kick'),
+          row('Mode Hapus Saja', 'Pesan dihapus, orangnya tetap', '.' + f + ' hapus'),
+          row('Lihat Status', 'Status ' + f + ' sekarang', '.' + f + ' status'),
+          row('⬅️ Kembali ke Menu', 'Folder kategori', '.menu'),
+        ]}];
+      } else if (cat && cat.features.length) {
+        judul = cat.title;
+        isi = 'Pilih fitur yang mau diatur. Belum ada yang aktif otomatis, admin yang mengaktifkan manual.';
+        sections = [{ title: cat.title, rows: [
+          ...cat.features.map((f) => {
+            const on = f === 'antiswgc' ? isEnabled(groupJid) : f === 'antibug' ? bugSetting(groupJid).aktif : guardCfg(groupJid, f).on;
+            return row((on ? '✅ ' : '❌ ') + f, on ? 'Aktif di grup ini' : 'Nonaktif, ketuk untuk mengatur', '.fitur ' + f);
+          }),
+          row('⬅️ Kembali ke Menu', 'Folder kategori', '.menu'),
+        ]}];
+      } else if (cat && cat.id === 'admin') {
+        judul = cat.title;
+        isi = 'Perintah khusus admin grup. Yang butuh target tetap pakai perintah teks, contoh .kick @member.';
+        sections = [{ title: cat.title, rows: [
+          row('Link Grup', 'Ambil link undangan', '.link'),
+          row('Reset Link Grup', 'Buat link baru', '.resetlink'),
           row('List Admin', 'Daftar admin grup', '.listadmin'),
           row('Tutup Grup', 'Hanya admin bisa chat', '.closegc'),
           row('Buka Grup', 'Semua member bisa chat', '.opengc'),
-          row('List Peringatan', 'Member yang kena warn', '.listwarn'),
-          row('Reset Peringatan', 'Hapus semua warn', '.resetwarn'),
-        ]},
-        { title: '👥 Info & Member', rows: [
+          row('List Peringatan', 'Member kena warn', '.listwarn'),
+          row('⬅️ Kembali ke Menu', 'Folder kategori', '.menu'),
+        ]}];
+      } else if (cat && cat.id === 'member') {
+        judul = cat.title;
+        isi = 'Perintah untuk semua member grup.';
+        sections = [{ title: cat.title, rows: [
+          row('Aturan Grup', 'Lihat rules', '.rules'),
+          row('Info Grup', 'Info dan statistik grup', '.infogc'),
           row('Paling Aktif', 'Peringkat total chat', '.totalchat'),
           row('Paling Lama Diam', 'Member lama tidak chat', '.listinaktif'),
-          row('Daftar Ulang Tahun', 'Ultah member yang tercatat', '.ultah'),
-          row('Daftar Catatan', 'Note grup', '.note'),
-          row('List Absen', 'Siapa saja yang sudah hadir', '.listabsen'),
-        ]},
-      ];
-      // List message resmi WhatsApp bentuknya InteractiveMessage
-      // single_select, bukan { list: ... } (itu tidak dikenal Baileys,
-      // pesannya hilang tanpa error). Kirim lewat relayMessage.
+          row('Daftar Ulang Tahun', 'Ultah member tercatat', '.ultah'),
+          row('⬅️ Kembali ke Menu', 'Folder kategori', '.menu'),
+        ]}];
+      } else {
+        sections = [{ title: '📂 Kategori Fitur', rows: MENU_CATS.map((c) =>
+          row(c.title, c.desc, '.menu ' + c.id)) }];
+      }
       const nativeSections = sections.map((sec) => ({
         title: sec.title,
         rows: sec.rows.map((r) => ({ title: r.title, description: r.description, id: r.rowId })),
@@ -1030,42 +1029,18 @@ function createAntiSwgc(options = {}) {
       let terkirim = false;
       try {
         if (typeof buatList === 'function') {
-          const interactive = {
-            viewOnceMessage: {
-              message: {
-                interactiveMessage: {
-                  header: { title: 'BOT ANTISWGC', hasMediaAttachment: false },
-                  body: { text: 'Penjaga grup WhatsApp. Ketuk tombol di bawah, pilih kategori, lalu pilih perintahnya.' },
-                  footer: { text: 'Bot harus jadi admin grup' },
-                  nativeFlowMessage: {
-                    buttons: [
-                      {
-                        name: 'single_select',
-                        buttonParamsJson: JSON.stringify({ title: '📂 Buka Menu', sections: nativeSections }),
-                      },
-                    ],
-                    messageParamsJson: '',
-                  },
-                },
-              },
-            },
-          };
-          log('menu: mengirim list message...');
           await Promise.race([
-            buatList(sock, groupJid, nativeSections, msg),
+            buatList(sock, groupJid, nativeSections, msg, { judul, isi }),
             new Promise((_, reject) => setTimeout(() => reject(new Error('list timeout 5 detik')), 5000)),
           ]);
           terkirim = true;
-          log('menu: list message terkirim');
         }
       } catch (e) {
         log('menu list gagal terkirim:', e.message);
       }
       if (!terkirim) {
         await reply(
-          '╭━━〔 *BOT ANTISWGC* 〕━━╮\n' +
-          '┃ Penjaga grup WhatsApp\n' +
-          '╰━━━━━━━━━━━━━━━━━━╯\n\n' +
+          '╭━━〔 *' + judul + '* 〕━━╮\n' + isi + '\n\n' +
           sections.map((sec) =>
             '╭─「 *' + sec.title + '* 」\n' +
             sec.rows.map((r) => '│ ' + r.rowId + ' — ' + r.title).join('\n') + '\n' +

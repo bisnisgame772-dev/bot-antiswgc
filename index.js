@@ -35,7 +35,7 @@ function muatAntiSwgc() {
     exemptAdmin: true,
     notify: true,
     debug: true,
-    buatList: async (sock, jid, sections, quotedMsg) => {
+    buatList: async (sock, jid, sections, quotedMsg, opts = {}) => {
       // Cara yang sama seperti sc MD: InteractiveMessage dibuat pakai
       // proto, lalu relay dengan node 'biz' native_flow. Tanpa node
       // biz itu WhatsApp membuang tombol list-nya.
@@ -43,14 +43,14 @@ function muatAntiSwgc() {
       const interactiveMessage = IM.create({
         header: IM.Header.create({ hasMediaAttachment: false }),
         body: IM.Body.create({
-          text: 'Penjaga grup WhatsApp. Ketuk tombol di bawah, pilih kategori, lalu pilih perintahnya.',
+          text: opts.isi || 'Penjaga grup WhatsApp. Ketuk tombol di bawah, pilih kategori, lalu pilih perintahnya.',
         }),
         footer: IM.Footer.create({ text: 'Bot harus jadi admin grup' }),
         nativeFlowMessage: IM.NativeFlowMessage.create({
           buttons: [
             {
               name: 'single_select',
-              buttonParamsJson: JSON.stringify({ title: '📂 Buka Menu', sections }),
+              buttonParamsJson: JSON.stringify({ title: '📂 ' + (opts.judul || 'Buka Menu'), sections }),
             },
           ],
           messageParamsJson: '',
