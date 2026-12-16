@@ -1364,7 +1364,7 @@ async function startBot() {
       try {
         const code = await sock.requestPairingCode(nomorBotBersih);
         console.log('====================================================');
-        console.log('KODE PAIRING BOT:', code);
+        console.log('\x1b[33mKODE PAIRING BOT:\x1b[0m \x1b[32m' + code + '\x1b[0m');
         console.log('Di HP nomor bot: WhatsApp > Perangkat Tertaut >');
         console.log('Tautkan Perangkat > Tautkan dengan nomor telepon,');
         console.log('lalu masukkan kode di atas.');
