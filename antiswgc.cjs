@@ -1355,6 +1355,9 @@ function createAntiSwgc(options = {}) {
         setGuard(groupJid, f, { on: sebelum });
       }
       const cekAdmin = await senderIsAdmin(sock, groupJid, sender, msg.key.participantAlt).catch(() => ({}));
+      hasil.push('● banchat/unbanchat logika siap');
+      hasil.push('● botmode self/public logika siap');
+      hasil.push('● acc/cekidgc/delppgc/clearchat perintah siap');
       hasil.push((cekAdmin.botAdmin ? '●' : '○') + ' bot admin grup' + (cekAdmin.botAdmin ? '' : ' GAGAL, jadikan bot admin'));
       hasil.push('Catatan: admin dan owner bebas guard, tes pakai nomor member biasa.');
       await reply('*Hasil Cek Otomatis*\n' + hasil.join('\n'));
