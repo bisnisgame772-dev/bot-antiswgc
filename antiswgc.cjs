@@ -581,13 +581,13 @@ function createAntiSwgc(options = {}) {
 
 
   const MENU_CATS = [
-    { id: 'swgc', title: '🛡️ Anti SWGC & Bug', desc: 'Status grup dan pesan bug', features: ['antiswgc', 'antibug'] },
-    { id: 'linkspam', title: '🚫 Guard Link & Spam', desc: 'Link, flood, tag, promo, phishing', features: ['antilink', 'antiflood', 'antitag', 'antipromo', 'antiphishing'] },
-    { id: 'konten', title: '🚫 Guard Konten', desc: 'Stiker, media, forward, kontak, toxic', features: ['antisticker', 'antimedia', 'antiforward', 'antikontak', 'antitoxic', 'slowmode'] },
-    { id: 'pantau', title: '👁️ Guard Pantau', desc: 'Delete, edit, add, kudeta, bot, newbie', features: ['antidelete', 'antiedit', 'antiadd', 'antikudeta', 'antibot', 'newbie'] },
-    { id: 'sambutan', title: '👋 Sambutan Member', desc: 'Welcome, goodbye, intro, captcha', features: ['welcome', 'goodbye', 'intro', 'captcha'] },
-    { id: 'admin', title: '👑 Admin Grup', desc: 'Perintah khusus admin grup', features: [] },
-    { id: 'member', title: '👥 Info & Member', desc: 'Perintah semua member', features: [] },
+    { id: 'swgc', title: '🛡️ Anti Status Grup & Bug', desc: 'Hapus status grup dan pesan bug dari member', features: ['antiswgc', 'antibug'] },
+    { id: 'linkspam', title: '🚫 Anti Link & Spam', desc: 'Hapus link, spam, tag massal, dan promosi', features: ['antilink', 'antiflood', 'antitag', 'antipromo', 'antiphishing'] },
+    { id: 'konten', title: '📵 Aturan Isi Grup', desc: 'Larang stiker, foto/video, kontak, kata kasar', features: ['antisticker', 'antimedia', 'antiforward', 'antikontak', 'antitoxic', 'slowmode'] },
+    { id: 'pantau', title: '👁️ Pantau Member', desc: 'Lihat pesan dihapus/diedit, cegah ambil alih grup', features: ['antidelete', 'antiedit', 'antiadd', 'antikudeta', 'antibot', 'newbie'] },
+    { id: 'sambutan', title: '👋 Member Baru & Keluar', desc: 'Sambutan, perkenalan, dan verifikasi member', features: ['welcome', 'goodbye', 'intro', 'captcha'] },
+    { id: 'admin', title: '👑 Khusus Admin Grup', desc: 'Keluarkan member, atur grup, link grup', features: [] },
+    { id: 'member', title: '👥 Info Grup & Member', desc: 'Aturan grup, member paling aktif, ulang tahun', features: [] },
   ];
   let lastSock = null;
   const startAt = Date.now();
