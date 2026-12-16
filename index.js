@@ -1380,15 +1380,28 @@ async function startBot() {
   sock.ev.on('connection.update', (update) => {
     const { connection, lastDisconnect } = update;
     if (connection === 'open') {
-      console.log('');
-      console.log('  ╭──────────────────────────────╮');
-      console.log('  │        BOT ANTISWGC          │');
-      console.log('  │   Penjaga Grup WhatsApp      │');
-      console.log('  ╰──────────────────────────────╯');
-      console.log('  ● Terhubung ke WhatsApp');
-      console.log('  ● Anti SWGC aktif, mode hapus saja');
-      console.log('  ● Guard grup siap, ketik .menu di grup');
-      console.log('');
+      const frames = ['▁▂▃▄▅▆▇█', '█▇▆▅▄▃▂▁', '▂▄▆█▆▄▂', '█'];
+      let fi = 0;
+      const loading = setInterval(() => {
+        process.stdout.write('\r  Memuat BOT ANTISWGC ' + frames[fi++ % frames.length] + '   ');
+      }, 120);
+      setTimeout(() => {
+        clearInterval(loading);
+        console.log('\r  Memuat BOT ANTISWGC ██████████ 100%');
+        console.log('');
+        console.log('   ██████╗  ██████╗ ████████╗');
+        console.log('   ██╔══██╗██╔═══██╗╚══██╔══╝');
+        console.log('   ██████╔╝██║   ██║   ██║   ');
+        console.log('   ██╔══██╗██║   ██║   ██║   ');
+        console.log('   ██████╔╝╚██████╔╝   ██║   ');
+        console.log('   ╚═════╝  ╚═════╝    ╚═╝   ');
+        console.log('        A N T I S W G C');
+        console.log('   Penjaga Grup WhatsApp');
+        console.log('  ● Terhubung ke WhatsApp');
+        console.log('  ● Anti SWGC aktif, mode hapus saja');
+        console.log('  ● Guard grup siap, ketik .menu di grup');
+        console.log('');
+      }, 900);
     }
     if (connection === 'close') {
       const statusCode = lastDisconnect?.error?.output?.statusCode;
