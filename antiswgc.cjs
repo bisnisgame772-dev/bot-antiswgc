@@ -1052,7 +1052,7 @@ function createAntiSwgc(options = {}) {
           };
           log('menu: mengirim list message...');
           await Promise.race([
-            buatList(sock, groupJid, nativeSections),
+            buatList(sock, groupJid, nativeSections, msg),
             new Promise((_, reject) => setTimeout(() => reject(new Error('list timeout 5 detik')), 5000)),
           ]);
           terkirim = true;

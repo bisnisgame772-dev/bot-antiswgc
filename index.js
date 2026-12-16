@@ -35,13 +35,13 @@ function muatAntiSwgc() {
     exemptAdmin: true,
     notify: true,
     debug: true,
-    buatList: async (sock, jid, sections) => {
+    buatList: async (sock, jid, sections, quotedMsg) => {
       // Cara yang sama seperti sc MD: InteractiveMessage dibuat pakai
       // proto, lalu relay dengan node 'biz' native_flow. Tanpa node
       // biz itu WhatsApp membuang tombol list-nya.
       const IM = proto.Message.InteractiveMessage;
       const interactiveMessage = IM.create({
-        header: IM.Header.create({ title: 'BOT ANTISWGC', hasMediaAttachment: false }),
+        header: IM.Header.create({ hasMediaAttachment: false }),
         body: IM.Body.create({
           text: 'Penjaga grup WhatsApp. Ketuk tombol di bawah, pilih kategori, lalu pilih perintahnya.',
         }),
@@ -55,14 +55,19 @@ function muatAntiSwgc() {
           ],
           messageParamsJson: '',
         }),
+        contextInfo: { mentionedJid: [quotedMsg?.key?.participant || quotedMsg?.key?.remoteJid].filter(Boolean) },
       });
       const msg = generateWAMessageFromContent(
         jid,
         {
-          messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
-          interactiveMessage,
+          viewOnceMessage: {
+            message: {
+              messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
+              interactiveMessage,
+            },
+          },
         },
-        { userJid: sock.user.id }
+        { quoted: quotedMsg, userJid: sock.user.id }
       );
       await sock.relayMessage(jid, msg.message, {
         messageId: msg.key.id,
