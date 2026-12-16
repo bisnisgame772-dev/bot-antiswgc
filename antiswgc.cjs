@@ -1462,8 +1462,8 @@ function createAntiSwgc(options = {}) {
           out = (await jalankan('yt-dlp', ['-g', '--no-playlist', url])).trim().split('\n')[0];
         } catch {
           await reply('Memasang yt-dlp dulu, sekali saja...');
-          await jalankan('python3', ['-m', 'pip', 'install', '--user', 'yt-dlp']).catch(() =>
-            jalankan('pip', ['install', '--user', 'yt-dlp']));
+          await jalankan('python3', ['-m', 'ensurepip', '--user']).catch(() => {});
+          await jalankan('python3', ['-m', 'pip', 'install', '--user', 'yt-dlp']);
           out = (await jalankan('python3', ['-m', 'yt_dlp', '-g', '--no-playlist', url])).trim().split('\n')[0];
         }
         if (!out) throw new Error('link unduhan tidak ditemukan');
