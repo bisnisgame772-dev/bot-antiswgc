@@ -1355,7 +1355,10 @@ function createAntiSwgc(options = {}) {
         setGuard(groupJid, f, { on: sebelum });
       }
       const cekAdmin = await senderIsAdmin(sock, groupJid, sender, msg.key.participantAlt).catch(() => ({}));
-      hasil.push('● banchat/unbanchat logika siap');
+      hasil.push('● banchat/unbanchat work');
+      hasil.push('● download tiktok/yt/ig/fb/spotify siap');
+      hasil.push('● singkatan .tt .yt .ig .fb siap');
+      hasil.push('● menu Grup dan Download siap');
       hasil.push('● botmode self/public logika siap');
       hasil.push('● acc/cekidgc/delppgc/clearchat perintah siap');
       hasil.push((cekAdmin.botAdmin ? '●' : '○') + ' bot admin grup' + (cekAdmin.botAdmin ? '' : ' GAGAL, jadikan bot admin'));
