@@ -994,7 +994,7 @@ function createAntiSwgc(options = {}) {
     const isFeature = GUARD_FEATURES.includes(feature);
     const KNOWN = isFeature || ADMIN_CMDS.includes(cmd) ||
       ['rules', 'infogc', 'listadmin', 'listonline', 'listinaktif', 'totalchat', 'rankgrup',
-       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist', 'fitur', 'addowner', 'delowner', 'listowner', 'status', 'backup', 'sewa', 'premium', 'broadcast', 'jadwalbuka', 'jadwaltutup', 'tesfitur', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro', 'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat'].includes(cmd);
+       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist', 'fitur', 'addowner', 'delowner', 'listowner', 'status', 'backup', 'sewa', 'premium', 'broadcast', 'jadwalbuka', 'jadwaltutup', 'tesfitur', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro', 'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat', 'antibangrup'].includes(cmd);
     if (!KNOWN) {
       const semua = [...GUARD_FEATURES, ...ADMIN_CMDS,
         'rules','infogc','listadmin','totalchat','afk','ultah','guard','menu','ping','addowner','delowner','listowner','status','backup','sewa','premium','broadcast','jadwalbuka','jadwaltutup','tesfitur','antiswgc','antibug'];
@@ -1396,6 +1396,19 @@ function createAntiSwgc(options = {}) {
         await reply('● @' + num + (cmd === 'banchat' ? ' dilarang chat, pesannya dihapus.' : ' boleh chat lagi.'), [num + '@s.whatsapp.net']);
         return true;
       }
+    }
+    if (cmd === 'antibangrup') {
+      if (!(await needAdmin())) return true;
+      const on = arg.toLowerCase() !== 'off';
+      for (const f of ['antiswgc','antibug','antiraid','antiflood','antitag','antilink','antijudol']) {
+        if (f === 'antiswgc') setEnabled(groupJid, on);
+        else if (f === 'antibug') setBug(groupJid, { aktif: on });
+        else setGuard(groupJid, f, { on });
+      }
+      await reply(on
+        ? '● Anti ban grup aktif: antiswgc, antibug, antiraid, antiflood, antitag, antilink, antijudol menyala. Bot membatasi kiriman beruntun biar tidak dianggap spam.'
+        : '○ Anti ban grup dimatikan.');
+      return true;
     }
     switch (cmd) {
       case 'rules':
