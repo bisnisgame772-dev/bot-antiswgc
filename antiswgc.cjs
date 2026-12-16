@@ -1097,7 +1097,9 @@ function createAntiSwgc(options = {}) {
           : (cat.id === 'admin'
               ? '.kick @member\n.add 628xxx\n.promote @member\n.demote @member\n.hidetag <teks>\n.tagall <teks>\n.mute @member\n.warn @member\n.closegc | .opengc\n.link | .resetlink'
               : '.rules\n.infogc\n.listadmin\n.totalchat\n.listinaktif\n.ultah 17-08\n.afk <alasan>');
-        await reply('*' + cat.title + '*\n\n' + (cat.id === 'sticker'
+        await reply('*' + cat.title + '*\n\n' + (cat.id === 'maker'
+          ? '● *.fakecall* ● *.fakech* ● *.fakedana* ● *.fakedev*\n● *.afinitasml* ● *.amongustext* ● *.tiktokchat*\n● *.topixel* ● *.ttkomen* ● *.ttqc*\n● *.typographytext* ● *.uhdpaper* ● *.underwatertext*\n● *.iqc* ● *.fakewa* ● *.fakestory*'
+          : cat.id === 'game'
           ? '● *.suitbot* ● *.dadu* ● *.slot* ● *.quiz* ● *.tictactoe*\n● *.asahotak* ● *.caklontong* ● *.hangman*\nKetik .menu untuk kembali.'
           : cat.id === 'sticker' ? '● *.brat* <teks> — stiker brat, pilih filter\n● *.qc* <teks> — quote jadi stiker\n● *.tovideo* — reply stiker bergerak jadi video\n● *.smusik* — stiker ada audionya\n● *.sticker* — reply foto jadi stiker\n● *.ttp* <teks> — teks jadi stiker\n● *.toimg* — reply stiker jadi gambar\n● *.swm* <nama> — stiker watermark\n● *.smeme* <teks> — stiker meme'
           : cat.id === 'download'
