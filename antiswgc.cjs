@@ -238,8 +238,11 @@ function createAntiSwgc(options = {}) {
 
   async function deleteGroupStatus(sock, groupJid, msg) {
     // PENTING: di Baileys resmi, groupStatus:true itu opsi argumen
-    // ketiga sendMessage, BUKAN isi pesan. Kalau ditaruh di isi pesan,
-    // flag-nya diabaikan dan status grupnya tetap tembus.
+    // ketiga sendMessage, BUKAN isi pesan.
+    // Jalur resmi dicoba DULUAN dan sendirian biar statusnya hilang
+    // secepat mungkin; cara lain hanya cadangan kalau yang resmi gagal.
+    let deleted = false;
+    let lastError = null;
     const attempts = [];
     if (typeof sock.deleteGroupStatus === 'function') {
       attempts.push(['helper deleteGroupStatus', () => sock.deleteGroupStatus(groupJid, msg.key)]);
@@ -251,22 +254,42 @@ function createAntiSwgc(options = {}) {
         sock.sendMessage(groupJid, { delete: msg.key, groupStatus: true })],
       ['revoke biasa', () => sock.sendMessage(groupJid, { delete: msg.key })]
     );
-
-    let lastError = null;
-    let sent = 0;
     for (const [name, fn] of attempts) {
       try {
         await fn();
-        sent++;
+        deleted = true;
         log('hapus SWGC terkirim via', name);
+        break; // satu yang berhasil cukup, jangan tunggu cara lain
       } catch (e) {
         lastError = e;
         log('hapus SWGC gagal via', name, '-', e.message);
       }
-      // jeda kecil biar revoke-nya sempat diproses WhatsApp
-      await new Promise((r) => setTimeout(r, 400));
     }
-    if (!sent && lastError) throw lastError;
+    // Hapus juga dari sisi bot sendiri, biar di akun bot statusnya
+    // tidak ikut tembus/nongol. Revoke admin menghapus untuk member,
+    // tapi salinan yang sudah diterima bot perlu dibersihkan sendiri.
+    try {
+      if (typeof sock.chatModify === 'function') {
+        await sock.chatModify(
+          {
+            clear: {
+              messages: [
+                {
+                  id: msg.key.id,
+                  fromMe: !!msg.key.fromMe,
+                  timestamp: Number(msg.messageTimestamp || Math.floor(Date.now() / 1000)),
+                },
+              ],
+            },
+          },
+          groupJid
+        );
+        log('salinan SWGC di sisi bot dibersihkan');
+      }
+    } catch (e) {
+      log('bersihkan salinan SWGC di bot gagal -', e.message);
+    }
+    if (!deleted && lastError) throw lastError;
   }
 
   /**
