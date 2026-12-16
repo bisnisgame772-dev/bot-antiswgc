@@ -1172,7 +1172,7 @@ function muatAntiSwgc() {
         body: IM.Body.create({
           text: opts.isi || 'Penjaga grup WhatsApp. Ketuk tombol di bawah, pilih kategori, lalu pilih perintahnya.',
         }),
-        footer: IM.Footer.create({ text: 'Bot harus jadi admin grup' }),
+        footer: IM.Footer.create({ text: (opts && opts.footer) || 'Bot harus jadi admin grup' }),
         nativeFlowMessage: IM.NativeFlowMessage.create({
           buttons: [
             {

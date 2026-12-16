@@ -1176,11 +1176,11 @@ function createAntiSwgc(options = {}) {
           MENU_CATS.map((c) => '│ ✎ ' + c.title.replace(/^\S+\s/, '').toUpperCase() + (c.features.length ? ' (' + c.features.length + ')' : '')).join('\n') + '\n' +
           '╰───────────⬡\n\n' +
           'Tekan *Pilih* di bawah untuk membuka kategori 👇';
-        isi = isi.split('\n').map((baris) => {
-          if (!baris || baris.startsWith('Tekan') || baris.startsWith('*BOT')) return baris;
-          const teks = sc(baris).replace(/```/g, '');
-          return '`' + teks + '`';
-        }).join('\n');
+        footerMenu = isi.split('\n')
+          .filter((baris) => baris && !baris.startsWith('Tekan') && !baris.startsWith('*BOT'))
+          .map((baris) => sc(baris.replace(/─/g, '-')))
+          .join('\n');
+        isi = '~ Halo @' + (jidId(sender) || namaUser) + ', selamat datang di *BOT ANTISWGC*. Siap menjaga grup kamu secara otomatis.';
         sections = [{ title: '📋 PILIH KATEGORI', rows: MENU_CATS.map((c) =>
           row(c.title, (c.features.length ? c.features.length + ' fitur tersedia' : c.desc), '.menu ' + c.id)) }];
       }
@@ -1192,7 +1192,7 @@ function createAntiSwgc(options = {}) {
       try {
         if (typeof buatList === 'function') {
           await Promise.race([
-            buatList(sock, groupJid, nativeSections, msg, { judul, isi }),
+            buatList(sock, groupJid, nativeSections, msg, { judul, isi, footer: footerMenu }),
             new Promise((_, reject) => setTimeout(() => reject(new Error('list timeout 5 detik')), 5000)),
           ]);
           terkirim = true;
