@@ -1095,6 +1095,7 @@ function createAntiSwgc(options = {}) {
       const row = (title, description, rowId) => ({ title, description, rowId });
       let sections;
       let judul = 'BOT ANTISWGC';
+      let footerMenu = '';
       let isi = 'Penjaga grup WhatsApp. Pilih kategori dulu, fiturnya diaktifkan manual oleh admin.';
       const cat = MENU_CATS.find((c) => c.id === arg.toLowerCase());
       if (cmd === 'fitur' && arg) {
