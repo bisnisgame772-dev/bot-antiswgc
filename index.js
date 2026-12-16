@@ -1288,6 +1288,7 @@ async function perintahUpdate(sock, msg) {
     new vm.Script(kodeFitur);
     fs.copyFileSync(ANTISWGC_FILE, ANTISWGC_FILE + '.bak');
     fs.writeFileSync(ANTISWGC_FILE, kodeFitur);
+    muatAntiSwgc();
 
     // 2) File utama index.js: ikut diambil dari repo yang sama.
     // Kalau berubah, bot restart sendiri biar kepakai.
