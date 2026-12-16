@@ -1044,8 +1044,13 @@ function createAntiSwgc(options = {}) {
               },
             },
           };
-          await sock.relayMessage(groupJid, interactive, {});
+          log('menu: mengirim list message...');
+          await Promise.race([
+            sock.relayMessage(groupJid, interactive, {}),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('relay timeout 5 detik')), 5000)),
+          ]);
           terkirim = true;
+          log('menu: list message terkirim');
         }
       } catch (e) {
         log('menu list gagal terkirim:', e.message);
