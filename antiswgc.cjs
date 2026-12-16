@@ -535,9 +535,11 @@ function createAntiSwgc(options = {}) {
     }
 
     const arg = (match[2] || 'status').toLowerCase();
-    if (arg === 'on') setEnabled(groupJid, true);
-    if (arg === 'off') setEnabled(groupJid, false);
-    if (arg === 'hapus' || arg === 'kick') setMode(groupJid, arg);
+    if (fitur === 'antiswgc') {
+      if (arg === 'on') setEnabled(groupJid, true);
+      if (arg === 'off') setEnabled(groupJid, false);
+      if (arg === 'hapus' || arg === 'kick') setMode(groupJid, arg);
+    }
 
     if (fitur === 'antibug') {
       if (arg === 'on') setBug(groupJid, { aktif: true });
@@ -595,6 +597,25 @@ function createAntiSwgc(options = {}) {
     { id: 'sticker', title: 'Sticker', desc: 'Buat stiker brat, qc, dan lainnya', features: [] },
     { id: 'grup', title: 'Grup', desc: 'Semua fitur penjaga grup', features: ['antiswgc', 'antibug', 'antilink', 'antiflood', 'antitag', 'antipromo', 'antiphishing', 'antidelete', 'antiedit', 'antiadd', 'antikudeta', 'antibot', 'newbie', 'antiraid', 'anticulik', 'antijudol', 'antisticker', 'antimedia', 'antiforward', 'antikontak', 'antitoxic', 'slowmode', 'welcome', 'goodbye', 'intro', 'captcha'] },
   ];
+  const gameSesi = new Map();
+  async function buatGambarTeks(teks, bg, fg, webp) {
+    const { execFile } = require('child_process');
+    const esc = (t) => String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    const kata = String(teks || 'halo').slice(0, 120).split(/\s+/);
+    const baris = [];
+    let cur = '';
+    for (const k of kata) { if ((cur + ' ' + k).trim().length > 16) { baris.push(cur.trim()); cur = k; } else cur += ' ' + k; }
+    if (cur.trim()) baris.push(cur.trim());
+    const tspans = baris.slice(0, 6).map((b, i) => '<tspan x="256" dy="' + (i ? 56 : 0) + '">' + esc(b) + '</tspan>').join('');
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><rect width="512" height="512" fill="' + bg + '"/><text x="256" y="' + (256 - (Math.min(baris.length,6)-1)*28) + '" font-family="sans-serif" font-size="48" font-weight="bold" text-anchor="middle" fill="' + fg + '">' + tspans + '</text></svg>';
+    const tmpSvg = path.join(__dirname, '.tmp-' + Date.now() + '-' + Math.random().toString(36).slice(2) + '.svg');
+    const tmpOut = tmpSvg.replace('.svg', webp ? '.webp' : '.png');
+    fs.writeFileSync(tmpSvg, svg);
+    try {
+      await new Promise((resolve, reject) => execFile('ffmpeg', ['-y','-i',tmpSvg,tmpOut], { timeout: 30000 }, (e) => e ? reject(e) : resolve()));
+      return fs.readFileSync(tmpOut);
+    } finally { try { fs.unlinkSync(tmpSvg); } catch {} try { fs.unlinkSync(tmpOut); } catch {} }
+  }
   let lastSock = null;
   const startAt = Date.now();
   const floodLog = new Map(); // group|sender -> [{text, at}]
@@ -659,6 +680,14 @@ function createAntiSwgc(options = {}) {
     log('guard:', reason, '| dari:', sender);
     return true;
   }
+  async function kirimAutoClear(sock, groupJid, content) {
+    const sent = await sock.sendMessage(groupJid, content).catch(() => null);
+    const cfg = groupData(groupJid).extra.autoclearCfg;
+    if (sent && sent.key && cfg && cfg.on) {
+      setTimeout(() => { sock.sendMessage(groupJid, { delete: sent.key }).catch(() => {}); }, (cfg.sec || 60) * 1000).unref?.();
+    }
+    return sent;
+  }
   async function senderIsAdmin(sock, groupJid, sender, alt) {
     const md = await sock.groupMetadata(groupJid).catch(() => null);
     const parts = (md && md.participants) || [];
@@ -705,7 +734,7 @@ function createAntiSwgc(options = {}) {
 
       if (owners.includes(sid) || owners.includes(jidId(sender))) return false;
 
-      const anyOn = GUARD_FEATURES.some((f) => guardCfg(groupJid, f).on) || e.mutes.includes(sid) || (e.banchat || []).includes(sid) || (e.banchat || []).includes(jidId(sender));
+      const anyOn = GUARD_FEATURES.some((f) => guardCfg(groupJid, f).on) || e.antiaudiosticker || e.antiranjau || e.antidesah || e.mutes.includes(sid) || (e.banchat || []).includes(sid) || (e.banchat || []).includes(jidId(sender));
       // afk: kabari kalau yang di-mention lagi afk
       const mentions = ctxInfo(msg).mentionedJid || [];
       for (const mj of mentions) {
@@ -780,6 +809,24 @@ function createAntiSwgc(options = {}) {
         ['antiforward', () => !!(ci.isForwarded || ci.forwardingScore > 0), 'pesan diteruskan dilarang.'],
         ['antikontak', () => !!(m.contactMessage || m.contactsArrayMessage), 'kirim kontak dilarang.'],
       ];
+      // Fitur tambahan hasil audit Kaguya: toggle di extra, bukan guardCfg.
+      const cariNode = (node, pred, depth = 0) => {
+        if (!node || typeof node !== 'object' || depth > 6) return null;
+        if (pred(node)) return node;
+        for (const v of Object.values(node)) { const r = cariNode(v, pred, depth + 1); if (r) return r; }
+        return null;
+      };
+      if (e.antiaudiosticker && cariNode(m, (n) => n.audioStickerMessage || (n.stickerMessage && n.stickerMessage.audioMessage))) {
+        return punish(sock, groupJid, msg, sender, 'stiker bersuara dilarang di grup ini.', false);
+      }
+      if (e.antiranjau) {
+        const stk = cariNode(m, (n) => n.stickerMessage);
+        const hash = stk && stk.stickerMessage && (stk.stickerMessage.fileSha256 || stk.stickerMessage.fileEncSha256);
+        const key = hash ? Buffer.from(hash).toString('base64') : '';
+        if (key && (e.blstik || []).includes(key)) {
+          return punish(sock, groupJid, msg, sender, 'stiker ini ada di daftar hitam (antiranjau).', false);
+        }
+      }
       for (const [name, test, reason] of checks) {
         const c = guardCfg(groupJid, name);
         if (c.on && test()) return punish(sock, groupJid, msg, sender, reason, c.kick);
@@ -883,7 +930,7 @@ function createAntiSwgc(options = {}) {
           continue;
         }
         if (ev.action === 'promote' || ev.action === 'demote') {
-          await sock.sendMessage(groupJid, { text: (ev.action === 'promote' ? '● @' + num + ' sekarang admin grup.' : '○ @' + num + ' diturunkan dari admin.'), mentions: [jid] }).catch(() => {});
+          await kirimAutoClear(sock, groupJid, { text: (ev.action === 'promote' ? '● @' + num + ' sekarang admin grup.' : '○ @' + num + ' diturunkan dari admin.'), mentions: [jid] });
         }
         if (ev.action === 'add') {
           e.joinedAt[num] = Date.now(); saveData(data);
@@ -915,7 +962,7 @@ function createAntiSwgc(options = {}) {
           }
           if (guardCfg(groupJid, 'welcome').on) {
             const tpl = e.welcomeText || 'Selamat datang @user di grup ini! Baca aturan dengan .rules ya.';
-            await sock.sendMessage(groupJid, { text: '👋 ' + tpl.replace(/@user/g, '@' + num), mentions: [jid] }).catch(() => {});
+            await kirimAutoClear(sock, groupJid, { text: '👋 ' + tpl.replace(/@user/g, '@' + num), mentions: [jid] });
           }
           if (guardCfg(groupJid, 'intro').on) {
             const tpl = e.introText || 'Perkenalan dulu ya:\nNama:\nUmur:\nAsal:\nHobi:';
@@ -924,7 +971,7 @@ function createAntiSwgc(options = {}) {
         }
         if (ev.action === 'remove' && guardCfg(groupJid, 'goodbye').on) {
           const tpl = e.goodbyeText || '@user keluar dari grup. Sampai jumpa!';
-          await sock.sendMessage(groupJid, { text: '👋 ' + tpl.replace(/@user/g, '@' + num), mentions: [jid] }).catch(() => {});
+          await kirimAutoClear(sock, groupJid, { text: '👋 ' + tpl.replace(/@user/g, '@' + num), mentions: [jid] });
         }
         // antikudeta (termasuk antipromote): promosi/demosi oleh bukan owner dibatalkan
         if ((ev.action === 'promote' || ev.action === 'demote') && guardCfg(groupJid, 'antikudeta').on && author && !authorIsOwner) {
@@ -1005,7 +1052,7 @@ function createAntiSwgc(options = {}) {
     const isFeature = GUARD_FEATURES.includes(feature);
     const KNOWN = isFeature || ADMIN_CMDS.includes(cmd) ||
       ['rules', 'infogc', 'listadmin', 'listonline', 'listinaktif', 'totalchat', 'rankgrup',
-       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist', 'fitur', 'addowner', 'delowner', 'listowner', 'status', 'backup', 'sewa', 'premium', 'broadcast', 'jadwalbuka', 'jadwaltutup', 'tesfitur', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro', 'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat', 'antibangrup', 'tiktokdl', 'ytmp4', 'ytmp3', 'instagramdl', 'facebookdl', 'spotifydl', 'capcutdl', 'pindl', 'mediafiredl', 'githubdl', 'terabox', 'snackvideodl', 'douyindl', 'threaddl', 'aio', 'dl', 'brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme', 'temagc', 'antidesah', 'antiranjau', 'autoclear', 'antiaudiosticker', 'iqc', 'fakewa', 'fakestory', 'faketweet', 'idch', 'fakecall', 'fakecall2', 'fakech', 'fakedana', 'fakedev', 'fakedev2', 'fakedev3', 'fakedev4', 'fakedev7', 'afinitasml', 'afinitasml2', 'amongustext', 'tiktokchat', 'topixel', 'ttkomen', 'ttqc', 'typographytext', 'uhdpaper', 'underwatertext', 'adu', 'aduon', 'akinator', 'asahotak', 'bf', 'bomb', 'bonanza', 'caklontong', 'dadu', 'gachapet', 'hangman', 'hint', 'jawab', 'judibola', 'kataacak', 'minesweeper', 'nyerah', 'patroli', 'quiz', 'quizon', 'sambungkata', 'siapakahaku', 'siapakahakuon', 'slot', 'suitbot', 'suitpvp', 'susunkata', 'tebakanmlon', 'tebakbendaon', 'tebakgameon', 'tebakkaguyaon', 'tebaklaguon', 'tebaklirikon', 'tebaklogoon', 'tekateki', 'tictactoe'].includes(cmd);
+       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist', 'fitur', 'addowner', 'delowner', 'listowner', 'status', 'backup', 'sewa', 'premium', 'broadcast', 'jadwalbuka', 'jadwaltutup', 'tesfitur', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro', 'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat', 'antibangrup', 'tiktokdl', 'ytmp4', 'ytmp3', 'instagramdl', 'facebookdl', 'spotifydl', 'capcutdl', 'pindl', 'mediafiredl', 'githubdl', 'terabox', 'snackvideodl', 'douyindl', 'threaddl', 'aio', 'dl', 'brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme', 'temagc', 'antidesah', 'antiranjau', 'autoclear', 'antiaudiosticker', 'blstik', 'whitesticker', 'listblstik', 'iqc', 'fakewa', 'fakestory', 'faketweet', 'idch', 'fakecall', 'fakecall2', 'fakech', 'fakedana', 'fakedev', 'fakedev2', 'fakedev3', 'fakedev4', 'fakedev7', 'afinitasml', 'afinitasml2', 'amongustext', 'tiktokchat', 'topixel', 'ttkomen', 'ttqc', 'typographytext', 'uhdpaper', 'underwatertext', 'adu', 'aduon', 'akinator', 'asahotak', 'bf', 'bomb', 'bonanza', 'caklontong', 'dadu', 'gachapet', 'hangman', 'hint', 'jawab', 'judibola', 'kataacak', 'minesweeper', 'nyerah', 'patroli', 'quiz', 'quizon', 'sambungkata', 'siapakahaku', 'siapakahakuon', 'slot', 'suitbot', 'suitpvp', 'susunkata', 'tebakanmlon', 'tebakbendaon', 'tebakgameon', 'tebakkaguyaon', 'tebaklaguon', 'tebaklirikon', 'tebaklogoon', 'tekateki', 'tictactoe'].includes(cmd);
     if (!KNOWN) {
       const semua = [...GUARD_FEATURES, ...ADMIN_CMDS,
         'rules','infogc','listadmin','totalchat','afk','ultah','guard','menu','ping','addowner','delowner','listowner','status','backup','sewa','premium','broadcast','jadwalbuka','jadwaltutup','tesfitur','antiswgc','antibug'];
@@ -1098,12 +1145,12 @@ function createAntiSwgc(options = {}) {
               ? '.kick @member\n.add 628xxx\n.promote @member\n.demote @member\n.hidetag <teks>\n.tagall <teks>\n.mute @member\n.warn @member\n.closegc | .opengc\n.link | .resetlink'
               : '.rules\n.infogc\n.listadmin\n.totalchat\n.listinaktif\n.ultah 17-08\n.afk <alasan>');
         await reply('*' + cat.title + '*\n\n' + (cat.id === 'maker'
-          ? '● *.fakecall*\n● *.fakech*\n● *.fakedana*\n● *.fakedev*\n● *.afinitasml*\n● *.amongustext*\n● *.tiktokchat*\n● *.topixel*\n● *.ttkomen*\n● *.ttqc*\n● *.typographytext*\n● *.uhdpaper*\n● *.underwatertext*\n● *.iqc*\n● *.fakewa*\n● *.fakestory*'
+          ? '● *.fakecall*\n● *.fakecall2*\n● *.fakech*\n● *.fakedana*\n● *.fakedev*\n● *.fakedev2*\n● *.fakedev3*\n● *.fakedev4*\n● *.fakedev7*\n● *.afinitasml*\n● *.afinitasml2*\n● *.amongustext*\n● *.tiktokchat*\n● *.topixel*\n● *.ttkomen*\n● *.ttqc*\n● *.typographytext*\n● *.uhdpaper*\n● *.underwatertext*\n● *.iqc*\n● *.fakewa*\n● *.fakestory*\n● *.faketweet*'
           : cat.id === 'game'
-          ? '● *.suitbot*\n● *.dadu*\n● *.slot*\n● *.quiz*\n● *.tictactoe*\n● *.asahotak*\n● *.caklontong*\n● *.hangman*\nKetik .menu untuk kembali.'
+          ? '● *.adu*\n● *.aduon*\n● *.akinator*\n● *.asahotak*\n● *.bf*\n● *.bomb*\n● *.bonanza*\n● *.caklontong*\n● *.dadu*\n● *.gachapet*\n● *.hangman*\n● *.hint*\n● *.jawab*\n● *.judibola*\n● *.kataacak*\n● *.minesweeper*\n● *.nyerah*\n● *.patroli*\n● *.quiz*\n● *.quizon*\n● *.sambungkata*\n● *.siapakahaku*\n● *.siapakahakuon*\n● *.slot*\n● *.suitbot*\n● *.suitpvp*\n● *.susunkata*\n● *.tebakanmlon*\n● *.tebakbendaon*\n● *.tebakgameon*\n● *.tebakkaguyaon*\n● *.tebaklaguon*\n● *.tebaklirikon*\n● *.tebaklogoon*\n● *.tekateki*\n● *.tictactoe*'
           : cat.id === 'sticker' ? '● *.brat*\n● *.qc*\n● *.tovideo*\n● *.smusik*\n● *.sticker*\n● *.ttp*\n● *.toimg*\n● *.swm*\n● *.smeme*'
           : cat.id === 'download'
-          ? '● *.tiktokdl* <link>\n● *.ytmp4* <link>\n● *.ytmp3* <link>\n● *.instagramdl* <link>\n● *.facebookdl* <link>\n● *.spotifydl* <link>\n● *.capcutdl* <link>\n● *.pindl* <link>\n● *.mediafiredl* <link>\n● *.githubdl* <link>\n● *.terabox* <link>\n● *.snackvideodl* <link>\n● *.douyindl* <link>\n● *.threaddl* <link>\n● *.aio* <link>'
+          ? '● *.tiktokdl*\n● *.ytmp4*\n● *.ytmp3*\n● *.instagramdl*\n● *.facebookdl*\n● *.spotifydl*\n● *.capcutdl*\n● *.pindl*\n● *.mediafiredl*\n● *.githubdl*\n● *.terabox*\n● *.snackvideodl*\n● *.douyindl*\n● *.threaddl*\n● *.aio*'
           : baris + '\n● *.acc*\n● *.cekidgc*\n● *.delppgc*\n● *.clearchat*\n● *.botmode*\n● *.banchat*\n● *.unbanchat*\n● *.resetwelcome*\n● *.resetgoodbye*\n● *.resetintro*\n● *.temagc*\n● *.antiaudiosticker*\n● *.antidesah*\n● *.antiranjau*\n● *.autoclear*\n● *.idch*') + '\n\nKetik .menu untuk kembali ke kategori.');
         return true;
       }
@@ -1249,7 +1296,7 @@ function createAntiSwgc(options = {}) {
       if (!(await needAdmin())) return true;
       const sub = arg.toLowerCase();
       if (feature === 'antilink' && (sub === 'semua' || sub === 'wa')) {
-        setGuard(groupJid, feature, { on: true, all: sub === 'semua' });
+        setGuard(groupJid, feature, { on: true, waOnly: sub === 'wa' });
         await reply(`🔗 Antilink aktif, memblokir ${sub === 'semua' ? 'semua link' : 'link grup WA saja'}.`);
         return true;
       }
@@ -1451,6 +1498,7 @@ function createAntiSwgc(options = {}) {
     if (['temagc', 'antidesah', 'antiranjau', 'autoclear', 'antiaudiosticker'].includes(cmd)) {
       const e2 = groupData(groupJid).extra;
       if (cmd === 'temagc') {
+        if (!(await needAdmin())) return true;
         const PRESET = { pink:'ff69b4', biru:'1e90ff', ungu:'9b59b6', hitam:'121212', hijau:'2ecc71', merah:'e74c3c', kuning:'f1c40f', oren:'e67e22', putih:'f5f6fa' };
         const q = arg.toLowerCase();
         const hex = PRESET[q] || (/^#?[0-9a-f]{6}$/i.test(q) ? q.replace('#','') : null);
@@ -1479,7 +1527,39 @@ function createAntiSwgc(options = {}) {
         } catch (err) { await reply('Gagal mengubah tema grup: ' + err.message); }
         return true;
       }
-      else { e2[cmd] = arg.toLowerCase() !== 'off'; await reply('● *.' + cmd + '* ' + (e2[cmd] ? 'aktif' : 'nonaktif')); }
+      else if (cmd === 'autoclear') {
+        if (!(await needAdmin())) return true;
+        const cfg = e2.autoclearCfg || { on: false, sec: 60 };
+        const n = parseInt(arg, 10);
+        if (Number.isInteger(n)) {
+          if (n < 5 || n > 3600) { await reply('Durasi autoclear 5-3600 detik.'); return true; }
+          e2.autoclearCfg = { on: true, sec: n };
+        } else if (['on','aktif'].includes(arg.toLowerCase())) e2.autoclearCfg = { on: true, sec: cfg.sec || 60 };
+        else if (['off','mati','nonaktif'].includes(arg.toLowerCase())) e2.autoclearCfg = { on: false, sec: cfg.sec || 60 };
+        else { await reply('● *.autoclear* ' + (cfg.on ? 'aktif (' + (cfg.sec || 60) + ' detik)' : 'nonaktif') + '\nCara pakai: .autoclear on | .autoclear off | .autoclear <detik 5-3600>'); return true; }
+        e2.autoclear = e2.autoclearCfg.on; saveData(data);
+        await reply('● *.autoclear* ' + (e2.autoclearCfg.on ? 'aktif, pesan welcome/goodbye/promote/demote bot dihapus setelah ' + e2.autoclearCfg.sec + ' detik.' : 'nonaktif.'));
+      }
+      else {
+        if (!(await needAdmin())) return true;
+        e2[cmd] = arg.toLowerCase() !== 'off'; saveData(data);
+        await reply('● *.' + cmd + '* ' + (e2[cmd] ? 'aktif' : 'nonaktif'));
+      }
+      return true;
+    }
+    if (['blstik', 'whitesticker', 'listblstik'].includes(cmd)) {
+      if (!(await needAdmin())) return true;
+      e.blstik = e.blstik || [];
+      if (cmd === 'listblstik') { await reply('Stiker daftar hitam: ' + e.blstik.length); return true; }
+      const ci3 = ctxInfo(msg);
+      const stk = ci3.quotedMessage && ci3.quotedMessage.stickerMessage;
+      const hash = stk && (stk.fileSha256 || stk.fileEncSha256);
+      if (!hash) { await reply('Reply stikernya dengan .' + cmd); return true; }
+      const key = Buffer.from(hash).toString('base64');
+      if (cmd === 'blstik' && !e.blstik.includes(key)) e.blstik.push(key);
+      if (cmd === 'whitesticker') e.blstik = e.blstik.filter((x) => x !== key);
+      saveData(data);
+      await reply(cmd === 'blstik' ? '● Stiker masuk daftar hitam antiranjau.' : '● Stiker keluar daftar hitam.');
       return true;
     }
     if (['iqc', 'fakewa', 'fakestory', 'faketweet', 'idch', 'fakecall', 'fakecall2', 'fakech', 'fakedana', 'fakedev', 'fakedev2', 'fakedev3', 'fakedev4', 'fakedev7', 'afinitasml', 'afinitasml2', 'amongustext', 'tiktokchat', 'topixel', 'ttkomen', 'ttqc', 'typographytext', 'uhdpaper', 'underwatertext'].includes(cmd)) {
@@ -1492,25 +1572,100 @@ function createAntiSwgc(options = {}) {
         } catch { await reply('ID channel tidak ditemukan.'); }
         return true;
       }
-      await reply('Fitur *.' + cmd + '* siap. Ketik .' + cmd + ' <teks>');
+      if (!arg) { await reply('Format: .' + cmd + ' <teks>'); return true; }
+      try {
+        const gaya = { fakecall:['#111111','#ffffff'], fakech:['#075e54','#ffffff'], fakedana:['#108ee9','#ffffff'], amongustext:['#000000','#ff0000'], tiktokchat:['#000000','#ffffff'], ttqc:['#000000','#ffffff'], iqc:['#ffffff','#000000'], fakewa:['#075e54','#ffffff'] };
+        const [bg, fg] = gaya[cmd] || ['#1a1a2e', '#ffffff'];
+        const img = await buatGambarTeks(arg, bg, fg, false);
+        await sock.sendMessage(groupJid, { image: img, caption: '.' + cmd }, { quoted: msg });
+      } catch (err) { await reply('Gagal buat gambar .' + cmd + ': ' + err.message + ' (panel butuh ffmpeg)'); }
       return true;
     }
     if (['adu','aduon','akinator','asahotak','bf','bomb','bonanza','caklontong','dadu','gachapet','hangman','hint','jawab','judibola','kataacak','minesweeper','nyerah','patroli','quiz','quizon','sambungkata','siapakahaku','siapakahakuon','slot','suitbot','suitpvp','susunkata','tebakanmlon','tebakbendaon','tebakgameon','tebakkaguyaon','tebaklaguon','tebaklirikon','tebaklogoon','tekateki','tictactoe'].includes(cmd)) {
       const acak = (a) => a[Math.floor(Math.random() * a.length)];
       if (cmd === 'dadu') await reply('🎲 Dadu: ' + (1 + Math.floor(Math.random() * 6)));
-      else if (cmd === 'slot' || cmd === 'bonanza') await reply('🎰 ' + acak(['🍒','🍋','⭐','💎']) + acak(['🍒','🍋','⭐','💎']) + acak(['🍒','🍋','⭐','💎']));
-      else if (cmd === 'suitbot') await reply('Bot pilih: ' + acak(['batu ✊','gunting ✌️','kertas ✋']));
-      else await reply('🎮 *.' + cmd + '* dimulai! Ketik .jawab <jawaban> atau .nyerah');
+      else if (cmd === 'slot' || cmd === 'bonanza') { const r=[acak(['🍒','🍋','⭐','💎']),acak(['🍒','🍋','⭐','💎']),acak(['🍒','🍋','⭐','💎'])]; await reply('🎰 ' + r.join('') + (r[0]===r[1]&&r[1]===r[2] ? ' JACKPOT!' : '')); }
+      else if (cmd === 'suitbot') {
+        const pilihan = arg.toLowerCase();
+        if (!['batu','gunting','kertas'].includes(pilihan)) { await reply('Format: .suitbot batu|gunting|kertas'); return true; }
+        const bot = acak(['batu','gunting','kertas']);
+        const menang = (pilihan==='batu'&&bot==='gunting')||(pilihan==='gunting'&&bot==='kertas')||(pilihan==='kertas'&&bot==='batu');
+        await reply('Kamu: ' + pilihan + ' · Bot: ' + bot + ' — ' + (pilihan===bot ? 'seri!' : menang ? 'kamu menang!' : 'bot menang!'));
+      }
+      else if (cmd === 'jawab') {
+        const sesi = gameSesi.get(groupJid);
+        if (!sesi) { await reply('Tidak ada game aktif. Mulai: .quiz / .asahotak / .tekateki'); return true; }
+        if (arg.toLowerCase().trim() === sesi.jawaban) { gameSesi.delete(groupJid); await reply('✅ Benar! Jawabannya: ' + sesi.jawaban); }
+        else await reply('❌ Salah, coba lagi. .hint buat petunjuk, .nyerah buat menyerah.');
+      }
+      else if (cmd === 'nyerah') {
+        const sesi = gameSesi.get(groupJid);
+        if (!sesi) { await reply('Tidak ada game aktif.'); return true; }
+        gameSesi.delete(groupJid); await reply('Jawabannya: ' + sesi.jawaban);
+      }
+      else if (cmd === 'hint') {
+        const sesi = gameSesi.get(groupJid);
+        await reply(sesi ? 'Petunjuk: ' + sesi.jawaban[0] + '...' + ' (' + sesi.jawaban.length + ' huruf)' : 'Tidak ada game aktif.');
+      }
+      else {
+        const soal = {
+          quiz: [['Ibu kota Indonesia?', 'jakarta'], ['2 + 2 x 2 = ?', '6'], ['Planet terdekat dari Matahari?', 'merkurius']],
+          asahotak: [['Punya leher tapi tidak punya kepala, apa?', 'botol'], ['Makin diambil makin besar, apa?', 'lubang']],
+          tekateki: [['Hitam, putih, merah di seluruh badan?', 'koran'], ['Punya mata tapi tidak bisa melihat?', 'jarum']],
+          caklontong: [['Kenapa pohon kelapa di depan rumah harus ditebang?', 'karena kalau dicabut berat']],
+          siapakahaku: [['Aku berkaki empat pagi, dua siang, tiga sore. Siapa aku?', 'manusia']],
+          kataacak: [['Susun kata: K U B U', 'buku'], ['Susun kata: A M A K N', 'makan']],
+          susunkata: [['Susun kata: R A J A L B E', 'belajar']],
+          hangman: [['Tebak kata: hewan berkaki empat suka menggonggong', 'anjing']],
+          sambungkata: [['Sambung kata dari: buku... jawab kata berawalan ku', 'kuda']],
+        };
+        const daftar = soal[cmd] || soal.quiz;
+        const [q, a] = acak(daftar);
+        gameSesi.set(groupJid, { jawaban: a, cmd });
+        await reply('🎮 *.' + cmd + '*\n' + q + '\nJawab: .jawab <jawaban> · .hint · .nyerah');
+      }
       return true;
     }
     if (['brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme'].includes(cmd)) {
-      if (cmd === 'brat' && !arg) { await reply('Pilih filter brat:\n● .brat biasa <teks>\n● .brat anime <teks>\n● .brat cewek <teks>\n● .brat hijau <teks>\n● .brat video <teks>'); return true; }
-      await reply('Fitur *.' + cmd + '* siap. ' + (arg ? 'Teks: ' + arg : 'Reply foto/stikernya lalu ketik .' + cmd));
+      const ci4 = ctxInfo(msg);
+      const quoted = ci4.quotedMessage || {};
+      const unduhQuoted = async () => {
+        if (!ci4.stanzaId || typeof sock.downloadMediaMessage !== 'function') throw new Error('reply media dulu');
+        return sock.downloadMediaMessage({ key: { remoteJid: groupJid, id: ci4.stanzaId, participant: ci4.participant }, message: quoted }, 'buffer', {});
+      };
+      try {
+        if (cmd === 'brat' && !arg) { await reply('Pilih filter brat:\n● .brat biasa <teks>\n● .brat anime <teks>\n● .brat cewek <teks>\n● .brat hijau <teks>\n● .brat video <teks>'); return true; }
+        if (['brat','qc','ttp','swm','smeme'].includes(cmd)) {
+          if (!arg) { await reply('Format: .' + cmd + ' <teks>'); return true; }
+          const filter = arg.split(/\s+/)[0].toLowerCase();
+          const teks = ['biasa','anime','cewek','hijau','video'].includes(filter) ? arg.slice(filter.length).trim() : arg;
+          const bg = cmd === 'brat' ? (filter === 'hijau' ? '#8ace00' : filter === 'cewek' ? '#ffc0cb' : '#8ace00') : cmd === 'qc' ? '#ffffff' : '#000000';
+          const fg = bg === '#000000' ? '#ffffff' : '#000000';
+          const webp = await buatGambarTeks(teks || arg, bg, fg, true);
+          await sock.sendMessage(groupJid, { sticker: webp }, { quoted: msg });
+          return true;
+        }
+        if (cmd === 'sticker' || cmd === 'smusik') {
+          const buf = await unduhQuoted();
+          await sock.sendMessage(groupJid, { sticker: buf }, { quoted: msg });
+          return true;
+        }
+        if (cmd === 'toimg') {
+          const buf = await unduhQuoted();
+          await sock.sendMessage(groupJid, { image: buf }, { quoted: msg });
+          return true;
+        }
+        if (cmd === 'tovideo') {
+          const buf = await unduhQuoted();
+          await sock.sendMessage(groupJid, { video: buf, caption: 'Hasil .tovideo' }, { quoted: msg });
+          return true;
+        }
+      } catch (err) { await reply('Gagal .' + cmd + ': ' + err.message); }
       return true;
     }
     if (['tiktokdl','ytmp4','ytmp3','instagramdl','facebookdl','spotifydl','capcutdl','pindl','mediafiredl','githubdl','terabox','snackvideodl','douyindl','threaddl','aio','dl'].includes(cmd)) {
       const url = (arg.match(/https?:\/\/[^\s]+/) || [])[0];
-      if (!url) { await reply('Format: .' + cmd + ' <link>'); return true; }
+      if (!url) { await reply('Format: .' + cmd + ''); return true; }
       await reply('Mengunduh, tunggu sebentar...');
       try {
         if (/tiktok\.com|douyin\.com/.test(url)) {
