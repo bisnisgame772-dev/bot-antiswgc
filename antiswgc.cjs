@@ -174,6 +174,8 @@ function createAntiSwgc(options = {}) {
   } = options;
 
   const log = (...a) => { if (debug) console.log('[antiswgc]', ...a); };
+  const SC = { a:'ᴀ',b:'ʙ',c:'ᴄ',d:'ᴅ',e:'ᴇ',f:'ꜰ',g:'ɢ',h:'ʜ',i:'ɪ',j:'ᴊ',k:'ᴋ',l:'ʟ',m:'ᴍ',n:'ɴ',o:'ᴏ',p:'ᴘ',q:'ǫ',r:'ʀ',s:'ꜱ',t:'ᴛ',u:'ᴜ',v:'ᴠ',w:'ᴡ',x:'x',y:'ʏ',z:'ᴢ' };
+  const sc = (t) => String(t).toLowerCase().replace(/[a-z]/g, (c) => SC[c]);
   const data = loadData();
   const owners = [...new Set([
     ...ownerNumbers.map((n) => String(n).replace(/\D/g, '')),
@@ -1180,6 +1182,7 @@ function createAntiSwgc(options = {}) {
           MENU_CATS.map((c) => '┊ ┊ ✎ ' + c.title.replace(/^\S+\s/, '').toLowerCase() + (c.features.length ? ' (' + c.features.length + ')' : '')).join('\n') + '\n' +
           '┊ ╰─────────────────\n\n' +
           'Tekan *Pilih* di bawah untuk membuka kategori 👇';
+        isi = isi.split('\n').map((baris) => baris.startsWith('Tekan') ? baris : sc(baris)).join('\n');
         sections = [{ title: '📋 PILIH KATEGORI', rows: MENU_CATS.map((c) =>
           row(c.title, (c.features.length ? c.features.length + ' fitur tersedia' : c.desc), '.menu ' + c.id)) }];
       }
