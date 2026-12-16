@@ -598,23 +598,213 @@ function createAntiSwgc(options = {}) {
     { id: 'grup', title: 'Grup', desc: 'Semua fitur penjaga grup', features: ['antiswgc', 'antibug', 'antilink', 'antiflood', 'antitag', 'antipromo', 'antiphishing', 'antidelete', 'antiedit', 'antiadd', 'antikudeta', 'antibot', 'newbie', 'antiraid', 'anticulik', 'antijudol', 'antisticker', 'antimedia', 'antiforward', 'antikontak', 'antitoxic', 'slowmode', 'welcome', 'goodbye', 'intro', 'captcha'] },
   ];
   const gameSesi = new Map();
-  async function buatGambarTeks(teks, bg, fg, webp) {
+  const escSvg = (t) => String(t ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  function bungkusTeks(teks, maks, maksBaris) {
+    const kata = String(teks || 'halo').slice(0, 300).split(/\s+/).filter(Boolean);
+    const baris = []; let cur = '';
+    for (const k of kata) {
+      if (cur && (cur + ' ' + k).length > maks) { baris.push(cur); cur = k; } else cur = cur ? cur + ' ' + k : k;
+      if (baris.length >= maksBaris) break;
+    }
+    if (cur && baris.length < maksBaris) baris.push(cur);
+    return baris.length ? baris : ['halo'];
+  }
+  function teksSvg(baris, x, y, ukuran, warna, anchor, lh, weight, family, extra) {
+    return '<text x="' + x + '" y="' + y + '" font-family="' + (family || 'sans-serif') + '" font-size="' + ukuran + '" font-weight="' + (weight || 'normal') + '" text-anchor="' + (anchor || 'middle') + '" fill="' + warna + '"' + (extra || '') + '>' +
+      baris.map((b, i) => '<tspan x="' + x + '" dy="' + (i ? (lh || Math.round(ukuran * 1.25)) : 0) + '">' + escSvg(b) + '</tspan>').join('') + '</text>';
+  }
+  function avatarSvg(cx, cy, r, nama, warna) {
+    const inisial = escSvg(String(nama || '?').trim().charAt(0).toUpperCase() || '?');
+    return '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="' + (warna || '#25d366') + '"/>' +
+      '<text x="' + cx + '" y="' + (cy + r * 0.36) + '" font-family="sans-serif" font-size="' + Math.round(r * 1.05) + '" font-weight="bold" text-anchor="middle" fill="#ffffff">' + inisial + '</text>';
+  }
+  // Template gambar mirip Kaguya, digambar lokal pakai SVG -> ffmpeg. Tanpa API/server luar.
+  function svgTemplate(cmd, arg, namaPengirim) {
+    const bagian = String(arg || '').split('|').map((x) => x.trim());
+    const nama = bagian.length > 1 ? bagian[0] : (namaPengirim || 'Pengguna');
+    const teks = bagian.length > 1 ? bagian.slice(1).join(' | ') : String(arg || 'halo');
+    const jam = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Jakarta' }).replace('.', ':');
+    const W = 720, H = 1280;
+    const buka = (bg) => '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '">' + bg;
+    const statusBar = (warna) => teksSvg([jam], 70, 52, 34, warna, 'middle', 40, 'bold') +
+      '<rect x="560" y="28" width="52" height="24" rx="6" fill="none" stroke="' + warna + '" stroke-width="3"/><rect x="565" y="33" width="34" height="14" fill="' + warna + '"/>' +
+      '<path d="M500 52 a28 28 0 0 1 40 0 M510 62 a16 16 0 0 1 20 0" stroke="' + warna + '" stroke-width="5" fill="none" stroke-linecap="round"/>';
+    if (cmd === 'iqc') {
+      const baris = bungkusTeks(teks, 24, 6);
+      const bh = 70 + baris.length * 52;
+      return buka('<rect width="720" height="1280" fill="#f2f2f7"/>') + statusBar('#000000') +
+        '<rect y="80" width="720" height="130" fill="#f9f9f9"/><line x1="0" y1="210" x2="720" y2="210" stroke="#d1d1d6" stroke-width="2"/>' +
+        '<text x="46" y="158" font-family="sans-serif" font-size="64" fill="#007aff">&#8249;</text>' + avatarSvg(360, 138, 42, nama, '#8e8e93') +
+        teksSvg([nama], 360, 205, 30, '#000000', 'middle', 36, 'bold') +
+        '<rect x="70" y="300" width="500" height="' + bh + '" rx="42" fill="#e9e9eb"/>' +
+        teksSvg(baris, 110, 375, 42, '#000000', 'start', 52) +
+        '<rect x="150" y="' + (330 + bh) + '" width="500" height="' + bh + '" rx="42" fill="#007aff"/>' +
+        teksSvg(baris, 190, 405 + bh, 42, '#ffffff', 'start', 52) +
+        '<rect x="30" y="1170" width="560" height="72" rx="36" fill="#ffffff" stroke="#d1d1d6" stroke-width="2"/>' +
+        teksSvg(['iMessage'], 70, 1218, 34, '#8e8e93', 'start') +
+        '<circle cx="660" cy="1206" r="34" fill="#007aff"/><text x="660" y="1222" font-family="sans-serif" font-size="44" text-anchor="middle" fill="#ffffff">&#8593;</text></svg>';
+    }
+    if (cmd === 'fakewa' || cmd === 'fakech') {
+      const sub = bagian[2] || (cmd === 'fakech' ? 'Saluran WhatsApp' : 'online');
+      const isi = bagian.length > 3 ? bagian.slice(3).join(' | ') : teks;
+      const baris = bungkusTeks(cmd === 'fakech' ? teks : isi, 26, 7);
+      const bh = 80 + baris.length * 50;
+      let doodle = '';
+      for (let i = 0; i < 40; i++) doodle += '<circle cx="' + ((i * 173) % 720) + '" cy="' + (260 + (i * 211) % 950) + '" r="' + (6 + (i % 5) * 4) + '" fill="#ffffff" opacity="0.05"/>';
+      return buka('<rect width="720" height="1280" fill="#0b141a"/>') + doodle + statusBar('#ffffff') +
+        '<rect y="80" width="720" height="120" fill="#1f2c34"/>' + avatarSvg(95, 140, 44, nama, '#00a884') +
+        teksSvg([nama], 160, 135, 40, '#ffffff', 'start', 46, 'bold') + teksSvg([sub], 160, 178, 30, '#8696a0', 'start') +
+        '<text x="600" y="155" font-family="sans-serif" font-size="44" fill="#ffffff">&#8942;</text>' +
+        '<rect x="60" y="280" width="540" height="' + bh + '" rx="24" fill="#1f2c34"/>' +
+        teksSvg(baris, 95, 355, 40, '#e9edef', 'start', 50) +
+        teksSvg([jam + '  ✓✓'], 565, 255 + bh, 26, '#53bdeb', 'end') +
+        '<rect x="30" y="1160" width="560" height="80" rx="40" fill="#1f2c34"/>' + teksSvg(['Ketik pesan'], 80, 1212, 34, '#8696a0', 'start') +
+        '<circle cx="655" cy="1200" r="42" fill="#00a884"/><text x="655" y="1216" font-family="sans-serif" font-size="40" text-anchor="middle" fill="#ffffff">&#127908;</text></svg>';
+    }
+    if (cmd === 'fakestory') {
+      const baris = bungkusTeks(teks, 18, 8);
+      return buka('<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#833ab4"/><stop offset="0.5" stop-color="#fd1d1d"/><stop offset="1" stop-color="#fcb045"/></linearGradient></defs><rect width="720" height="1280" fill="url(#g)"/>') +
+        '<rect x="30" y="36" width="660" height="8" rx="4" fill="#ffffff" opacity="0.45"/><rect x="30" y="36" width="420" height="8" rx="4" fill="#ffffff"/>' +
+        avatarSvg(90, 125, 44, nama, '#262626') + '<circle cx="90" cy="125" r="52" fill="none" stroke="#ffffff" stroke-width="5"/>' +
+        teksSvg([nama], 165, 118, 38, '#ffffff', 'start', 44, 'bold') + teksSvg([jam], 165, 158, 30, '#ffffff', 'start') +
+        teksSvg(baris, 360, 560, 64, '#ffffff', 'middle', 82, 'bold') +
+        '<rect x="30" y="1160" width="520" height="76" rx="38" fill="none" stroke="#ffffff" stroke-width="3"/>' +
+        teksSvg(['Balas ke ' + nama + '...'], 65, 1210, 32, '#ffffff', 'start') +
+        '<text x="640" y="1215" font-family="sans-serif" font-size="56" text-anchor="middle" fill="#ffffff">&#9825;</text></svg>';
+    }
+    if (cmd === 'faketweet') {
+      const user = '@' + String(nama).toLowerCase().replace(/[^a-z0-9_]+/g, '');
+      const baris = bungkusTeks(teks, 30, 8);
+      return buka('<rect width="720" height="1280" fill="#000000"/>') + statusBar('#ffffff') +
+        '<text x="360" y="170" font-family="sans-serif" font-size="72" font-weight="bold" text-anchor="middle" fill="#ffffff">X</text>' +
+        avatarSvg(95, 300, 48, nama, '#1d9bf0') +
+        teksSvg([nama + ' ✓'], 165, 292, 40, '#ffffff', 'start', 46, 'bold') + teksSvg([user], 165, 338, 34, '#71767b', 'start') +
+        teksSvg(baris, 55, 450, 46, '#ffffff', 'start', 60) +
+        '<line x1="40" y1="980" x2="680" y2="980" stroke="#2f3336" stroke-width="2"/>' +
+        teksSvg(['💬 128        🔁 1.024        ♥ 8.192        📊 99rb'], 360, 1060, 36, '#71767b', 'middle') + '</svg>';
+    }
+    if (cmd === 'fakecall' || cmd === 'fakecall2') {
+      const waktu = bagian[1] && /^\d{1,2}:\d{2}$/.test(bagian[1]) ? bagian[1] : '00:00';
+      return buka('<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c1c1e"/><stop offset="1" stop-color="#000000"/></linearGradient></defs><rect width="720" height="1280" fill="url(#g)"/>') + statusBar('#ffffff') +
+        avatarSvg(360, 360, 130, nama, '#48484a') +
+        teksSvg([nama], 360, 610, 64, '#ffffff', 'middle', 74, 'bold') +
+        teksSvg([cmd === 'fakecall2' ? 'Panggilan video WhatsApp' : 'Panggilan suara WhatsApp', waktu], 360, 675, 36, '#aeaeb2', 'middle', 52) +
+        '<circle cx="200" cy="1080" r="72" fill="#ff3b30"/><text x="200" y="1105" font-family="sans-serif" font-size="72" text-anchor="middle" fill="#ffffff">&#128222;</text>' +
+        '<circle cx="520" cy="1080" r="72" fill="#34c759"/><text x="520" y="1105" font-family="sans-serif" font-size="72" text-anchor="middle" fill="#ffffff">&#128222;</text>' +
+        teksSvg(['Tolak'], 200, 1205, 32, '#ffffff', 'middle') + teksSvg(['Terima'], 520, 1205, 32, '#ffffff', 'middle') + '</svg>';
+    }
+    if (cmd === 'fakedana') {
+      const baris = bungkusTeks(teks, 26, 6);
+      return buka('<rect width="720" height="1280" fill="#f5f7fa"/><rect width="720" height="430" fill="#108ee9"/>') + statusBar('#ffffff') +
+        teksSvg(['DANA'], 55, 170, 64, '#ffffff', 'start', 70, 'bold') + teksSvg([nama], 55, 240, 36, '#ffffff', 'start') +
+        '<rect x="45" y="300" width="630" height="260" rx="32" fill="#ffffff"/>' +
+        teksSvg(['Saldo'], 85, 375, 32, '#8a8a8a', 'start') + teksSvg(['Rp1.000.000'], 85, 450, 62, '#108ee9', 'start', 70, 'bold') +
+        teksSvg(baris, 360, 720, 46, '#222222', 'middle', 60, 'bold') + '</svg>';
+    }
+    if (cmd.startsWith('fakedev')) {
+      const baris = bungkusTeks(teks, 34, 10);
+      const kode = baris.map((b, i) => teksSvg([String(i + 1).padStart(2, ' ') + '  ' + b], 60, 330 + i * 56, 36, i % 3 ? '#a5d6ff' : '#ff7b72', 'start', 48, 'normal', 'monospace')).join('');
+      return buka('<rect width="720" height="1280" fill="#0d1117"/><rect width="720" height="110" fill="#161b22"/>') +
+        '<circle cx="60" cy="55" r="18" fill="#ff5f56"/><circle cx="115" cy="55" r="18" fill="#ffbd2e"/><circle cx="170" cy="55" r="18" fill="#27c93f"/>' +
+        teksSvg([nama + '.js'], 360, 68, 34, '#c9d1d9', 'middle', 40, 'normal', 'monospace') + kode +
+        '<rect x="55" y="' + (350 + baris.length * 56) + '" width="22" height="44" fill="#58a6ff"/></svg>';
+    }
+    if (cmd.startsWith('afinitasml')) {
+      const level = Math.max(1, Math.min(10, parseInt(teks, 10) || 5));
+      let hati = '';
+      for (let i = 0; i < 10; i++) hati += '<text x="' + (105 + i * 56) + '" y="900" font-family="sans-serif" font-size="48" text-anchor="middle" fill="' + (i < level ? '#ff4d6d' : '#4a4a6a') + '">♥</text>';
+      return buka('<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#141e46"/><stop offset="1" stop-color="#5b2a86"/></linearGradient></defs><rect width="720" height="1280" fill="url(#g)"/>') +
+        teksSvg(['AFINITAS'], 360, 180, 58, '#ffd700', 'middle', 66, 'bold') +
+        avatarSvg(360, 430, 130, nama, '#7b2ff7') + '<circle cx="360" cy="430" r="148" fill="none" stroke="#ffd700" stroke-width="8"/>' +
+        teksSvg([nama], 360, 690, 56, '#ffffff', 'middle', 64, 'bold') +
+        teksSvg(['Level ' + level], 360, 765, 42, '#ffd700', 'middle', 50, 'bold') + hati +
+        '<rect x="110" y="970" width="500" height="34" rx="17" fill="#2a2a4a"/><rect x="110" y="970" width="' + (level * 50) + '" height="34" rx="17" fill="#ff4d6d"/></svg>';
+    }
+    if (cmd === 'amongustext') {
+      const baris = bungkusTeks(teks, 16, 5);
+      return buka('<rect width="720" height="1280" fill="#000000"/>') +
+        '<path d="M260 300 a100 120 0 0 1 200 0 l0 260 a40 40 0 0 1 -80 0 l0 -90 l-40 0 l0 90 a40 40 0 0 1 -80 0 z" fill="#c51111"/>' +
+        '<rect x="320" y="330" width="150" height="80" rx="40" fill="#a8e6f0" stroke="#5a6b7a" stroke-width="8"/>' +
+        teksSvg(baris, 360, 760, 72, '#ff0000', 'middle', 88, 'bold') +
+        teksSvg(['was An Impostor.'], 360, 760 + baris.length * 88, 44, '#ffffff', 'middle') + '</svg>';
+    }
+    if (cmd === 'tiktokchat' || cmd === 'ttkomen' || cmd === 'ttqc') {
+      const baris = bungkusTeks(teks, 28, 6);
+      const bh = 90 + baris.length * 50;
+      return buka('<rect width="720" height="1280" fill="#000000"/>') + statusBar('#ffffff') +
+        teksSvg(['TikTok'], 360, 165, 52, '#ffffff', 'middle', 60, 'bold') +
+        avatarSvg(95, 360, 46, nama, '#fe2c55') +
+        teksSvg([nama], 165, 345, 38, '#a8a8a8', 'start', 44, 'bold') +
+        '<rect x="155" y="375" width="500" height="' + bh + '" rx="28" fill="#262626"/>' +
+        teksSvg(baris, 185, 445, 40, '#ffffff', 'start', 50) +
+        '<text x="675" y="430" font-family="sans-serif" font-size="44" text-anchor="middle" fill="#fe2c55">♥</text>' +
+        '<rect x="30" y="1160" width="540" height="78" rx="39" fill="#262626"/>' + teksSvg(['Tambahkan komentar...'], 65, 1212, 32, '#a8a8a8', 'start') + '</svg>';
+    }
+    if (cmd === 'underwatertext' || cmd === 'uhdpaper' || cmd === 'typographytext' || cmd === 'topixel') {
+      const baris = bungkusTeks(teks.toUpperCase(), 12, 7);
+      const grad = cmd === 'underwatertext' ? ['#001f3f', '#0074d9'] : cmd === 'uhdpaper' ? ['#0f2027', '#2c5364'] : cmd === 'topixel' ? ['#1a1a2e', '#16213e'] : ['#000000', '#434343'];
+      let hias = '';
+      if (cmd === 'underwatertext') for (let i = 0; i < 26; i++) hias += '<circle cx="' + ((i * 149) % 720) + '" cy="' + ((i * 263) % 1280) + '" r="' + (8 + (i % 6) * 7) + '" fill="none" stroke="#ffffff" stroke-width="3" opacity="0.35"/>';
+      if (cmd === 'topixel') for (let i = 0; i < 60; i++) hias += '<rect x="' + ((i % 12) * 60) + '" y="' + (Math.floor(i / 12) * 256) + '" width="58" height="58" fill="' + ['#e94560','#0f3460','#533483','#f5f5f5'][i % 4] + '" opacity="0.25"/>';
+      return buka('<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + grad[0] + '"/><stop offset="1" stop-color="' + grad[1] + '"/></linearGradient></defs><rect width="720" height="1280" fill="url(#g)"/>') + hias +
+        teksSvg(baris, 360, 520, cmd === 'typographytext' ? 96 : 78, '#ffffff', 'middle', cmd === 'typographytext' ? 110 : 96, 'bold', cmd === 'topixel' ? 'monospace' : 'sans-serif') + '</svg>';
+    }
+    const baris = bungkusTeks(teks, 20, 7);
+    return buka('<rect width="720" height="1280" fill="#1a1a2e"/>') + avatarSvg(360, 330, 90, nama, '#e94560') +
+      teksSvg([nama], 360, 510, 48, '#ffffff', 'middle', 56, 'bold') +
+      teksSvg(baris, 360, 650, 54, '#ffffff', 'middle', 68, 'bold') + '</svg>';
+  }
+  function svgStiker(cmd, arg, namaPengirim) {
+    const bagian = String(arg || '').split('|').map((x) => x.trim());
+    const nama = bagian.length > 1 ? bagian[0] : (namaPengirim || 'Pengguna');
+    const teks = bagian.length > 1 ? bagian.slice(1).join(' | ') : String(arg || 'halo');
+    if (cmd === 'brat') {
+      const kata = teks.split(/\s+/);
+      const filter = ['biasa','anime','cewek','hijau','video'].includes((kata[0] || '').toLowerCase()) ? kata.shift().toLowerCase() : 'biasa';
+      const isi = kata.join(' ') || teks;
+      const bg = filter === 'cewek' ? '#ffc0cb' : filter === 'anime' ? '#ffffff' : '#8ace00';
+      const baris = bungkusTeks(isi.toLowerCase(), 14, 7);
+      return '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><defs><filter id="blur"><feGaussianBlur stdDeviation="1.6"/></filter></defs>' +
+        '<rect width="512" height="512" fill="' + bg + '"/>' +
+        teksSvg(baris, 42, 120, 58, '#000000', 'start', 68, 'normal', 'sans-serif', ' filter="url(#blur)"') + '</svg>';
+    }
+    if (cmd === 'qc') {
+      const baris = bungkusTeks(teks, 24, 6);
+      const bh = 120 + baris.length * 46;
+      const y = Math.max(30, 256 - bh / 2);
+      return '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512">' +
+        '<rect x="26" y="' + y + '" width="460" height="' + bh + '" rx="34" fill="#1f2c34"/>' +
+        avatarSvg(92, y + 62, 34, nama, '#00a884') +
+        teksSvg([nama], 145, y + 56, 34, '#53bdeb', 'start', 40, 'bold') +
+        teksSvg(baris, 145, y + 112, 38, '#e9edef', 'start', 46) + '</svg>';
+    }
+    if (cmd === 'smeme') {
+      const atas = bagian[0] || teks, bawah = bagian[1] || '';
+      return '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><rect width="512" height="512" fill="#222222"/>' +
+        teksSvg(bungkusTeks(atas.toUpperCase(), 16, 3), 256, 86, 52, '#ffffff', 'middle', 60, 'bold', 'sans-serif', ' stroke="#000000" stroke-width="8" paint-order="stroke"') +
+        (bawah ? teksSvg(bungkusTeks(bawah.toUpperCase(), 16, 3), 256, 420, 52, '#ffffff', 'middle', 60, 'bold', 'sans-serif', ' stroke="#000000" stroke-width="8" paint-order="stroke"') : '') + '</svg>';
+    }
+    // ttp / swm: teks besar transparan, swm ada watermark nama di bawah
+    const baris = bungkusTeks(teks, 14, 6);
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512">' +
+      teksSvg(baris, 256, 256 - (baris.length - 1) * 34, 64, '#ffffff', 'middle', 76, 'bold', 'sans-serif', ' stroke="#000000" stroke-width="10" paint-order="stroke"') +
+      (cmd === 'swm' ? teksSvg(['— ' + nama], 256, 478, 30, '#ffffff', 'middle', 36, 'bold', 'sans-serif', ' stroke="#000000" stroke-width="6" paint-order="stroke"') : '') + '</svg>';
+  }
+  async function renderSvg(svg, webp) {
     const { execFile } = require('child_process');
-    const esc = (t) => String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-    const kata = String(teks || 'halo').slice(0, 120).split(/\s+/);
-    const baris = [];
-    let cur = '';
-    for (const k of kata) { if ((cur + ' ' + k).trim().length > 16) { baris.push(cur.trim()); cur = k; } else cur += ' ' + k; }
-    if (cur.trim()) baris.push(cur.trim());
-    const tspans = baris.slice(0, 6).map((b, i) => '<tspan x="256" dy="' + (i ? 56 : 0) + '">' + esc(b) + '</tspan>').join('');
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><rect width="512" height="512" fill="' + bg + '"/><text x="256" y="' + (256 - (Math.min(baris.length,6)-1)*28) + '" font-family="sans-serif" font-size="48" font-weight="bold" text-anchor="middle" fill="' + fg + '">' + tspans + '</text></svg>';
     const tmpSvg = path.join(__dirname, '.tmp-' + Date.now() + '-' + Math.random().toString(36).slice(2) + '.svg');
     const tmpOut = tmpSvg.replace('.svg', webp ? '.webp' : '.png');
     fs.writeFileSync(tmpSvg, svg);
     try {
-      await new Promise((resolve, reject) => execFile('ffmpeg', ['-y','-i',tmpSvg,tmpOut], { timeout: 30000 }, (e) => e ? reject(e) : resolve()));
+      await new Promise((resolve, reject) => execFile('ffmpeg', ['-y', '-i', tmpSvg, tmpOut], { timeout: 30000 }, (e) => e ? reject(e) : resolve()));
       return fs.readFileSync(tmpOut);
     } finally { try { fs.unlinkSync(tmpSvg); } catch {} try { fs.unlinkSync(tmpOut); } catch {} }
+  }
+  async function buatGambarTeks(teks, bg, fg, webp) {
+    const baris = bungkusTeks(teks, 16, 6);
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><rect width="512" height="512" fill="' + bg + '"/>' +
+      teksSvg(baris, 256, 256 - (baris.length - 1) * 28, 48, fg, 'middle', 56, 'bold') + '</svg>';
+    return renderSvg(svg, webp);
   }
   let lastSock = null;
   const startAt = Date.now();
@@ -1052,7 +1242,7 @@ function createAntiSwgc(options = {}) {
     const isFeature = GUARD_FEATURES.includes(feature);
     const KNOWN = isFeature || ADMIN_CMDS.includes(cmd) ||
       ['rules', 'infogc', 'listadmin', 'listonline', 'listinaktif', 'totalchat', 'rankgrup',
-       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist', 'fitur', 'addowner', 'delowner', 'listowner', 'status', 'backup', 'sewa', 'premium', 'broadcast', 'jadwalbuka', 'jadwaltutup', 'tesfitur', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro', 'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat', 'antibangrup', 'tiktokdl', 'ytmp4', 'ytmp3', 'instagramdl', 'facebookdl', 'spotifydl', 'capcutdl', 'pindl', 'mediafiredl', 'githubdl', 'terabox', 'snackvideodl', 'douyindl', 'threaddl', 'aio', 'dl', 'brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme', 'temagc', 'antidesah', 'antiranjau', 'autoclear', 'antiaudiosticker', 'blstik', 'whitesticker', 'listblstik', 'iqc', 'fakewa', 'fakestory', 'faketweet', 'idch', 'fakecall', 'fakecall2', 'fakech', 'fakedana', 'fakedev', 'fakedev2', 'fakedev3', 'fakedev4', 'fakedev7', 'afinitasml', 'afinitasml2', 'amongustext', 'tiktokchat', 'topixel', 'ttkomen', 'ttqc', 'typographytext', 'uhdpaper', 'underwatertext', 'adu', 'aduon', 'akinator', 'asahotak', 'bf', 'bomb', 'bonanza', 'caklontong', 'dadu', 'gachapet', 'hangman', 'hint', 'jawab', 'judibola', 'kataacak', 'minesweeper', 'nyerah', 'patroli', 'quiz', 'quizon', 'sambungkata', 'siapakahaku', 'siapakahakuon', 'slot', 'suitbot', 'suitpvp', 'susunkata', 'tebakanmlon', 'tebakbendaon', 'tebakgameon', 'tebakkaguyaon', 'tebaklaguon', 'tebaklirikon', 'tebaklogoon', 'tekateki', 'tictactoe'].includes(cmd);
+       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist', 'fitur', 'addowner', 'delowner', 'listowner', 'status', 'backup', 'sewa', 'premium', 'broadcast', 'jadwalbuka', 'jadwaltutup', 'tesfitur', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro', 'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat', 'antibangrup', 'tiktokdl', 'ytmp4', 'ytmp3', 'instagramdl', 'facebookdl', 'spotifydl', 'capcutdl', 'pindl', 'mediafiredl', 'githubdl', 'terabox', 'snackvideodl', 'douyindl', 'threaddl', 'aio', 'dl', 'brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme', 'temagc', 'antidesah', 'antiranjau', 'autoclear', 'antiaudiosticker', 'blstik', 'whitesticker', 'listblstik', 'iqc', 'fakewa', 'fakestory', 'faketweet', 'idch', 'fakecall', 'fakecall2', 'fakech', 'fakedana', 'fakedev', 'fakedev2', 'fakedev3', 'fakedev4', 'fakedev7', 'afinitasml', 'afinitasml2', 'amongustext', 'tiktokchat', 'topixel', 'ttkomen', 'ttqc', 'typographytext', 'uhdpaper', 'underwatertext', 'adu', 'aduon', 'akinator', 'asahotak', 'bf', 'bomb', 'bonanza', 'caklontong', 'dadu', 'gachapet', 'hangman', 'hint', 'jawab', 'judibola', 'kataacak', 'minesweeper', 'nyerah', 'patroli', 'quiz', 'quizon', 'sambungkata', 'siapakahaku', 'siapakahakuon', 'slot', 'suitbot', 'suitpvp', 'susunkata', 'tebakanmlon', 'tebakbendaon', 'tebakgameon', 'tebakkaguyaon', 'tebaklaguon', 'tebaklirikon', 'tebaklogoon', 'tebakgambar', 'tebaklogo', 'tebaklagu', 'tebakbenda', 'tebakgame', 'tebakml', 'tebaklirik', 'tekateki', 'tictactoe'].includes(cmd);
     if (!KNOWN) {
       const semua = [...GUARD_FEATURES, ...ADMIN_CMDS,
         'rules','infogc','listadmin','totalchat','afk','ultah','guard','menu','ping','addowner','delowner','listowner','status','backup','sewa','premium','broadcast','jadwalbuka','jadwaltutup','tesfitur','antiswgc','antibug'];
@@ -1574,14 +1764,12 @@ function createAntiSwgc(options = {}) {
       }
       if (!arg) { await reply('Format: .' + cmd + ' <teks>'); return true; }
       try {
-        const gaya = { fakecall:['#111111','#ffffff'], fakech:['#075e54','#ffffff'], fakedana:['#108ee9','#ffffff'], amongustext:['#000000','#ff0000'], tiktokchat:['#000000','#ffffff'], ttqc:['#000000','#ffffff'], iqc:['#ffffff','#000000'], fakewa:['#075e54','#ffffff'] };
-        const [bg, fg] = gaya[cmd] || ['#1a1a2e', '#ffffff'];
-        const img = await buatGambarTeks(arg, bg, fg, false);
+        const img = await renderSvg(svgTemplate(cmd, arg, msg.pushName), false);
         await sock.sendMessage(groupJid, { image: img, caption: '.' + cmd }, { quoted: msg });
       } catch (err) { await reply('Gagal buat gambar .' + cmd + ': ' + err.message + ' (panel butuh ffmpeg)'); }
       return true;
     }
-    if (['adu','aduon','akinator','asahotak','bf','bomb','bonanza','caklontong','dadu','gachapet','hangman','hint','jawab','judibola','kataacak','minesweeper','nyerah','patroli','quiz','quizon','sambungkata','siapakahaku','siapakahakuon','slot','suitbot','suitpvp','susunkata','tebakanmlon','tebakbendaon','tebakgameon','tebakkaguyaon','tebaklaguon','tebaklirikon','tebaklogoon','tekateki','tictactoe'].includes(cmd)) {
+    if (['adu','aduon','akinator','asahotak','bf','bomb','bonanza','caklontong','dadu','gachapet','hangman','hint','jawab','judibola','kataacak','minesweeper','nyerah','patroli','quiz','quizon','sambungkata','siapakahaku','siapakahakuon','slot','suitbot','suitpvp','susunkata','tebakanmlon','tebakbendaon','tebakgameon','tebakkaguyaon','tebaklaguon','tebaklirikon','tebaklogoon','tebakgambar','tebaklogo','tebaklagu','tebakbenda','tebakgame','tebakml','tebaklirik','tekateki','tictactoe'].includes(cmd)) {
       const acak = (a) => a[Math.floor(Math.random() * a.length)];
       if (cmd === 'dadu') await reply('🎲 Dadu: ' + (1 + Math.floor(Math.random() * 6)));
       else if (cmd === 'slot' || cmd === 'bonanza') { const r=[acak(['🍒','🍋','⭐','💎']),acak(['🍒','🍋','⭐','💎']),acak(['🍒','🍋','⭐','💎'])]; await reply('🎰 ' + r.join('') + (r[0]===r[1]&&r[1]===r[2] ? ' JACKPOT!' : '')); }
@@ -1592,36 +1780,89 @@ function createAntiSwgc(options = {}) {
         const menang = (pilihan==='batu'&&bot==='gunting')||(pilihan==='gunting'&&bot==='kertas')||(pilihan==='kertas'&&bot==='batu');
         await reply('Kamu: ' + pilihan + ' · Bot: ' + bot + ' — ' + (pilihan===bot ? 'seri!' : menang ? 'kamu menang!' : 'bot menang!'));
       }
+      else if (cmd === 'tictactoe') {
+        const papan = (b) => [0,1,2].map((r) => b.slice(r*3, r*3+3).map((c, i) => c === 'X' ? '❌' : c === 'O' ? '⭕' : ['1️⃣','2️⃣','3️⃣','4️⃣','5️⃣','6️⃣','7️⃣','8️⃣','9️⃣'][r*3+i]).join(' ')).join('\n');
+        const menang = (b, p) => [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]].some((l) => l.every((i) => b[i] === p));
+        const minimax = (b, giliran) => {
+          if (menang(b, 'O')) return { skor: 10 };
+          if (menang(b, 'X')) return { skor: -10 };
+          const kosong = b.map((c, i) => c ? -1 : i).filter((i) => i >= 0);
+          if (!kosong.length) return { skor: 0 };
+          let terbaik = null;
+          for (const i of kosong) {
+            b[i] = giliran;
+            const hasil = minimax(b, giliran === 'O' ? 'X' : 'O');
+            b[i] = '';
+            const skor = hasil.skor + (giliran === 'O' ? -0.01 : 0.01);
+            if (!terbaik || (giliran === 'O' ? skor > terbaik.skor : skor < terbaik.skor)) terbaik = { skor, i };
+          }
+          return terbaik;
+        };
+        let sesi = gameSesi.get(groupJid);
+        const langkah = parseInt(arg, 10);
+        if (!sesi || sesi.jenis !== 'tictactoe' || !(langkah >= 1 && langkah <= 9)) {
+          sesi = { jenis: 'tictactoe', papan: Array(9).fill(''), cmd };
+          gameSesi.set(groupJid, sesi);
+          await reply('🎮 *Tic Tac Toe* lawan bot\nKamu ❌, bot ⭕\n\n' + papan(sesi.papan) + '\n\nJalan: .tictactoe <1-9> · .nyerah');
+          return true;
+        }
+        if (sesi.papan[langkah - 1]) { await reply('Kotak ' + langkah + ' sudah terisi.\n\n' + papan(sesi.papan)); return true; }
+        sesi.papan[langkah - 1] = 'X';
+        if (menang(sesi.papan, 'X')) { gameSesi.delete(groupJid); await reply(papan(sesi.papan) + '\n\n🎉 Kamu menang!'); return true; }
+        if (sesi.papan.every(Boolean)) { gameSesi.delete(groupJid); await reply(papan(sesi.papan) + '\n\n🤝 Seri!'); return true; }
+        const botLangkah = minimax(sesi.papan.slice(), 'O').i;
+        sesi.papan[botLangkah] = 'O';
+        if (menang(sesi.papan, 'O')) { gameSesi.delete(groupJid); await reply(papan(sesi.papan) + '\n\n🤖 Bot menang! Coba lagi: .tictactoe'); return true; }
+        if (sesi.papan.every(Boolean)) { gameSesi.delete(groupJid); await reply(papan(sesi.papan) + '\n\n🤝 Seri!'); return true; }
+        await reply(papan(sesi.papan) + '\n\nGiliranmu ❌: .tictactoe <1-9>');
+      }
       else if (cmd === 'jawab') {
         const sesi = gameSesi.get(groupJid);
-        if (!sesi) { await reply('Tidak ada game aktif. Mulai: .quiz / .asahotak / .tekateki'); return true; }
-        if (arg.toLowerCase().trim() === sesi.jawaban) { gameSesi.delete(groupJid); await reply('✅ Benar! Jawabannya: ' + sesi.jawaban); }
-        else await reply('❌ Salah, coba lagi. .hint buat petunjuk, .nyerah buat menyerah.');
+        if (!sesi || sesi.jenis === 'tictactoe') { await reply('Tidak ada soal aktif. Mulai: .quiz / .tebakgambar / .tebaklogo'); return true; }
+        const norm = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+        const jawaban = Array.isArray(sesi.jawaban) ? sesi.jawaban : [sesi.jawaban];
+        if (jawaban.some((j) => norm(arg) === norm(j))) { gameSesi.delete(groupJid); await reply('✅ Benar! Jawabannya: ' + jawaban[0]); }
+        else { sesi.salah = (sesi.salah || 0) + 1; await reply('❌ Salah (' + sesi.salah + 'x), coba lagi. .hint buat petunjuk, .nyerah buat menyerah.'); }
       }
       else if (cmd === 'nyerah') {
         const sesi = gameSesi.get(groupJid);
         if (!sesi) { await reply('Tidak ada game aktif.'); return true; }
-        gameSesi.delete(groupJid); await reply('Jawabannya: ' + sesi.jawaban);
+        gameSesi.delete(groupJid);
+        await reply(sesi.jenis === 'tictactoe' ? '🏳️ Kamu menyerah. Main lagi: .tictactoe' : 'Jawabannya: ' + (Array.isArray(sesi.jawaban) ? sesi.jawaban[0] : sesi.jawaban));
       }
       else if (cmd === 'hint') {
         const sesi = gameSesi.get(groupJid);
-        await reply(sesi ? 'Petunjuk: ' + sesi.jawaban[0] + '...' + ' (' + sesi.jawaban.length + ' huruf)' : 'Tidak ada game aktif.');
+        if (!sesi || sesi.jenis === 'tictactoe') { await reply('Tidak ada soal aktif.'); return true; }
+        sesi.hintKe = (sesi.hintKe || 0) + 1;
+        const j = Array.isArray(sesi.jawaban) ? sesi.jawaban[0] : sesi.jawaban;
+        const buka = Math.min(j.length, sesi.hintKe);
+        await reply('Petunjuk: ' + j.slice(0, buka) + '_'.repeat(Math.max(0, j.length - buka)) + ' (' + j.length + ' huruf)' + (sesi.petunjuk ? '\n' + sesi.petunjuk : ''));
       }
       else {
         const soal = {
-          quiz: [['Ibu kota Indonesia?', 'jakarta'], ['2 + 2 x 2 = ?', '6'], ['Planet terdekat dari Matahari?', 'merkurius']],
-          asahotak: [['Punya leher tapi tidak punya kepala, apa?', 'botol'], ['Makin diambil makin besar, apa?', 'lubang']],
+          quiz: [['Ibu kota Indonesia?', 'jakarta'], ['2 + 2 x 2 = ?', '6'], ['Planet terdekat dari Matahari?', 'merkurius'], ['Hewan terbesar di dunia?', 'paus biru']],
+          asahotak: [['Punya leher tapi tidak punya kepala, apa?', 'botol'], ['Makin diambil makin besar, apa?', 'lubang'], ['Punya gigi tapi tidak bisa menggigit?', 'sisir']],
           tekateki: [['Hitam, putih, merah di seluruh badan?', 'koran'], ['Punya mata tapi tidak bisa melihat?', 'jarum']],
-          caklontong: [['Kenapa pohon kelapa di depan rumah harus ditebang?', 'karena kalau dicabut berat']],
-          siapakahaku: [['Aku berkaki empat pagi, dua siang, tiga sore. Siapa aku?', 'manusia']],
+          caklontong: [['Kenapa pohon kelapa di depan rumah harus ditebang?', 'karena kalau dicabut berat'], ['Kenapa kucing kalau dikejar anjing selalu menoleh?', 'karena tidak bisa menoleh ke belakang']],
+          siapakahaku: [['Aku berkaki empat pagi, dua siang, tiga sore. Siapa aku?', 'manusia'], ['Aku selalu datang tapi tidak pernah sampai. Siapa aku?', 'besok']],
           kataacak: [['Susun kata: K U B U', 'buku'], ['Susun kata: A M A K N', 'makan']],
-          susunkata: [['Susun kata: R A J A L B E', 'belajar']],
-          hangman: [['Tebak kata: hewan berkaki empat suka menggonggong', 'anjing']],
-          sambungkata: [['Sambung kata dari: buku... jawab kata berawalan ku', 'kuda']],
+          susunkata: [['Susun kata: R A J A L B E', 'belajar'], ['Susun kata: O K S E L A H', 'sekolah']],
+          hangman: [['Tebak kata: hewan berkaki empat suka menggonggong', 'anjing'], ['Tebak kata: buah kuning melengkung', 'pisang']],
+          sambungkata: [['Sambung kata dari: buku... jawab kata berawalan ku', 'kuda'], ['Sambung kata dari: makan... jawab kata berawalan kan', 'kantin']],
+          tebakgambar: [['🖼️ Tebak gambar: 🐘', 'gajah', 'Hewan darat terbesar'], ['🖼️ Tebak gambar: 🚀🌕', 'roket ke bulan', 'Kendaraan luar angkasa'], ['🖼️ Tebak gambar: 🍕', 'pizza', 'Makanan Italia'], ['🖼️ Tebak gambar: 🏝️🌴', 'pulau', 'Dikelilingi laut'], ['🖼️ Tebak gambar: 🦁👑', 'singa', 'Raja hutan']],
+          tebakbenda: [['🔎 Benda apa: ✂️', 'gunting'], ['🔎 Benda apa: 🔑', 'kunci'], ['🔎 Benda apa: ☂️', 'payung'], ['🔎 Benda apa: 🪑', 'kursi']],
+          tebaklogo: [['🏷️ Logo apa: huruf M kuning melengkung, restoran burger', 'mcdonalds', 'Fast food'], ['🏷️ Logo apa: apel tergigit', 'apple', 'iPhone'], ['🏷️ Logo apa: swoosh, sepatu olahraga', 'nike', 'Just do it'], ['🏷️ Logo apa: huruf f biru, media sosial', 'facebook', 'Meta'], ['🏷️ Logo apa: lingkaran hijau, aplikasi chat', 'whatsapp', 'Chat hijau']],
+          tebakgame: [['🎮 Game apa: blok jatuh disusun jadi garis', 'tetris'], ['🎮 Game apa: tukang ledeng lompat ke pipa hijau', 'mario'], ['🎮 Game apa: battle royale, turun dari pesawat, zona menyusut', 'pubg'], ['🎮 Game apa: bangun rumah dari balok, lawan creeper', 'minecraft']],
+          tebakml: [['⚔️ Hero ML apa: pedang besar, ulti tornado, role fighter', 'alucard'], ['⚔️ Hero ML apa: penembak jitu perempuan, ulti sniper', 'lesley'], ['⚔️ Hero ML apa: tank robot, hook menarik musuh', 'franco'], ['⚔️ Hero ML apa: assassin bayangan, shuriken', 'hayabusa']],
+          tebaklagu: [['🎵 Lagu apa: balonku ada lima, rupa-rupa warnanya', 'balonku'], ['🎵 Lagu apa: cicak-cicak di dinding, diam-diam merayap', 'cicak cicak di dinding'], ['🎵 Lagu apa: pelangi-pelangi, alangkah indahmu', 'pelangi pelangi']],
+          tebaklirik: [['🎤 Lirik apa: "Halo halo Bandung, ibu kota..." lanjutkan kata terakhir', 'periangan'], ['🎤 Lirik apa: "Indonesia tanah air beta, pusaka..." lanjutkan', 'abadi'], ['🎤 Lirik apa: "Garuda Pancasila, akulah..." lanjutkan', 'pendukungmu']],
         };
+        soal.tebakbendaon = soal.tebakbenda; soal.tebaklogoon = soal.tebaklogo; soal.tebakgameon = soal.tebakgame;
+        soal.tebakanmlon = soal.tebakml; soal.tebaklaguon = soal.tebaklagu; soal.tebaklirikon = soal.tebaklirik;
+        soal.tebakkaguyaon = soal.tebakgambar; soal.quizon = soal.quiz; soal.siapakahakuon = soal.siapakahaku;
         const daftar = soal[cmd] || soal.quiz;
-        const [q, a] = acak(daftar);
-        gameSesi.set(groupJid, { jawaban: a, cmd });
+        const [q, a, petunjuk] = acak(daftar);
+        gameSesi.set(groupJid, { jawaban: a, petunjuk: petunjuk || '', cmd, salah: 0, hintKe: 0 });
         await reply('🎮 *.' + cmd + '*\n' + q + '\nJawab: .jawab <jawaban> · .hint · .nyerah');
       }
       return true;
@@ -1637,11 +1878,7 @@ function createAntiSwgc(options = {}) {
         if (cmd === 'brat' && !arg) { await reply('Pilih filter brat:\n● .brat biasa <teks>\n● .brat anime <teks>\n● .brat cewek <teks>\n● .brat hijau <teks>\n● .brat video <teks>'); return true; }
         if (['brat','qc','ttp','swm','smeme'].includes(cmd)) {
           if (!arg) { await reply('Format: .' + cmd + ' <teks>'); return true; }
-          const filter = arg.split(/\s+/)[0].toLowerCase();
-          const teks = ['biasa','anime','cewek','hijau','video'].includes(filter) ? arg.slice(filter.length).trim() : arg;
-          const bg = cmd === 'brat' ? (filter === 'hijau' ? '#8ace00' : filter === 'cewek' ? '#ffc0cb' : '#8ace00') : cmd === 'qc' ? '#ffffff' : '#000000';
-          const fg = bg === '#000000' ? '#ffffff' : '#000000';
-          const webp = await buatGambarTeks(teks || arg, bg, fg, true);
+          const webp = await renderSvg(svgStiker(cmd, arg, msg.pushName), true);
           await sock.sendMessage(groupJid, { sticker: webp }, { quoted: msg });
           return true;
         }
