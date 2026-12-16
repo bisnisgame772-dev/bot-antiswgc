@@ -928,9 +928,9 @@ function createAntiSwgc(options = {}) {
     const isFeature = GUARD_FEATURES.includes(feature);
     const KNOWN = isFeature || ADMIN_CMDS.includes(cmd) ||
       ['rules', 'infogc', 'listadmin', 'listonline', 'listinaktif', 'totalchat', 'rankgrup',
-       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping'].includes(cmd);
+       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist'].includes(cmd);
     if (!KNOWN) return false;
-    if (!inGroup && !['menu', 'help', 'ping'].includes(cmd)) { await reply('Perintah ini khusus di dalam grup.'); return true; }
+    if (!inGroup && !['menu', 'help', 'ping', 'menulist'].includes(cmd)) { await reply('Perintah ini khusus di dalam grup.'); return true; }
 
     const g = groupData(groupJid);
     const e = g.extra;
@@ -950,7 +950,7 @@ function createAntiSwgc(options = {}) {
       return [...new Set(list)];
     };
 
-    if (cmd === 'menu' || cmd === 'help') {
+    if (cmd === 'menu' || cmd === 'help' || cmd === 'menulist') {
       const row = (title, description, rowId) => ({ title, description, rowId });
       const sections = [
         { title: '⭐ Utama', rows: [
@@ -1023,7 +1023,7 @@ function createAntiSwgc(options = {}) {
       }));
       let terkirim = false;
       try {
-        if (typeof sock.relayMessage === 'function') {
+        if (cmd === 'menulist' && typeof sock.relayMessage === 'function') {
           const interactive = {
             viewOnceMessage: {
               message: {
