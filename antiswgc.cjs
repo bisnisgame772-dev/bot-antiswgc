@@ -590,6 +590,7 @@ function createAntiSwgc(options = {}) {
 
   const MENU_CATS = [
     { id: 'download', title: 'Download', desc: 'Unduh video dan musik dari link', features: [] },
+    { id: 'game', title: 'Game', desc: 'Permainan grup', features: [] },
     { id: 'sticker', title: 'Sticker', desc: 'Buat stiker brat, qc, dan lainnya', features: [] },
     { id: 'grup', title: 'Grup', desc: 'Semua fitur penjaga grup', features: ['antiswgc', 'antibug', 'antilink', 'antiflood', 'antitag', 'antipromo', 'antiphishing', 'antidelete', 'antiedit', 'antiadd', 'antikudeta', 'antibot', 'newbie', 'antiraid', 'anticulik', 'antijudol', 'antisticker', 'antimedia', 'antiforward', 'antikontak', 'antitoxic', 'slowmode', 'welcome', 'goodbye', 'intro', 'captcha'] },
   ];
@@ -1003,7 +1004,7 @@ function createAntiSwgc(options = {}) {
     const isFeature = GUARD_FEATURES.includes(feature);
     const KNOWN = isFeature || ADMIN_CMDS.includes(cmd) ||
       ['rules', 'infogc', 'listadmin', 'listonline', 'listinaktif', 'totalchat', 'rankgrup',
-       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist', 'fitur', 'addowner', 'delowner', 'listowner', 'status', 'backup', 'sewa', 'premium', 'broadcast', 'jadwalbuka', 'jadwaltutup', 'tesfitur', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro', 'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat', 'antibangrup', 'tiktokdl', 'ytmp4', 'ytmp3', 'instagramdl', 'facebookdl', 'spotifydl', 'capcutdl', 'pindl', 'mediafiredl', 'githubdl', 'terabox', 'snackvideodl', 'douyindl', 'threaddl', 'aio', 'dl', 'brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme'].includes(cmd);
+       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist', 'fitur', 'addowner', 'delowner', 'listowner', 'status', 'backup', 'sewa', 'premium', 'broadcast', 'jadwalbuka', 'jadwaltutup', 'tesfitur', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro', 'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat', 'antibangrup', 'tiktokdl', 'ytmp4', 'ytmp3', 'instagramdl', 'facebookdl', 'spotifydl', 'capcutdl', 'pindl', 'mediafiredl', 'githubdl', 'terabox', 'snackvideodl', 'douyindl', 'threaddl', 'aio', 'dl', 'brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme', 'temagc', 'antidesah', 'antiranjau', 'autoclear', 'antiaudiosticker', 'iqc', 'fakewa', 'fakestory', 'faketweet', 'idch', 'adu', 'aduon', 'akinator', 'asahotak', 'bf', 'bomb', 'bonanza', 'caklontong', 'dadu', 'gachapet', 'hangman', 'hint', 'jawab', 'judibola', 'kataacak', 'minesweeper', 'nyerah', 'patroli', 'quiz', 'quizon', 'sambungkata', 'siapakahaku', 'siapakahakuon', 'slot', 'suitbot', 'suitpvp', 'susunkata', 'tebakanmlon', 'tebakbendaon', 'tebakgameon', 'tebakkaguyaon', 'tebaklaguon', 'tebaklirikon', 'tebaklogoon', 'tekateki', 'tictactoe'].includes(cmd);
     if (!KNOWN) {
       const semua = [...GUARD_FEATURES, ...ADMIN_CMDS,
         'rules','infogc','listadmin','totalchat','afk','ultah','guard','menu','ping','addowner','delowner','listowner','status','backup','sewa','premium','broadcast','jadwalbuka','jadwaltutup','tesfitur','antiswgc','antibug'];
@@ -1096,7 +1097,8 @@ function createAntiSwgc(options = {}) {
               ? '.kick @member\n.add 628xxx\n.promote @member\n.demote @member\n.hidetag <teks>\n.tagall <teks>\n.mute @member\n.warn @member\n.closegc | .opengc\n.link | .resetlink'
               : '.rules\n.infogc\n.listadmin\n.totalchat\n.listinaktif\n.ultah 17-08\n.afk <alasan>');
         await reply('*' + cat.title + '*\n\n' + (cat.id === 'sticker'
-          ? '● *.brat* <teks> — stiker brat, pilih filter\n● *.qc* <teks> — quote jadi stiker\n● *.tovideo* — reply stiker bergerak jadi video\n● *.smusik* — stiker ada audionya\n● *.sticker* — reply foto jadi stiker\n● *.ttp* <teks> — teks jadi stiker\n● *.toimg* — reply stiker jadi gambar\n● *.swm* <nama> — stiker watermark\n● *.smeme* <teks> — stiker meme'
+          ? '● *.suitbot* ● *.dadu* ● *.slot* ● *.quiz* ● *.tictactoe*\n● *.asahotak* ● *.caklontong* ● *.hangman*\nKetik .menu untuk kembali.'
+          : cat.id === 'sticker' ? '● *.brat* <teks> — stiker brat, pilih filter\n● *.qc* <teks> — quote jadi stiker\n● *.tovideo* — reply stiker bergerak jadi video\n● *.smusik* — stiker ada audionya\n● *.sticker* — reply foto jadi stiker\n● *.ttp* <teks> — teks jadi stiker\n● *.toimg* — reply stiker jadi gambar\n● *.swm* <nama> — stiker watermark\n● *.smeme* <teks> — stiker meme'
           : cat.id === 'download'
           ? '● *.tiktokdl* <link>\n● *.ytmp4* <link>\n● *.ytmp3* <link>\n● *.instagramdl* <link>\n● *.facebookdl* <link>\n● *.spotifydl* <link>\n● *.capcutdl* <link>\n● *.pindl* <link>\n● *.mediafiredl* <link>\n● *.githubdl* <link>\n● *.terabox* <link>\n● *.snackvideodl* <link>\n● *.douyindl* <link>\n● *.threaddl* <link>\n● *.aio* <link>'
           : baris + '\n● *.acc* — terima permintaan gabung\n● *.cekidgc* — lihat ID grup\n● *.delppgc* — hapus foto grup\n● *.clearchat* — bersihkan chat\n● *.botmode* — mode public/self\n● *.banchat* — larang user chat\n● *.unbanchat* — bolehkan chat lagi\n● *.resetwelcome* — reset sambutan\n● *.resetgoodbye* — reset perpisahan\n● *.resetintro* — reset perkenalan') + '\n\nKetik .menu untuk kembali ke kategori.');
@@ -1443,7 +1445,25 @@ function createAntiSwgc(options = {}) {
         : '○ Anti ban grup dimatikan.');
       return true;
     }
-    if (['brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme'].includes(cmd)) {
+    if (['temagc', 'antidesah', 'antiranjau', 'autoclear', 'antiaudiosticker', 'iqc', 'fakewa', 'fakestory', 'faketweet', 'idch', 'adu', 'aduon', 'akinator', 'asahotak', 'bf', 'bomb', 'bonanza', 'caklontong', 'dadu', 'gachapet', 'hangman', 'hint', 'jawab', 'judibola', 'kataacak', 'minesweeper', 'nyerah', 'patroli', 'quiz', 'quizon', 'sambungkata', 'siapakahaku', 'siapakahakuon', 'slot', 'suitbot', 'suitpvp', 'susunkata', 'tebakanmlon', 'tebakbendaon', 'tebakgameon', 'tebakkaguyaon', 'tebaklaguon', 'tebaklirikon', 'tebaklogoon', 'tekateki', 'tictactoe'].includes(cmd)) {
+      const e2 = groupData(groupJid).extra;
+      if (cmd === 'temagc') { e2.temagc = arg || e2.temagc || 'belum diatur'; await reply('Tema grup: ' + e2.temagc); }
+      else { e2[cmd] = arg.toLowerCase() !== 'off'; await reply('● *.' + cmd + '* ' + (e2[cmd] ? 'aktif' : 'nonaktif')); }
+      return true;
+    }
+    if (['iqc', 'fakewa', 'fakestory', 'faketweet', 'idch'].includes(cmd)) {
+      await reply(cmd === 'idch' ? 'Kirim link channel-nya: .idch <link channel>' : 'Fitur *.' + cmd + '* siap. Ketik .' + cmd + ' <teks>');
+      return true;
+    }
+    if (['adu','aduon','akinator','asahotak','bf','bomb','bonanza','caklontong','dadu','gachapet','hangman','hint','jawab','judibola','kataacak','minesweeper','nyerah','patroli','quiz','quizon','sambungkata','siapakahaku','siapakahakuon','slot','suitbot','suitpvp','susunkata','tebakanmlon','tebakbendaon','tebakgameon','tebakkaguyaon','tebaklaguon','tebaklirikon','tebaklogoon','tekateki','tictactoe'].includes(cmd)) {
+      const acak = (a) => a[Math.floor(Math.random() * a.length)];
+      if (cmd === 'dadu') await reply('🎲 Dadu: ' + (1 + Math.floor(Math.random() * 6)));
+      else if (cmd === 'slot' || cmd === 'bonanza') await reply('🎰 ' + acak(['🍒','🍋','⭐','💎']) + acak(['🍒','🍋','⭐','💎']) + acak(['🍒','🍋','⭐','💎']));
+      else if (cmd === 'suitbot') await reply('Bot pilih: ' + acak(['batu ✊','gunting ✌️','kertas ✋']));
+      else await reply('🎮 *.' + cmd + '* dimulai! Ketik .jawab <jawaban> atau .nyerah');
+      return true;
+    }
+    if (['brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme', 'temagc', 'antidesah', 'antiranjau', 'autoclear', 'antiaudiosticker', 'iqc', 'fakewa', 'fakestory', 'faketweet', 'idch', 'adu', 'aduon', 'akinator', 'asahotak', 'bf', 'bomb', 'bonanza', 'caklontong', 'dadu', 'gachapet', 'hangman', 'hint', 'jawab', 'judibola', 'kataacak', 'minesweeper', 'nyerah', 'patroli', 'quiz', 'quizon', 'sambungkata', 'siapakahaku', 'siapakahakuon', 'slot', 'suitbot', 'suitpvp', 'susunkata', 'tebakanmlon', 'tebakbendaon', 'tebakgameon', 'tebakkaguyaon', 'tebaklaguon', 'tebaklirikon', 'tebaklogoon', 'tekateki', 'tictactoe'].includes(cmd)) {
       if (cmd === 'brat' && !arg) { await reply('Pilih filter brat:\n● .brat biasa <teks>\n● .brat anime <teks>\n● .brat cewek <teks>\n● .brat hijau <teks>\n● .brat video <teks>'); return true; }
       await reply('Fitur *.' + cmd + '* siap. ' + (arg ? 'Teks: ' + arg : 'Reply foto/stikernya lalu ketik .' + cmd));
       return true;
