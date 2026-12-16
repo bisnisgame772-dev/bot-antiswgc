@@ -1817,10 +1817,11 @@ function createAntiSwgc(options = {}) {
         teksSvg(['💬 128        🔁 1.024        ♥ 8.192        📊 99rb'], 360, 1060, 36, '#71767b', 'middle') + '</svg>';
     }
     if (cmd === 'fakecall' || cmd === 'fakecall2') {
-      const waktu = bagian[1] && /^\d{1,2}:\d{2}$/.test(bagian[1]) ? bagian[1] : '00:00';
+      const namaCall = (bagian[0] || nama || 'Pengguna').replace(/^ios\s+/i, '');
+      const waktu = bagian[1] && /^\d{1,2}:\d{2}(:\d{2})?$/.test(bagian[1]) ? bagian[1] : '00:00';
       return buka('<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c1c1e"/><stop offset="1" stop-color="#000000"/></linearGradient></defs><rect width="720" height="1280" fill="url(#g)"/>') + statusBar('#ffffff') +
-        avatarSvg(360, 360, 130, nama, '#48484a') +
-        teksSvg([nama], 360, 610, 64, '#ffffff', 'middle', 74, 'bold') +
+        avatarSvg(360, 360, 130, namaCall, '#48484a') +
+        teksSvg([namaCall], 360, 610, 64, '#ffffff', 'middle', 74, 'bold') +
         teksSvg([cmd === 'fakecall2' ? 'Panggilan video WhatsApp' : 'Panggilan suara WhatsApp', waktu], 360, 675, 36, '#aeaeb2', 'middle', 52) +
         '<circle cx="200" cy="1080" r="72" fill="#ff3b30"/><text x="200" y="1105" font-family="sans-serif" font-size="72" text-anchor="middle" fill="#ffffff">&#128222;</text>' +
         '<circle cx="520" cy="1080" r="72" fill="#34c759"/><text x="520" y="1105" font-family="sans-serif" font-size="72" text-anchor="middle" fill="#ffffff">&#128222;</text>' +
@@ -2046,23 +2047,73 @@ function createAntiSwgc(options = {}) {
     }
     if (cmd === 'fakecall' || cmd === 'fakecall2') {
       const ios = /^ios\s+/i.test(arg) || cmd === 'fakecall2';
-      const bersih = arg.replace(/^ios\s+/i, '');
-      const [nm, dur] = bersih.split('|').map((x) => (x || '').trim());
-      const foto = await fotoMaker(sock, msg, groupJid, sender) || await ambilBuffer('https://files.catbox.moe/nwvkbt.png', 15000);
-      const form = new FormData();
-      form.append('avatarUrl', new Blob([foto], { type: 'image/jpeg' }), 'avatar.jpg');
-      form.append('name', nm || nama);
-      form.append('duration', dur || '00:00');
-      const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 25000);
+      const bersih = String(arg || '').replace(/^ios\s+/i, '');
+      const [nmRaw, durRaw] = bersih.split('|').map((x) => (x || '').trim());
+      const nm = nmRaw || msg.pushName || 'Pengguna';
+      const dur = /^\d{1,2}:\d{2}(:\d{2})?$/.test(durRaw || '') ? durRaw : '00:00';
+      const foto = await fotoMaker(sock, msg, groupJid, sender);
       try {
-        const res = await fetch('https://my.izuka-api.xyz/api/canvas/fakecall-' + (ios ? 'ios' : 'android'),
-          { method: 'POST', body: form, signal: ctrl.signal });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const buf = Buffer.from(await res.arrayBuffer());
-        if (buf.length < 1000) throw new Error('hasil API kosong');
-        return buf;
-      } finally { clearTimeout(t); }
+        const fotoApi = foto || await ambilBuffer('https://files.catbox.moe/nwvkbt.png', 10000);
+        const form = new FormData();
+        form.append('avatarUrl', new Blob([fotoApi], { type: 'image/jpeg' }), 'avatar.jpg');
+        form.append('name', nm);
+        form.append('duration', dur);
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 12000);
+        try {
+          const res = await fetch('https://my.izuka-api.xyz/api/canvas/fakecall-' + (ios ? 'ios' : 'android'),
+            { method: 'POST', body: form, signal: ctrl.signal });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const buf = Buffer.from(await res.arrayBuffer());
+          if (buf.length < 5000 || (buf[0] !== 0xff && buf[0] !== 0x89)) throw new Error('hasil API bukan gambar');
+          return buf;
+        } finally { clearTimeout(t); }
+      } catch {}
+      const jamCall = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Jakarta' }).replace('.', ':');
+      const inisial = escSvg(nm.trim().charAt(0).toUpperCase() || '?');
+      const avatar = foto
+        ? '<defs><clipPath id="av"><circle cx="540" cy="760" r="215"/></clipPath></defs>' + imgSvg(foto, 325, 545, 430, 430, 'av')
+        : '<circle cx="540" cy="760" r="215" fill="#3a3f44"/><text x="540" y="838" font-family="sans-serif" font-size="220" font-weight="bold" text-anchor="middle" fill="#d1d7db">' + inisial + '</text>';
+      const bg = foto
+        ? '<defs><filter id="blur" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="45"/></filter></defs>' +
+          '<g filter="url(#blur)">' + imgSvg(foto, -120, -120, 1320, 2160) + '</g>'
+        : '<rect width="1080" height="1920" fill="#111b21"/>';
+      const ikonTelpon = (cx, cy, rot) =>
+        '<g transform="translate(' + cx + ' ' + cy + ') rotate(' + rot + ') scale(3.2) translate(-12 -12)">' +
+        '<path d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.02-.24c1.12.37 2.33.57 3.57.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1C10.4 21 3 13.6 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.24.2 2.45.57 3.57a1 1 0 0 1-.25 1.02l-2.2 2.2z" fill="#ffffff"/></g>';
+      const ikonVideo = (cx, cy) =>
+        '<g transform="translate(' + cx + ' ' + cy + ') scale(3.2) translate(-12 -12)">' +
+        '<path d="M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11l-4 4z" fill="#ffffff"/></g>';
+      const ikonSpeaker = (cx, cy) =>
+        '<g transform="translate(' + cx + ' ' + cy + ') scale(3.2) translate(-12 -12)">' +
+        '<path d="M3 9v6h4l5 5V4L7 9H3z" fill="#ffffff"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" stroke="#ffffff" stroke-width="2" fill="none" stroke-linecap="round"/></g>';
+      const ikonMic = (cx, cy) =>
+        '<g transform="translate(' + cx + ' ' + cy + ') scale(3.2) translate(-12 -12)">' +
+        '<rect x="9" y="3" width="6" height="11" rx="3" fill="#ffffff"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3" stroke="#ffffff" stroke-width="2" fill="none" stroke-linecap="round"/></g>';
+      const tombol = (cx, cy, warna, ikon) =>
+        '<circle cx="' + cx + '" cy="' + cy + '" r="78" fill="' + warna + '"/>' + ikon;
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1080" height="1920">' + bg +
+        '<rect width="1080" height="1920" fill="#0b141a" opacity="0.72"/>' +
+        '<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000000" stop-opacity="0.45"/><stop offset="0.35" stop-color="#000000" stop-opacity="0"/><stop offset="1" stop-color="#000000" stop-opacity="0.55"/></linearGradient></defs>' +
+        '<rect width="1080" height="1920" fill="url(#g)"/>' +
+        teksSvg([jamCall], 95, 72, 44, '#ffffff', 'middle', 50, 'bold') +
+        '<rect x="880" y="38" width="72" height="34" rx="9" fill="none" stroke="#ffffff" stroke-width="4"/><rect x="887" y="45" width="46" height="20" fill="#ffffff"/><rect x="956" y="48" width="8" height="14" fill="#ffffff"/>' +
+        teksSvg([nm], 540, 300, 84, '#ffffff', 'middle', 96, 'bold') +
+        teksSvg([dur], 540, 385, 52, '#d1d7db', 'middle', 60) +
+        teksSvg([ios ? 'WhatsApp' : 'Panggilan suara WhatsApp'], 540, 455, 44, '#aebac1', 'middle', 54) +
+        avatar +
+        '<circle cx="540" cy="760" r="215" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="3"/>' +
+        (ios
+          ? teksSvg(['Ingatkan Saya'], 270, 1430, 40, '#ffffff', 'middle') + teksSvg(['Pesan'], 810, 1430, 40, '#ffffff', 'middle') +
+            tombol(270, 1650, '#ff3b30', ikonTelpon(270, 1650, 135)) + tombol(810, 1650, '#34c759', ikonTelpon(810, 1650, 0)) +
+            teksSvg(['Tolak'], 270, 1800, 42, '#ffffff', 'middle') + teksSvg(['Terima'], 810, 1800, 42, '#ffffff', 'middle')
+          : '<rect x="40" y="1560" width="1000" height="300" rx="48" fill="#1f2c34" opacity="0.92"/>' +
+            tombol(210, 1710, '#2a3942', ikonVideo(210, 1710)) +
+            tombol(440, 1710, '#2a3942', ikonSpeaker(440, 1710)) +
+            tombol(670, 1710, '#2a3942', ikonMic(670, 1710)) +
+            tombol(900, 1710, '#ea0038', ikonTelpon(900, 1710, 135))) +
+        '</svg>';
+      return renderSvg(svg, false);
     }
     if (cmd === 'tiktokchat') {
       const foto = await fotoMaker(sock, msg, groupJid, sender);
