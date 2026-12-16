@@ -1014,18 +1014,53 @@ function createAntiSwgc(options = {}) {
           row('List Absen', 'Siapa saja yang sudah hadir', '.listabsen'),
         ]},
       ];
+      // List message resmi WhatsApp bentuknya InteractiveMessage
+      // single_select, bukan { list: ... } (itu tidak dikenal Baileys,
+      // pesannya hilang tanpa error). Kirim lewat relayMessage.
+      const nativeSections = sections.map((sec) => ({
+        title: sec.title,
+        rows: sec.rows.map((r) => ({ title: r.title, description: r.description, id: r.rowId })),
+      }));
+      let terkirim = false;
       try {
-        await sock.sendMessage(groupJid, {
-          list: {
-            title: 'BOT ANTISWGC',
-            description: 'Penjaga grup WhatsApp. Ketuk tombol di bawah, pilih kategori, lalu pilih perintahnya.',
-            buttonText: '📂 Buka Menu',
-            footerText: 'Bot harus jadi admin grup',
-            sections,
-          },
-        }, { quoted: msg });
-      } catch {
-        await reply('Ketik *.guard* untuk daftar fitur, atau *.menu* versi teks tidak tersedia. Perintah utama: .antiswgc status · .antibug status · .antilink on · .welcome on');
+        if (typeof sock.relayMessage === 'function') {
+          const interactive = {
+            viewOnceMessage: {
+              message: {
+                interactiveMessage: {
+                  header: { title: 'BOT ANTISWGC', hasMediaAttachment: false },
+                  body: { text: 'Penjaga grup WhatsApp. Ketuk tombol di bawah, pilih kategori, lalu pilih perintahnya.' },
+                  footer: { text: 'Bot harus jadi admin grup' },
+                  nativeFlowMessage: {
+                    buttons: [
+                      {
+                        name: 'single_select',
+                        buttonParamsJson: JSON.stringify({ title: '📂 Buka Menu', sections: nativeSections }),
+                      },
+                    ],
+                    messageParamsJson: '',
+                  },
+                },
+              },
+            },
+          };
+          await sock.relayMessage(groupJid, interactive, {});
+          terkirim = true;
+        }
+      } catch (e) {
+        log('menu list gagal terkirim:', e.message);
+      }
+      if (!terkirim) {
+        await reply(
+          '╭━━〔 *BOT ANTISWGC* 〕━━╮\n' +
+          '┃ Penjaga grup WhatsApp\n' +
+          '╰━━━━━━━━━━━━━━━━━━╯\n\n' +
+          sections.map((sec) =>
+            '╭─「 *' + sec.title + '* 」\n' +
+            sec.rows.map((r) => '│ ' + r.rowId + ' — ' + r.title).join('\n') + '\n' +
+            '╰────────────────'
+          ).join('\n\n')
+        );
       }
       return true;
     }
