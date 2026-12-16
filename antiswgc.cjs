@@ -1086,7 +1086,7 @@ function createAntiSwgc(options = {}) {
           : (cat.id === 'admin'
               ? '.kick @member\n.add 628xxx\n.promote @member\n.demote @member\n.hidetag <teks>\n.tagall <teks>\n.mute @member\n.warn @member\n.closegc | .opengc\n.link | .resetlink'
               : '.rules\n.infogc\n.listadmin\n.totalchat\n.listinaktif\n.ultah 17-08\n.afk <alasan>');
-        await reply('*' + cat.title + '*\n\n' + baris + '\n\nKetik .menu untuk kembali ke kategori.');
+        await reply('*' + cat.title + '*\n\n' + baris + '\n\nPerintah lain:\n.acc .cekidgc .delppgc .clearchat\n.botmode public/self .banchat @member\n.resetwelcome .resetgoodbye .resetintro\n\nKetik .menu untuk kembali ke kategori.');
         return true;
       }
       if (cmd === 'fitur' && arg) {
