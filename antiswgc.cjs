@@ -169,6 +169,8 @@ function createAntiSwgc(options = {}) {
     defaultMode = 'hapus',
     // Tulis log [antiswgc] di console panel, buat ngecek saat tes
     debug = true,
+    // pembuat list message dari index.js (butuh proto Baileys)
+    buatList = null,
   } = options;
 
   const log = (...a) => { if (debug) console.log('[antiswgc]', ...a); };
@@ -1027,7 +1029,7 @@ function createAntiSwgc(options = {}) {
       }));
       let terkirim = false;
       try {
-        if (cmd === 'menulist' && typeof sock.relayMessage === 'function') {
+        if (typeof buatList === 'function') {
           const interactive = {
             viewOnceMessage: {
               message: {
@@ -1050,8 +1052,8 @@ function createAntiSwgc(options = {}) {
           };
           log('menu: mengirim list message...');
           await Promise.race([
-            sock.relayMessage(groupJid, interactive, {}),
-            new Promise((_, reject) => setTimeout(() => reject(new Error('relay timeout 5 detik')), 5000)),
+            buatList(sock, groupJid, nativeSections),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('list timeout 5 detik')), 5000)),
           ]);
           terkirim = true;
           log('menu: list message terkirim');

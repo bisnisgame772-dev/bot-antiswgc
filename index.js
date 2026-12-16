@@ -2,6 +2,8 @@ import makeWASocket, {
   useMultiFileAuthState,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  generateWAMessageFromContent,
+  proto,
 } from '@whiskeysockets/baileys';
 import { createRequire } from 'module';
 import fs from 'fs';
@@ -33,6 +35,33 @@ function muatAntiSwgc() {
     exemptAdmin: true,
     notify: true,
     debug: true,
+    buatList: async (sock, jid, sections) => {
+      const msg = generateWAMessageFromContent(
+        jid,
+        proto.Message.fromObject({
+          viewOnceMessage: {
+            message: {
+              interactiveMessage: {
+                header: { title: 'BOT ANTISWGC', hasMediaAttachment: false },
+                body: { text: 'Penjaga grup WhatsApp. Ketuk tombol di bawah, pilih kategori, lalu pilih perintahnya.' },
+                footer: { text: 'Bot harus jadi admin grup' },
+                nativeFlowMessage: {
+                  buttons: [
+                    {
+                      name: 'single_select',
+                      buttonParamsJson: JSON.stringify({ title: '📂 Buka Menu', sections }),
+                    },
+                  ],
+                  messageParamsJson: '',
+                },
+              },
+            },
+          },
+        }),
+        { userJid: sock.user.id }
+      );
+      await sock.relayMessage(jid, msg.message, { messageId: msg.key.id });
+    },
   });
   return antiSwgc;
 }
