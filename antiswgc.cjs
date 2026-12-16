@@ -934,7 +934,11 @@ function createAntiSwgc(options = {}) {
 
     const g = groupData(groupJid);
     const e = g.extra;
-    const { isAdmin, botAdmin, metadata, participants } = await senderIsAdmin(sock, groupJid, sender, msg.key.participantAlt);
+    // menu/ping tidak butuh metadata grup, jangan sampai nyangkut di situ
+    const skipMeta = ['menu', 'help', 'ping', 'menulist'].includes(cmd);
+    const { isAdmin, botAdmin, metadata, participants } = skipMeta
+      ? { isAdmin: false, botAdmin: false, metadata: null, participants: [] }
+      : await senderIsAdmin(sock, groupJid, sender, msg.key.participantAlt);
     const canAdmin = isOwner || isAdmin;
     const needAdmin = async () => {
       if (canAdmin) return true;
