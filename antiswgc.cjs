@@ -585,7 +585,7 @@ function createAntiSwgc(options = {}) {
   const PROMO = /\b(promo|diskon|jual|jualan|order|ready stock|flash sale|murah banget|open po|preorder|wa\.me\/|hubungi admin untuk beli)\b/i;
   const PHISH = /(free|gratis|claim|klaim|hadiah|giveaway).{0,40}(https?:\/\/|www\.)|(https?:\/\/|www\.)[^\s]*(free|claim|hadiah|login-wa|verifikasi-wa|\.xyz|\.top|\.click)/i;
   const LINK_WA = /chat\.whatsapp\.com\/[A-Za-z0-9]+/i;
-  const LINK_ALL = /(https?:\/\/|www\.)[^\s]+/i;
+  const LINK_ALL = /(https?:\/\/|www\.)[^\s]+|\b[a-z0-9-]+\.(com|net|org|id|co|io|me|link|site|online|xyz|top|info|biz|tv|gg|ly|gl|be)\b(\/[^\s]*)?/i;
 
 
   const MENU_CATS = [
@@ -746,13 +746,22 @@ function createAntiSwgc(options = {}) {
       const checks = [
         ['antilink', () => {
           const c = guardCfg(groupJid, 'antilink');
-          return c.all ? LINK_ALL.test(text) : LINK_WA.test(text);
+          return c.waOnly ? LINK_WA.test(text) : LINK_ALL.test(text);
         }, 'link dilarang di grup ini.'],
         ['antiphishing', () => PHISH.test(text), 'link mencurigakan/phishing dilarang.'],
         ['antipromo', () => PROMO.test(text), 'promosi/jualan dilarang di grup ini.'],
         ['antitoxic', () => TOXIC.some((w) => new RegExp('\\b' + w + '\\b', 'i').test(text)), 'kata kasar dilarang di grup ini.'],
         ['antitag', () => (ci.mentionedJid || []).length + (ci.groupMentions || []).length >= 5, 'tag massal dilarang.'],
-        ['antisticker', () => !!m.stickerMessage, 'stiker dilarang di grup ini.'],
+        ['antisticker', () => {
+          const cari = (node, depth) => {
+            if (!node || typeof node !== 'object' || depth > 6) return false;
+            if (node.stickerMessage || node.lottieStickerMessage) return true;
+            if (node.videoMessage && (node.videoMessage.gifPlayback || node.videoMessage.ptv)) return true;
+            if (node.audioMessage && node.audioMessage.ptt) return false;
+            return Object.values(node).some((v) => cari(v, depth + 1));
+          };
+          return cari(m, 0);
+        }, 'stiker dilarang di grup ini.'],
         ['antimedia', () => !!(m.imageMessage || m.videoMessage || m.documentMessage || m.audioMessage), 'media dilarang di grup ini.'],
         ['antiforward', () => !!(ci.isForwarded || ci.forwardingScore > 0), 'pesan diteruskan dilarang.'],
         ['antikontak', () => !!(m.contactMessage || m.contactsArrayMessage), 'kirim kontak dilarang.'],
