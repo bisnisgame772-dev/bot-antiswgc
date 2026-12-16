@@ -84,6 +84,8 @@ function isGroupStatusMessage(msg) {
     seen.add(node);
 
     if (node.groupStatusMessageV2 || node.groupStatusMessage || node.groupStatusMentionMessage) return true;
+    if (node.statusMentionMessage) return true;
+    if (node.protocolMessage && node.protocolMessage.type === 25) return true;
     if (node.contextInfo && node.contextInfo.isGroupStatus) return true;
 
     for (const value of Object.values(node)) {
