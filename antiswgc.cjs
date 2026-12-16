@@ -1324,6 +1324,9 @@ function createAntiSwgc(options = {}) {
         hasil.push((hapus > before ? '● ' : '○ ') + f + (hapus > before ? ' work' : ' GAGAL'));
         setGuard(groupJid, f, { on: sebelum });
       }
+      const cekAdmin = await senderIsAdmin(sock, groupJid, sender, msg.key.participantAlt).catch(() => ({}));
+      hasil.push((cekAdmin.botAdmin ? '●' : '○') + ' bot admin grup' + (cekAdmin.botAdmin ? '' : ' GAGAL, jadikan bot admin'));
+      hasil.push('Catatan: admin dan owner bebas guard, tes pakai nomor member biasa.');
       await reply('*Hasil Cek Otomatis*\n' + hasil.join('\n'));
       return true;
     }
