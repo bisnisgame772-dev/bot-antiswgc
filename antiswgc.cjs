@@ -1461,10 +1461,17 @@ function createAntiSwgc(options = {}) {
         try {
           out = (await jalankan('yt-dlp', ['-g', '--no-playlist', url])).trim().split('\n')[0];
         } catch {
-          await reply('Memasang yt-dlp dulu, sekali saja...');
-          await jalankan('python3', ['-m', 'ensurepip', '--user']).catch(() => {});
-          await jalankan('python3', ['-m', 'pip', 'install', '--user', 'yt-dlp']);
-          out = (await jalankan('python3', ['-m', 'yt_dlp', '-g', '--no-playlist', url])).trim().split('\n')[0];
+          const fs2 = require('fs');
+          const path2 = require('path');
+          const binPath = path2.join(__dirname, 'yt-dlp');
+          if (!fs2.existsSync(binPath)) {
+            await reply('Memasang yt-dlp dulu, sekali saja...');
+            const res = await fetch('https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp');
+            if (!res.ok) throw new Error('gagal ambil yt-dlp dari GitHub');
+            fs2.writeFileSync(binPath, Buffer.from(await res.arrayBuffer()));
+            fs2.chmodSync(binPath, 0o755);
+          }
+          out = (await jalankan(binPath, ['-g', '--no-playlist', url])).trim().split('\n')[0];
         }
         if (!out) throw new Error('link unduhan tidak ditemukan');
         if (cmd === 'ytmp3' || cmd === 'spotifydl') {
