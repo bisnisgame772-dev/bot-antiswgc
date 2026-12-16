@@ -620,33 +620,6 @@ function createAntiSwgc(options = {}) {
     return c && typeof c === 'object' ? { on: !!c.on, kick: !!c.kick, ...c } : { on: false, kick: false };
   }
   function setGuard(groupJid, name, patch) {
-    if (['addowner', 'delowner', 'listowner'].includes(cmd)) {
-      if (!isOwner) { await reply('Perintah ini khusus owner bot.'); return true; }
-      if (cmd === 'listowner') {
-        await reply('👑 *Daftar Owner Bot*\n' + (owners.length ? owners.map((n, i) => (i + 1) + '. +' + n).join('\n') : '(kosong)'));
-        return true;
-      }
-      const ci = ctxInfo(msg);
-      let nomor = '';
-      const target = (ci.mentionedJid || [])[0] || ci.participant || '';
-      if (target) nomor = jidId(target);
-      if (!nomor) {
-        nomor = arg.replace(/\D/g, '');
-        if (nomor.startsWith('0')) nomor = '62' + nomor.slice(1);
-      }
-      if (!nomor || nomor.length < 9) { await reply('Format: .' + cmd + ' @member atau .' + cmd + ' 628xxxxxxxxxx'); return true; }
-      if (cmd === 'addowner') {
-        if (owners.includes(nomor)) { await reply('+' + nomor + ' sudah jadi owner.'); return true; }
-        owners.push(nomor); simpanOwners();
-        await reply('✅ +' + nomor + ' sekarang jadi owner bot.');
-      } else {
-        const i = owners.indexOf(nomor);
-        if (i < 0) { await reply('+' + nomor + ' bukan owner.'); return true; }
-        owners.splice(i, 1); simpanOwners();
-        await reply('✅ +' + nomor + ' dicabut dari owner bot.');
-      }
-      return true;
-    }
     const g = groupData(groupJid);
     g.guard[name] = { ...guardCfg(groupJid, name), ...patch };
     saveData(data);
@@ -1039,6 +1012,33 @@ function createAntiSwgc(options = {}) {
     if (!KNOWN) return false;
     if (!inGroup && !['menu', 'help', 'ping', 'menulist', 'fitur'].includes(cmd)) { await reply('Perintah ini khusus di dalam grup.'); return true; }
 
+    if (['addowner', 'delowner', 'listowner'].includes(cmd)) {
+      if (!isOwner) { await reply('Perintah ini khusus owner bot.'); return true; }
+      if (cmd === 'listowner') {
+        await reply('👑 *Daftar Owner Bot*\n' + (owners.length ? owners.map((n, i) => (i + 1) + '. +' + n).join('\n') : '(kosong)'));
+        return true;
+      }
+      const ci = ctxInfo(msg);
+      let nomor = '';
+      const target = (ci.mentionedJid || [])[0] || ci.participant || '';
+      if (target) nomor = jidId(target);
+      if (!nomor) {
+        nomor = arg.replace(/\D/g, '');
+        if (nomor.startsWith('0')) nomor = '62' + nomor.slice(1);
+      }
+      if (!nomor || nomor.length < 9) { await reply('Format: .' + cmd + ' @member atau .' + cmd + ' 628xxxxxxxxxx'); return true; }
+      if (cmd === 'addowner') {
+        if (owners.includes(nomor)) { await reply('+' + nomor + ' sudah jadi owner.'); return true; }
+        owners.push(nomor); simpanOwners();
+        await reply('✅ +' + nomor + ' sekarang jadi owner bot.');
+      } else {
+        const i = owners.indexOf(nomor);
+        if (i < 0) { await reply('+' + nomor + ' bukan owner.'); return true; }
+        owners.splice(i, 1); simpanOwners();
+        await reply('✅ +' + nomor + ' dicabut dari owner bot.');
+      }
+      return true;
+    }
     if (['addowner', 'delowner', 'listowner'].includes(cmd)) {
       if (!isOwner) { await reply('Perintah ini khusus owner bot.'); return true; }
       if (cmd === 'listowner') {
