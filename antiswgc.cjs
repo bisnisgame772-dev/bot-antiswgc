@@ -946,19 +946,52 @@ function createAntiSwgc(options = {}) {
 
     if (cmd === 'menu' || cmd === 'help') {
       await reply(
-        '*Bot AntiSWGC + Guard Grup*\n\n' +
-        '.ping — cek bot hidup\n' +
-        '.antiswgc on/off/status/hapus/kick — anti status grup\n' +
-        '.antibug on/off/status/hapus/kick — anti pesan bug/virtex\n' +
-        '.guard — daftar fitur guard + statusnya\n\n' +
-        '*Anti/guard* (nyalakan: .namafitur on)\n' +
-        'antilink, antiflood, antitag, antisticker, antimedia, antidelete, antiedit, antiforward, antikontak, antitoxic, antipromo, antiphishing, antiadd, antikudeta, antibot, slowmode, welcome, goodbye, intro, captcha, newbie\n\n' +
-        '*Admin grup*\n' +
-        '.kick .add .promote .demote .hidetag .tagall .mute .unmute .warn .listwarn .votekick .opengc .closegc .link .resetlink .setnamegc .setdescgc .setppgc .delete .pinpesan .poll .absen .jadwalgc .note\n\n' +
-        '*Semua member*\n' +
-        '.rules .infogc .listadmin .listinaktif .totalchat .afk .ultah .hadir .vote\n\n' +
-        '.update — update fitur tanpa restart (owner)\n' +
-        'Bot harus jadi admin grup.'
+        '╭━━〔 *BOT ANTISWGC* 〕━━╮\n' +
+        '┃ Penjaga grup WhatsApp\n' +
+        '╰━━━━━━━━━━━━━━━━━━╯\n\n' +
+        '╭─「 *UTAMA* 」\n' +
+        '│ .ping — cek bot aktif\n' +
+        '│ .menu — daftar perintah\n' +
+        '│ .guard — status fitur guard\n' +
+        '│ .update — update fitur (owner)\n' +
+        '╰────────────────\n\n' +
+        '╭─「 *ANTI SWGC & BUG* 」\n' +
+        '│ .antiswgc on/off/status\n' +
+        '│ .antiswgc hapus/kick\n' +
+        '│ .antibug on/off/status\n' +
+        '│ .antibug hapus/kick\n' +
+        '╰────────────────\n\n' +
+        '╭─「 *GUARD GRUP* 」\n' +
+        '│ Nyalakan: .namafitur on\n' +
+        '│ Matikan : .namafitur off\n' +
+        '│ Mode kick: .namafitur kick\n' +
+        '│\n' +
+        '│ antilink · antiflood · antitag\n' +
+        '│ antisticker · antimedia\n' +
+        '│ antidelete · antiedit\n' +
+        '│ antiforward · antikontak\n' +
+        '│ antitoxic · antipromo\n' +
+        '│ antiphishing · antiadd\n' +
+        '│ antikudeta · antibot\n' +
+        '│ slowmode · welcome · goodbye\n' +
+        '│ intro · captcha · newbie\n' +
+        '╰────────────────\n\n' +
+        '╭─「 *ADMIN GRUP* 」\n' +
+        '│ .kick .add .promote .demote\n' +
+        '│ .hidetag .tagall\n' +
+        '│ .mute .unmute .warn .listwarn\n' +
+        '│ .votekick .opengc .closegc\n' +
+        '│ .link .resetlink .delete\n' +
+        '│ .setnamegc .setdescgc .setppgc\n' +
+        '│ .pinpesan .poll .absen\n' +
+        '│ .jadwalgc .note\n' +
+        '╰────────────────\n\n' +
+        '╭─「 *SEMUA MEMBER* 」\n' +
+        '│ .rules .infogc .listadmin\n' +
+        '│ .listinaktif .totalchat\n' +
+        '│ .afk .ultah .hadir .vote\n' +
+        '╰────────────────\n\n' +
+        '_Bot harus jadi admin grup._'
       );
       return true;
     }
@@ -969,8 +1002,15 @@ function createAntiSwgc(options = {}) {
         const c = guardCfg(groupJid, f);
         return `${c.on ? '✅' : '❌'} .${f}${c.on && c.kick ? ' (kick)' : ''}`;
       });
-      await reply('*Fitur Guard Grup*\n\n' + lines.join('\n') +
-        '\n\nNyalakan: *.antilink on* · matikan: *.antilink off*\nMode kick: *.antilink kick* · hapus saja: *.antilink hapus*\nAdmin: .kick .add .promote .demote .hidetag .tagall .mute .warn .votekick .opengc .closegc .link .delete .pinpesan .poll');
+      await reply(
+        '╭━━〔 *GUARD GRUP* 〕━━╮\n' +
+        lines.map((l) => '┃ ' + l).join('\n') + '\n' +
+        '╰━━━━━━━━━━━━━━━━━━╯\n\n' +
+        'Nyalakan : *.antilink on*\n' +
+        'Matikan  : *.antilink off*\n' +
+        'Mode kick: *.antilink kick*\n' +
+        'Hapus saja: *.antilink hapus*'
+      );
       return true;
     }
 
