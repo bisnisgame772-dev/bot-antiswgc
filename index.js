@@ -1354,6 +1354,7 @@ async function startBot() {
     printQRInTerminal: false,
     browser: ['Bot AntiSWGC', 'Chrome', '1.0.0'],
     markOnlineOnConnect: false,
+    logger: { level: 'silent', trace(){}, debug(){}, info(){}, warn(){}, error(){}, fatal(){}, child(){ return this; } },
   });
 
   sock.ev.on('creds.update', saveCreds);
@@ -1379,8 +1380,15 @@ async function startBot() {
   sock.ev.on('connection.update', (update) => {
     const { connection, lastDisconnect } = update;
     if (connection === 'open') {
-      console.log('✅ Bot terhubung ke WhatsApp:', sock.user?.id);
-      console.log('Anti SWGC aktif, mode bawaan: hapus saja (tidak kick).');
+      console.log('');
+      console.log('  ╭──────────────────────────────╮');
+      console.log('  │        BOT ANTISWGC          │');
+      console.log('  │   Penjaga Grup WhatsApp      │');
+      console.log('  ╰──────────────────────────────╯');
+      console.log('  ● Terhubung ke WhatsApp');
+      console.log('  ● Anti SWGC aktif, mode hapus saja');
+      console.log('  ● Guard grup siap, ketik .menu di grup');
+      console.log('');
     }
     if (connection === 'close') {
       const statusCode = lastDisconnect?.error?.output?.statusCode;
@@ -1410,7 +1418,7 @@ async function startBot() {
         if (!teks) continue;
         const jid = msg.key.remoteJid;
         if (/^[.!#/.]/.test(teks)) {
-          console.log('Perintah masuk:', teks, '| dari:', msg.key.participant || jid, '| fromMe:', !!msg.key.fromMe);
+          console.log('  › ' + teks);
         }
 
         if (/^[.!#/]update$/i.test(teks)) {
