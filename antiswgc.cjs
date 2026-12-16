@@ -770,10 +770,80 @@ function createAntiSwgc(options = {}) {
     return 'bin';
   };
   const webpAnimasi = (buf) => Buffer.isBuffer(buf) && buf.includes(Buffer.from('ANIM'));
+  // ffmpeg bawaan panel tidak bisa decode WebP animasi, jadi frame
+  // ANMF dibongkar sendiri: tiap frame jadi WebP mandiri -> PNG di
+  // kanvas -> dirangkai MP4 sesuai durasi frame.
+  function bongkarWebpAnimasi(buf) {
+    if (!Buffer.isBuffer(buf) || buf.slice(0, 4).toString() !== 'RIFF' || buf.slice(8, 12).toString() !== 'WEBP') return null;
+    let kanvasW = 512, kanvasH = 512;
+    const frames = [];
+    let off = 12;
+    while (off + 8 <= buf.length) {
+      const tag = buf.slice(off, off + 4).toString();
+      const size = buf.readUInt32LE(off + 4);
+      const isi = buf.subarray(off + 8, off + 8 + size);
+      if (tag === 'VP8X' && isi.length >= 10) {
+        kanvasW = isi.readUIntLE(4, 3) + 1;
+        kanvasH = isi.readUIntLE(7, 3) + 1;
+      } else if (tag === 'ANMF' && isi.length > 16) {
+        const x = isi.readUIntLE(0, 3) * 2;
+        const y = isi.readUIntLE(3, 3) * 2;
+        const w = isi.readUIntLE(6, 3) + 1;
+        const h = isi.readUIntLE(9, 3) + 1;
+        const dur = Math.max(20, isi.readUIntLE(12, 3) || 100);
+        const sub = isi.subarray(16);
+        const adaAlpha = sub.includes(Buffer.from('ALPH')) || sub.includes(Buffer.from('VP8L'));
+        const vp8x = Buffer.alloc(18);
+        vp8x.write('VP8X', 0); vp8x.writeUInt32LE(10, 4);
+        vp8x[8] = adaAlpha ? 0x10 : 0x00;
+        vp8x.writeUIntLE(w - 1, 12, 3); vp8x.writeUIntLE(h - 1, 15, 3);
+        const badan = Buffer.concat([Buffer.from('WEBP'), vp8x, sub]);
+        const riff = Buffer.alloc(8);
+        riff.write('RIFF', 0); riff.writeUInt32LE(badan.length, 4);
+        frames.push({ webp: Buffer.concat([riff, badan]), x, y, w, h, dur });
+        if (frames.length >= 150) break;
+      }
+      off += 8 + size + (size % 2);
+    }
+    return frames.length ? { kanvasW, kanvasH, frames } : null;
+  }
+  async function webpAnimasiKeMp4(buf) {
+    const bongkar = bongkarWebpAnimasi(buf);
+    if (!bongkar) throw new Error('stiker animasi tidak bisa dibongkar (format WebP tidak dikenal)');
+    const os = require('os');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'antiswgc-webp-'));
+    try {
+      const daftar = [];
+      for (let i = 0; i < bongkar.frames.length; i++) {
+        const f = bongkar.frames[i];
+        const masuk = path.join(dir, 'f' + i + '.webp');
+        const keluar = path.join(dir, 'f' + i + '.png');
+        fs.writeFileSync(masuk, f.webp);
+        await jalankanFfmpeg(['-y', '-i', masuk, '-vf',
+          'format=rgba,pad=' + bongkar.kanvasW + ':' + bongkar.kanvasH + ':' + f.x + ':' + f.y + ':color=#00000000',
+          '-frames:v', '1', keluar]);
+        daftar.push("file '" + keluar + "'\nduration " + (f.dur / 1000).toFixed(3));
+      }
+      daftar.push("file '" + path.join(dir, 'f' + (bongkar.frames.length - 1) + '.png') + "'");
+      const listFile = path.join(dir, 'list.txt');
+      fs.writeFileSync(listFile, daftar.join('\n'));
+      const mp4File = path.join(dir, 'hasil.mp4');
+      await jalankanFfmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', listFile,
+        '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p', '-r', '15',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-an', '-movflags', '+faststart', mp4File]);
+      const hasil = fs.readFileSync(mp4File);
+      if (!hasil.length) throw new Error('hasil konversi stiker animasi kosong');
+      return hasil;
+    } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} }
+  }
   async function jadiStikerWebp(buf, extIn, bergerak) {
     const vf = 'scale=512:512:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000,setsar=1';
     if (!bergerak) {
       return konversiMedia(buf, extIn, (i, o) => ['-y', '-i', i, '-vf', vf, '-frames:v', '1', '-c:v', 'libwebp', '-lossless', '0', '-q:v', '82', '-an', o], 'webp');
+    }
+    if (extIn === 'webp') {
+      const mp4 = await webpAnimasiKeMp4(buf);
+      return jadiStikerWebp(mp4, 'mp4', true);
     }
     let hasil = null;
     for (const [fps, q] of [[15, 60], [10, 40], [8, 25]]) {
@@ -783,6 +853,7 @@ function createAntiSwgc(options = {}) {
     return hasil;
   }
   async function jadiMp4(buf, extIn, bergerak) {
+    if (extIn === 'webp' && bergerak) return webpAnimasiKeMp4(buf);
     const vf = 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p';
     if (bergerak) {
       return konversiMedia(buf, extIn, (i, o) => ['-y', '-i', i, '-vf', vf, '-r', '15', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-an', '-movflags', '+faststart', o], 'mp4');
@@ -793,6 +864,10 @@ function createAntiSwgc(options = {}) {
     return konversiMedia(buf, extIn, (i, o) => ['-y', '-f', 'lavfi', '-i', 'color=c=black:s=720x720:r=15', '-i', i, '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '32', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', '-movflags', '+faststart', o], 'mp4');
   }
   async function gabungVisualAudio(visualBuf, visualExt, bergerak, audioBuf, audioExt) {
+    if (visualExt === 'webp' && bergerak) {
+      const mp4 = await webpAnimasiKeMp4(visualBuf);
+      return gabungVisualAudio(mp4, 'mp4', true, audioBuf, audioExt);
+    }
     const os = require('os');
     const cap = Date.now() + '-' + Math.random().toString(36).slice(2);
     const vIn = path.join(os.tmpdir(), 'antiswgc-' + cap + '-v.' + visualExt);
@@ -999,7 +1074,7 @@ function createAntiSwgc(options = {}) {
       if (!room) { await C.reply('Tidak ada sesi Adu Otak di grup ini.'); return true; }
       const p = room.players.find((x) => x.sid === C.sid);
       if (!p) { await C.reply('Kamu bukan pemain di sesi ini.'); return true; }
-      if (room.status === 'wait' || room.mode === 'solo') { clearTimeout(room.timer); aduSesi.delete(C.groupJid); await C.reply('🏳️ Sesi Adu Otak dibatalkan.'); return true; }
+      if (room.status === 'wait') { clearTimeout(room.timer); aduSesi.delete(C.groupJid); await C.reply('🏳️ Sesi Adu Otak dibatalkan.'); return true; }
       return aduSelesai(C, room, 'menyerah', p), true;
     }
     if (['terima', 'acc', 'gas', 'ok', 'oke'].includes(sub)) {
@@ -1863,6 +1938,275 @@ function createAntiSwgc(options = {}) {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><rect width="512" height="512" fill="' + bg + '"/>' +
       teksSvg(baris, 256, 256 - (baris.length - 1) * 28, 48, fg, 'middle', 56, 'bold') + '</svg>';
     return renderSvg(svg, webp);
+  }
+  // ---- MAKER ASLI ala Kaguya/Ourin: API canvas gratis tanpa key
+  // (izuka, sama persis yang dipakai Kaguya/Ourin) + overlay foto di
+  // atas template gambar publik yang sama dengan koordinat aslinya.
+  // Bila API/template gagal, jatuh ke gambar lokal svgTemplate.
+  const makerCache = new Map();
+  async function ambilBuffer(url, timeoutMs) {
+    if (makerCache.has(url)) return makerCache.get(url);
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), timeoutMs || 20000);
+    try {
+      const res = await fetch(url, { signal: ctrl.signal, headers: { 'user-agent': 'Mozilla/5.0' } });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (!buf.length) throw new Error('buffer kosong');
+      if (buf.length < 3 * 1024 * 1024) makerCache.set(url, buf);
+      return buf;
+    } finally { clearTimeout(t); }
+  }
+  const dataUri = (buf) => 'data:image/' + (buf[0] === 0x89 ? 'png' : 'jpeg') + ';base64,' + buf.toString('base64');
+  const imgSvg = (buf, x, y, w, h, clip) =>
+    '<image x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" preserveAspectRatio="xMidYMid slice"' +
+    (clip ? ' clip-path="url(#' + clip + ')"' : '') + ' xlink:href="' + dataUri(buf) + '"/>';
+  async function fotoMaker(sock, msg, groupJid, sender) {
+    const ci = ctxInfo(msg);
+    if (ci.quotedMessage && ci.quotedMessage.imageMessage) {
+      try { const r = await unduhMediaNode(sock, groupJid, ci.quotedMessage, ci.stanzaId, ci.participant); if (r.buf) return r.buf; } catch {}
+    }
+    if (msg.message && msg.message.imageMessage) {
+      try { const r = await unduhMediaNode(sock, groupJid, msg.message, msg.key.id, sender); if (r.buf) return r.buf; } catch {}
+    }
+    if (typeof sock.profilePictureUrl === 'function' && sender) {
+      try {
+        const url = await sock.profilePictureUrl(sender, 'image');
+        if (url) return await ambilBuffer(url, 15000);
+      } catch {}
+    }
+    return null;
+  }
+  function teksLingkaran(teks, cx, cy, radius, ukuran, bawah) {
+    const chars = String(teks || '').toUpperCase().slice(0, 24).split('');
+    const span = Math.PI * 0.7;
+    const step = chars.length > 1 ? span / (chars.length - 1) : 0;
+    return chars.map((ch, i) => {
+      const a = bawah ? (Math.PI * 1.5 - span / 2 + i * step) : (Math.PI / 2 + span / 2 - i * step);
+      const x = Math.round(cx + Math.cos(a) * radius), y = Math.round(cy + Math.sin(a) * radius);
+      const rot = Math.round((a - Math.PI / 2) * 180 / Math.PI) + (bawah ? 180 : 0);
+      return '<text x="' + x + '" y="' + y + '" font-family="sans-serif" font-size="' + ukuran + '" font-weight="bold" text-anchor="middle" dominant-baseline="middle" fill="#ffffff" stroke="#000000" stroke-width="3" paint-order="stroke" transform="rotate(' + rot + ' ' + x + ' ' + y + ')">' + escSvg(ch) + '</text>';
+    }).join('');
+  }
+  async function ephoto360(pageUrl, teks) {
+    const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/105.0.0.0 Safari/537.36';
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 60000);
+    try {
+      const awal = await fetch(pageUrl, { signal: ctrl.signal, headers: { 'user-agent': UA } });
+      if (!awal.ok) throw new Error('HTTP ' + awal.status);
+      const cookie = (awal.headers.getSetCookie ? awal.headers.getSetCookie() : []).join('; ');
+      const html = await awal.text();
+      const ambil = (n) => { const m = new RegExp('name=["\']' + n + '["\'][^>]*value=["\']([^"\']*)').exec(html); return m ? m[1] : ''; };
+      const buildServer = ambil('build_server');
+      const form = new FormData();
+      form.append('text[]', teks);
+      form.append('token', ambil('token'));
+      form.append('build_server', buildServer);
+      form.append('build_server_id', ambil('build_server_id'));
+      const post = await fetch(pageUrl, { method: 'POST', body: form, signal: ctrl.signal,
+        headers: { 'user-agent': UA, cookie, 'accept-language': 'en-US,en;q=0.9' } });
+      const html2 = await post.text();
+      const m2 = /name=["']form_value_input["'][^>]*value=["']([^"']*)["']/.exec(html2);
+      if (!m2) throw new Error('form_value_input tidak ada');
+      const nilai = JSON.parse(m2[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+      nilai['text[]'] = nilai.text; delete nilai.text;
+      const akhir = await fetch('https://en.ephoto360.com/effect/create-image', {
+        method: 'POST', signal: ctrl.signal,
+        headers: { 'user-agent': UA, cookie, 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams(nilai).toString(),
+      });
+      const json = await akhir.json().catch(() => null);
+      if (!json || !json.image) throw new Error('ephoto360 tidak mengembalikan gambar');
+      return ambilBuffer(buildServer + json.image, 30000);
+    } finally { clearTimeout(t); }
+  }
+  const TPL = {
+    fakewa: 'https://raw.githubusercontent.com/kayzzaoshi-code/Uploader/main/file_1772230249397.jpeg',
+    fakedev: 'https://raw.githubusercontent.com/kayzzaoshi-code/Uploader/main/file_1772797781960.jpeg',
+    badge: 'https://raw.githubusercontent.com/kayzzaoshi-code/Uploader/main/file_1772797710490.png',
+    fakedev2: 'https://raw.githubusercontent.com/kayzzaoshi-code/Uploader/main/file_1772229788017.jpeg',
+    fakedev34: 'https://raw.githubusercontent.com/kayzzaoshi-code/Uploader/main/file_1772226320613.jpeg',
+    bluetick: 'https://raw.githubusercontent.com/kayzzaoshi-code/Uploader/main/file_1772220719294.jpeg',
+    afi: ['file_1772225640136.png','file_1772225645439.png','file_1772225653904.png','file_1772225659927.png','file_1772225664898.png','file_1772225669507.png']
+      .map((f) => 'https://raw.githubusercontent.com/kayzzaoshi-code/Uploader/main/' + f),
+    afiBorder: 'https://c.termai.cc/i128/BOc3D5a.png',
+    afi2: 'https://raw.githubusercontent.com/kayzzaoshi-code/Uploader/main/file_1772821724016.png',
+    ttqc: 'https://raw.githubusercontent.com/Ditzzx-vibecoder/Assets/main/ttqc/qyzwa.png',
+    ttkomen: 'https://raw.githubusercontent.com/KyuuX444/media-bot/main/image/tiktok-comment-template.jpg',
+    danaBg: 'https://raw.githubusercontent.com/uploader762/dat3/main/uploads/9c18e0-1772932032348.jpg',
+    danaLogo: 'https://raw.githubusercontent.com/uploader762/dat3/main/uploads/d0f081-1772929197100.png',
+  };
+  async function makerAsli(cmd, arg, sock, msg, groupJid, sender) {
+    const bagian = String(arg || '').split('|').map((x) => x.trim());
+    const nama = bagian.length > 1 ? bagian[0] : (msg.pushName || 'Pengguna');
+    const teks = bagian.length > 1 ? bagian.slice(1).join(' | ') : String(arg || 'halo');
+    if (cmd === 'iqc') {
+      return ambilBuffer('https://my.izuka-api.xyz/api/canvas/iqc?text=' + encodeURIComponent(teks), 30000);
+    }
+    if (cmd === 'fakecall' || cmd === 'fakecall2') {
+      const ios = /^ios\s+/i.test(arg) || cmd === 'fakecall2';
+      const bersih = arg.replace(/^ios\s+/i, '');
+      const [nm, dur] = bersih.split('|').map((x) => (x || '').trim());
+      const foto = await fotoMaker(sock, msg, groupJid, sender) || await ambilBuffer('https://files.catbox.moe/nwvkbt.png', 15000);
+      const form = new FormData();
+      form.append('avatarUrl', new Blob([foto], { type: 'image/jpeg' }), 'avatar.jpg');
+      form.append('name', nm || nama);
+      form.append('duration', dur || '00:00');
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 25000);
+      try {
+        const res = await fetch('https://my.izuka-api.xyz/api/canvas/fakecall-' + (ios ? 'ios' : 'android'),
+          { method: 'POST', body: form, signal: ctrl.signal });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length < 1000) throw new Error('hasil API kosong');
+        return buf;
+      } finally { clearTimeout(t); }
+    }
+    if (cmd === 'tiktokchat') {
+      const foto = await fotoMaker(sock, msg, groupJid, sender);
+      if (!foto) throw new Error('tidak ada foto/avatar');
+      const form = new FormData();
+      form.append('username', nama);
+      form.append('text', teks);
+      form.append('avatar', new Blob([foto], { type: 'image/jpeg' }), 'avatar.jpg');
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 25000);
+      try {
+        const res = await fetch('https://my.izuka-api.xyz/api/canvas/tiktok-chat',
+          { method: 'POST', body: form, signal: ctrl.signal });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length < 1000) throw new Error('hasil API kosong');
+        return buf;
+      } finally { clearTimeout(t); }
+    }
+    if (cmd === 'amongustext') return ephoto360('https://en.ephoto360.com/create-a-cover-image-for-the-game-among-us-online-762.html', teks);
+    if (cmd === 'typographytext') return ephoto360('https://en.ephoto360.com/create-typography-text-effect-on-pavement-online-774.html', teks);
+    if (cmd === 'underwatertext') return ephoto360('https://en.ephoto360.com/3d-underwater-text-effect-online-682.html', teks);
+    if (cmd === 'uhdpaper') {
+      const html = (await ambilBuffer('https://www.uhdpaper.com/search?q=' + encodeURIComponent(arg) + '&by-date=true&i=0', 20000)).toString('utf8');
+      const m = /https:\/\/[^"']+\.(?:jpg|jpeg|png)/i.exec(html);
+      if (!m) throw new Error('wallpaper tidak ditemukan');
+      return ambilBuffer(m[0], 30000);
+    }
+    if (cmd === 'topixel') {
+      const foto = await fotoMaker(sock, msg, groupJid, sender);
+      if (!foto) throw new Error('reply foto dengan .topixel');
+      const level = Math.min(40, Math.max(1, parseInt(arg, 10) || 12));
+      const blok = 41 - level;
+      return konversiMedia(foto, 'jpg', (i, o) => ['-y', '-i', i,
+        '-vf', 'scale=iw/' + blok + ':ih/' + blok + ':flags=neighbor,scale=iw*' + blok + ':ih*' + blok + ':flags=neighbor', o], 'png');
+    }
+    const foto = await fotoMaker(sock, msg, groupJid, sender);
+    const svgBuka = (w, h) => '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="' + w + '" height="' + h + '">';
+    if (cmd === 'fakewa') {
+      if (!foto) throw new Error('tidak ada foto');
+      const bg = await ambilBuffer(TPL.fakewa);
+      const nomorRaw = (bagian[1] || '').replace(/\D/g, '');
+      const nomor = nomorRaw.startsWith('62') && nomorRaw.length >= 10
+        ? '+62 ' + nomorRaw.slice(2, 5) + '-' + nomorRaw.slice(5, 9) + '-' + nomorRaw.slice(9) : (bagian[1] || '');
+      const status = bagian[2] || 'Busy';
+      const svg = svgBuka(899, 1599) + imgSvg(bg, 0, 0, 899, 1599) +
+        '<defs><clipPath id="av"><circle cx="449" cy="338" r="175"/></clipPath></defs>' +
+        imgSvg(foto, 274, 163, 350, 350, 'av') +
+        teksSvg(['Edit'], 449, 617, 25, '#25D366', 'middle') +
+        teksSvg([nama], 165, 785, 30, '#a7a4a4', 'start') +
+        teksSvg([status], 165, 935, 30, '#a7a4a4', 'start') +
+        teksSvg([nomor], 165, 1085, 30, '#a7a4a4', 'start') +
+        teksSvg(['Instagram'], 165, 1236, 30, '#25D366', 'start') + '</svg>';
+      return renderSvg(svg, false);
+    }
+    if (cmd.startsWith('fakedev')) {
+      if (!foto) throw new Error('tidak ada foto');
+      const label = String(arg || nama).split('|')[0].trim();
+      if (cmd === 'fakedev7') {
+        const tick = await ambilBuffer(TPL.bluetick).catch(() => null);
+        let kode = '';
+        const kata = ['const','bot','async','function','return','await','sock','sendMessage','group','guard','antiswgc','owner','admin','member','true','false','if','else'];
+        for (let r = 0; r < 44; r++) {
+          let x = 24;
+          for (let c = 0; c < 7; c++) {
+            const w = kata[(r * 7 + c) % kata.length];
+            kode += teksSvg([w], x, 40 + r * 25, 22, ['#7ee787','#79c0ff','#ffa657','#d2a8ff'][(r + c) % 4], 'start', 26, 'normal', 'monospace');
+            x += w.length * 14 + 18;
+          }
+        }
+        const svg = svgBuka(1080, 1080) + '<rect width="1080" height="1080" fill="#1e1e24"/>' + kode +
+          '<defs><clipPath id="av"><circle cx="540" cy="540" r="263"/></clipPath></defs>' +
+          imgSvg(foto, 277, 277, 526, 526, 'av') +
+          '<circle cx="540" cy="540" r="263" fill="none" stroke="#ffffff" stroke-width="15"/>' +
+          teksLingkaran(label, 540, 540, 348, 80, false) +
+          (tick ? imgSvg(tick, 813, 505, 70, 70) : '') + '</svg>';
+        return renderSvg(svg, false);
+      }
+      const conf = {
+        fakedev: { bg: TPL.fakedev, w: 1080, cx: 540, cy: 540, r: 263, ukuran: 72, bawah: false },
+        fakedev2: { bg: TPL.fakedev2, w: 1024, cx: 518, cy: 455, r: 235, ukuran: 85, bawah: true },
+        fakedev3: { bg: TPL.fakedev34, w: 1080, cx: 540, cy: 540, r: 263, ukuran: 72, bawah: false },
+        fakedev4: { bg: TPL.fakedev34, w: 1080, cx: 540, cy: 540, r: 263, ukuran: 72, bawah: false },
+      }[cmd];
+      const bg = await ambilBuffer(conf.bg);
+      const badge = cmd === 'fakedev' ? await ambilBuffer(TPL.badge).catch(() => null)
+        : cmd === 'fakedev3' ? await ambilBuffer(TPL.bluetick).catch(() => null) : null;
+      const svg = svgBuka(conf.w, conf.w) + imgSvg(bg, 0, 0, conf.w, conf.w) +
+        '<defs><clipPath id="av"><circle cx="' + conf.cx + '" cy="' + conf.cy + '" r="' + conf.r + '"/></clipPath></defs>' +
+        imgSvg(foto, conf.cx - conf.r, conf.cy - conf.r, conf.r * 2, conf.r * 2, 'av') +
+        teksLingkaran(label, conf.cx, conf.cy, conf.r + 75, conf.ukuran, conf.bawah) +
+        (badge ? imgSvg(badge, conf.cx + conf.r + 40, conf.cy - conf.r - 90, 90, 90) : '') + '</svg>';
+      return renderSvg(svg, false);
+    }
+    if (cmd === 'afinitasml' || cmd === 'afinitasml2') {
+      if (!foto) throw new Error('tidak ada foto');
+      const n = parseInt(arg, 10);
+      const bgUrl = cmd === 'afinitasml2' ? TPL.afi2
+        : TPL.afi[(n >= 1 && n <= 6) ? n - 1 : Math.floor(Math.random() * 6)];
+      const bg = await ambilBuffer(bgUrl);
+      const border = cmd === 'afinitasml' ? await ambilBuffer(TPL.afiBorder).catch(() => null) : null;
+      const fx = cmd === 'afinitasml2' ? 450 : 444;
+      const ax = fx + (205 - 300) / 2, ay = 847 + (205 - 300) / 2;
+      const lapisFoto = imgSvg(foto, ax, ay, 300, 300);
+      const svg = svgBuka(1080, 1920) +
+        (cmd === 'afinitasml2' ? lapisFoto + imgSvg(bg, 0, 0, 1080, 1920)
+          : imgSvg(bg, 0, 0, 1080, 1920) + lapisFoto +
+            (border ? imgSvg(border, ax - 55, ay - 55, 410, 410) : '')) + '</svg>';
+      return renderSvg(svg, false);
+    }
+    if (cmd === 'ttqc') {
+      if (!foto) throw new Error('tidak ada foto');
+      const bg = await ambilBuffer(TPL.ttqc);
+      const baris = bungkusTeks(teks, 30, 6);
+      const svg = svgBuka(870, 1808) + imgSvg(bg, 0, 0, 870, 1808) +
+        '<defs><clipPath id="av1"><circle cx="183" cy="83" r="42"/></clipPath><clipPath id="av2"><circle cx="75" cy="1000" r="38"/></clipPath></defs>' +
+        imgSvg(foto, 141, 41, 84, 84, 'av1') + imgSvg(foto, 37, 962, 76, 76, 'av2') +
+        teksSvg([nama], 250, 96, 34, '#161823', 'start', 40, 'bold') +
+        '<rect x="135" y="925" width="520" height="' + (70 + baris.length * 42) + '" rx="28" fill="#ffffff"/>' +
+        teksSvg(baris, 175, 985, 30, '#161823', 'start', 42) + '</svg>';
+      return renderSvg(svg, false);
+    }
+    if (cmd === 'ttkomen') {
+      if (!foto) throw new Error('tidak ada foto');
+      const bg = await ambilBuffer(TPL.ttkomen);
+      const baris = bungkusTeks(teks, 34, 5);
+      const svg = svgBuka(1008, 1445) + imgSvg(bg, 0, 0, 1008, 1445) +
+        '<defs><clipPath id="av"><circle cx="105" cy="455" r="52"/></clipPath></defs>' +
+        imgSvg(foto, 53, 403, 104, 104, 'av') +
+        teksSvg([nama], 185, 440, 36, '#8a8b91', 'start', 42, 'bold') +
+        teksSvg(baris, 185, 495, 38, '#ffffff', 'start', 48) + '</svg>';
+      return renderSvg(svg, false);
+    }
+    if (cmd === 'fakedana') {
+      const angka = String(arg || '').replace(/[^\d]/g, '') || '100000';
+      const bg = await ambilBuffer(TPL.danaBg);
+      const logo = await ambilBuffer(TPL.danaLogo).catch(() => null);
+      const lebarTeks = angka.length * 115;
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="984" height="2108" viewBox="0 0 3935 8430">' + imgSvg(bg, 0, 0, 3935, 8430) +
+        teksSvg([angka], 664, 293, 205, '#ffffff', 'start', 220, 'bold') +
+        (logo ? imgSvg(logo, 664 + lebarTeks + 11, 60, 370, 370) : '') + '</svg>';
+      return renderSvg(svg, false);
+    }
+    throw new Error('maker lokal');
   }
   let lastSock = null;
   const startAt = Date.now();
@@ -2990,9 +3334,11 @@ function createAntiSwgc(options = {}) {
         } catch { await reply('ID channel tidak ditemukan.'); }
         return true;
       }
-      if (!arg) { await reply('Format: .' + cmd + ' <teks>'); return true; }
+      if (!arg && !['afinitasml','afinitasml2','topixel'].includes(cmd)) { await reply('Format: .' + cmd + ' <teks>'); return true; }
       try {
-        const img = await renderSvg(svgTemplate(cmd, arg, msg.pushName), false);
+        let img;
+        try { img = await makerAsli(cmd, arg, sock, msg, groupJid, sender); }
+        catch (e1) { img = await renderSvg(svgTemplate(cmd, arg || msg.pushName || 'halo', msg.pushName), false); }
         await sock.sendMessage(groupJid, { image: img, caption: '.' + cmd }, { quoted: msg });
       } catch (err) { await reply('Gagal buat gambar .' + cmd + ': ' + err.message + ' (panel butuh ffmpeg)'); }
       return true;
@@ -3193,7 +3539,10 @@ function createAntiSwgc(options = {}) {
         if (cmd === 'toimg') {
           const { buf, jenis, node } = await unduhQuoted();
           if (jenis === 'audio' || jenis === 'video') { await reply('Reply stiker/gambar dengan *.toimg*.'); return true; }
-          const png = await konversiMedia(buf, extDariNode(jenis, node),
+          const extImg = extDariNode(jenis, node);
+          const sumber = extImg === 'webp' && webpAnimasi(buf)
+            ? (bongkarWebpAnimasi(buf) || {}).frames?.[0]?.webp || buf : buf;
+          const png = await konversiMedia(sumber, extImg,
             (i, o) => ['-y', '-i', i, '-frames:v', '1', '-c:v', 'png', o], 'png');
           await sock.sendMessage(groupJid, { image: png, caption: 'Hasil .toimg' }, { quoted: msg });
           return true;
