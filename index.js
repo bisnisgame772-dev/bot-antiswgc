@@ -138,35 +138,58 @@ async function perintahUpdate(sock, msg) {
     return;
   }
   if (!updateUrl) {
-    await sock.sendMessage(
-      jid,
-      {
-        text:
-          'Link update belum diisi.\n' +
-          'Isi updateUrl di config.js dengan link file antiswgc.cjs terbaru, ' +
-          'atau upload file barunya manual ke panel — bot langsung memuat ulang tanpa restart.',
-      },
-      { quoted: msg }
-    );
+    await sock.sendMessage(jid, { text: 'Link update belum diisi di config.js.' }, { quoted: msg });
     return;
   }
   try {
     await sock.sendMessage(jid, { text: '⏳ Mengambil update...' }, { quoted: msg });
-    const res = await fetch(updateUrl + (updateUrl.includes('?') ? '&' : '?') + 't=' + Date.now()); // anti cache
-    if (!res.ok) throw new Error(`server menjawab ${res.status}`);
-    const kode = await res.text();
-    if (!kode.includes('createAntiSwgc') || kode.length < 1000) {
-      throw new Error('file update tidak dikenali, dibatalkan');
+    const ambil = async (url) => {
+      const res = await fetch(url + (url.includes('?') ? '&' : '?') + 't=' + Date.now());
+      if (!res.ok) throw new Error(`server menjawab ${res.status}`);
+      return res.text();
+    };
+    // 1) File fitur: hot-reload, tanpa restart
+    const kodeFitur = await ambil(updateUrl);
+    if (!kodeFitur.includes('createAntiSwgc') || kodeFitur.length < 1000) {
+      throw new Error('file fitur tidak dikenali, dibatalkan');
     }
-    new vm.Script(kode); // cek sintaks dulu, jangan sampai bot rusak
+    new vm.Script(kodeFitur);
     fs.copyFileSync(ANTISWGC_FILE, ANTISWGC_FILE + '.bak');
-    fs.writeFileSync(ANTISWGC_FILE, kode);
-    // fs.watchFile di atas akan memuat ulang fiturnya otomatis
-    await sock.sendMessage(
-      jid,
-      { text: '✅ Update terpasang. Fitur antiswgc dimuat ulang tanpa restart bot.' },
-      { quoted: msg }
-    );
+    fs.writeFileSync(ANTISWGC_FILE, kodeFitur);
+
+    // 2) File utama index.js: ikut diambil dari repo yang sama.
+    // Kalau berubah, bot restart sendiri biar kepakai.
+    let indexBerubah = false;
+    try {
+      const urlIndex = updateUrl.replace(/antiswgc\.cjs$/, 'index.js');
+      if (urlIndex !== updateUrl) {
+        const kodeIndex = await ambil(urlIndex);
+        const indexPath = path.join(__dirname, 'index.js');
+        const sekarang = fs.readFileSync(indexPath, 'utf8');
+        if (kodeIndex.includes('startBot') && kodeIndex !== sekarang) {
+          fs.copyFileSync(indexPath, indexPath + '.bak');
+          fs.writeFileSync(indexPath, kodeIndex);
+          indexBerubah = true;
+        }
+      }
+    } catch (e) {
+      console.error('Update index.js dilewati:', e.message);
+    }
+
+    if (indexBerubah) {
+      await sock.sendMessage(
+        jid,
+        { text: '✅ Update terpasang. File utama ikut berubah, bot restart sendiri sekarang...' },
+        { quoted: msg }
+      );
+      setTimeout(() => process.exit(0), 1500); // panel menjalankan ulang bot
+    } else {
+      await sock.sendMessage(
+        jid,
+        { text: '✅ Update terpasang. Fitur dimuat ulang tanpa restart bot.' },
+        { quoted: msg }
+      );
+    }
   } catch (e) {
     await sock.sendMessage(jid, { text: `❌ Update gagal: ${e.message}` }, { quoted: msg });
   }
