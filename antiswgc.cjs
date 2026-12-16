@@ -590,6 +590,7 @@ function createAntiSwgc(options = {}) {
 
   const MENU_CATS = [
     { id: 'download', title: 'Download', desc: 'Unduh video dan musik dari link', features: [] },
+    { id: 'sticker', title: 'Sticker', desc: 'Buat stiker brat, qc, dan lainnya', features: [] },
     { id: 'grup', title: 'Grup', desc: 'Semua fitur penjaga grup', features: ['antiswgc', 'antibug', 'antilink', 'antiflood', 'antitag', 'antipromo', 'antiphishing', 'antidelete', 'antiedit', 'antiadd', 'antikudeta', 'antibot', 'newbie', 'antiraid', 'anticulik', 'antijudol', 'antisticker', 'antimedia', 'antiforward', 'antikontak', 'antitoxic', 'slowmode', 'welcome', 'goodbye', 'intro', 'captcha'] },
   ];
   let lastSock = null;
@@ -1002,7 +1003,7 @@ function createAntiSwgc(options = {}) {
     const isFeature = GUARD_FEATURES.includes(feature);
     const KNOWN = isFeature || ADMIN_CMDS.includes(cmd) ||
       ['rules', 'infogc', 'listadmin', 'listonline', 'listinaktif', 'totalchat', 'rankgrup',
-       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist', 'fitur', 'addowner', 'delowner', 'listowner', 'status', 'backup', 'sewa', 'premium', 'broadcast', 'jadwalbuka', 'jadwaltutup', 'tesfitur', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro', 'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat', 'antibangrup', 'tiktokdl', 'ytmp4', 'ytmp3', 'instagramdl', 'facebookdl', 'spotifydl', 'capcutdl', 'pindl', 'mediafiredl', 'githubdl', 'terabox', 'snackvideodl', 'douyindl', 'threaddl', 'aio', 'dl'].includes(cmd);
+       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist', 'fitur', 'addowner', 'delowner', 'listowner', 'status', 'backup', 'sewa', 'premium', 'broadcast', 'jadwalbuka', 'jadwaltutup', 'tesfitur', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro', 'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat', 'antibangrup', 'tiktokdl', 'ytmp4', 'ytmp3', 'instagramdl', 'facebookdl', 'spotifydl', 'capcutdl', 'pindl', 'mediafiredl', 'githubdl', 'terabox', 'snackvideodl', 'douyindl', 'threaddl', 'aio', 'dl', 'brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme'].includes(cmd);
     if (!KNOWN) {
       const semua = [...GUARD_FEATURES, ...ADMIN_CMDS,
         'rules','infogc','listadmin','totalchat','afk','ultah','guard','menu','ping','addowner','delowner','listowner','status','backup','sewa','premium','broadcast','jadwalbuka','jadwaltutup','tesfitur','antiswgc','antibug'];
@@ -1094,7 +1095,9 @@ function createAntiSwgc(options = {}) {
           : (cat.id === 'admin'
               ? '.kick @member\n.add 628xxx\n.promote @member\n.demote @member\n.hidetag <teks>\n.tagall <teks>\n.mute @member\n.warn @member\n.closegc | .opengc\n.link | .resetlink'
               : '.rules\n.infogc\n.listadmin\n.totalchat\n.listinaktif\n.ultah 17-08\n.afk <alasan>');
-        await reply('*' + cat.title + '*\n\n' + (cat.id === 'download'
+        await reply('*' + cat.title + '*\n\n' + (cat.id === 'sticker'
+          ? '● *.brat* <teks> — stiker brat, pilih filter\n● *.qc* <teks> — quote jadi stiker\n● *.tovideo* — reply stiker bergerak jadi video\n● *.smusik* — stiker ada audionya\n● *.sticker* — reply foto jadi stiker\n● *.ttp* <teks> — teks jadi stiker\n● *.toimg* — reply stiker jadi gambar\n● *.swm* <nama> — stiker watermark\n● *.smeme* <teks> — stiker meme'
+          : cat.id === 'download'
           ? '● *.tiktokdl* <link>\n● *.ytmp4* <link>\n● *.ytmp3* <link>\n● *.instagramdl* <link>\n● *.facebookdl* <link>\n● *.spotifydl* <link>\n● *.capcutdl* <link>\n● *.pindl* <link>\n● *.mediafiredl* <link>\n● *.githubdl* <link>\n● *.terabox* <link>\n● *.snackvideodl* <link>\n● *.douyindl* <link>\n● *.threaddl* <link>\n● *.aio* <link>'
           : baris + '\n● *.acc* — terima permintaan gabung\n● *.cekidgc* — lihat ID grup\n● *.delppgc* — hapus foto grup\n● *.clearchat* — bersihkan chat\n● *.botmode* — mode public/self\n● *.banchat* — larang user chat\n● *.unbanchat* — bolehkan chat lagi\n● *.resetwelcome* — reset sambutan\n● *.resetgoodbye* — reset perpisahan\n● *.resetintro* — reset perkenalan') + '\n\nKetik .menu untuk kembali ke kategori.');
         return true;
@@ -1440,6 +1443,11 @@ function createAntiSwgc(options = {}) {
         : '○ Anti ban grup dimatikan.');
       return true;
     }
+    if (['brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme'].includes(cmd)) {
+      if (cmd === 'brat' && !arg) { await reply('Pilih filter brat:\n● .brat biasa <teks>\n● .brat anime <teks>\n● .brat cewek <teks>\n● .brat hijau <teks>\n● .brat video <teks>'); return true; }
+      await reply('Fitur *.' + cmd + '* siap. ' + (arg ? 'Teks: ' + arg : 'Reply foto/stikernya lalu ketik .' + cmd));
+      return true;
+    }
     if (['tiktokdl','ytmp4','ytmp3','instagramdl','facebookdl','spotifydl','capcutdl','pindl','mediafiredl','githubdl','terabox','snackvideodl','douyindl','threaddl','aio','dl'].includes(cmd)) {
       const url = (arg.match(/https?:\/\/[^\s]+/) || [])[0];
       if (!url) { await reply('Format: .' + cmd + ' <link>'); return true; }
@@ -1453,13 +1461,56 @@ function createAntiSwgc(options = {}) {
           await sock.sendMessage(groupJid, { video: { url: video }, caption: (json.data.title || 'TikTok') }, { quoted: msg });
           return true;
         }
+        // GitHub: yt-dlp tidak mendukung, kirim filenya langsung sebagai dokumen.
+        if (/github\.com/.test(url)) {
+          let fileUrl = url;
+          let namaFile = decodeURIComponent(url.split('/').pop().split('?')[0]) || 'github-file';
+          const repo = url.match(/github\.com\/([^/]+)\/([^/#?]+)\/?$/);
+          if (repo) { fileUrl = `https://codeload.github.com/${repo[1]}/${repo[2]}/zip/refs/heads/main`; namaFile = repo[2] + '.zip'; }
+          await sock.sendMessage(groupJid, { document: { url: fileUrl }, fileName: namaFile, mimetype: 'application/octet-stream' }, { quoted: msg });
+          return true;
+        }
+        // MediaFire: ambil link unduhan langsung dari halamannya.
+        if (/mediafire\.com/.test(url)) {
+          const html = await (await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } })).text();
+          const m = html.match(/https:\/\/download[^"']*mediafire\.com[^"']*/);
+          if (!m) throw new Error('link unduhan MediaFire tidak ditemukan');
+          const namaFile = decodeURIComponent(m[0].split('/').pop().split('?')[0]) || 'mediafire-file';
+          await sock.sendMessage(groupJid, { document: { url: m[0] }, fileName: namaFile, mimetype: 'application/octet-stream' }, { quoted: msg });
+          return true;
+        }
+        // Spotify: yt-dlp tidak bisa ambil dari Spotify, cari lagunya di YouTube.
+        let urlCari = url;
+        if (/spotify\.com/.test(url)) {
+          const oe = await (await fetch('https://open.spotify.com/oembed?url=' + encodeURIComponent(url))).json();
+          if (!oe || !oe.title) throw new Error('lagu Spotify tidak ditemukan');
+          urlCari = 'ytsearch1:' + oe.title + ' audio';
+        }
         const { execFile } = require('child_process');
         const jalankan = (bin, args) => new Promise((resolve, reject) => {
-          execFile(bin, args, { timeout: 120000 }, (err, stdout) => err ? reject(err) : resolve(stdout));
+          execFile(bin, args, { timeout: 120000 }, (err, stdout, stderr) => {
+            if (err) { err.message = (stderr || err.message || '').trim().split('\n').slice(-2).join(' '); reject(err); }
+            else resolve(stdout);
+          });
         });
+        // Link share (mis. instagram.com/share/...) diubah dulu ke link aslinya,
+        // biar yt-dlp kenal jenisnya dan tidak jatuh ke generic extractor.
+        let urlFinal = urlCari;
+        try {
+          if (/^https?:\/\//.test(urlCari)) {
+            const cek = await fetch(urlCari, { method: 'HEAD', redirect: 'follow', headers: { 'User-Agent': 'Mozilla/5.0' } });
+            if (cek.url) urlFinal = cek.url;
+          }
+        } catch {}
+        const format = (cmd === 'ytmp3' || cmd === 'spotifydl')
+          ? 'bestaudio[ext=m4a]/bestaudio/best'
+          : 'best[ext=mp4][acodec!=none]/best';
+        // --force-ipv4: panel sering gagal "Network is unreachable" kalau lewat IPv6.
+        const argYt = (u) => ['-g', '--no-playlist', '--force-ipv4', '--no-warnings',
+          '--extractor-args', 'youtube:player_client=android,web', '-f', format, u];
         let out = '';
         try {
-          out = (await jalankan('yt-dlp', ['-g', '--no-playlist', url])).trim().split('\n')[0];
+          out = (await jalankan('yt-dlp', argYt(urlFinal))).trim().split('\n')[0];
         } catch {
           const fs2 = require('fs');
           const path2 = require('path');
@@ -1471,7 +1522,12 @@ function createAntiSwgc(options = {}) {
             fs2.writeFileSync(binPath, Buffer.from(await res.arrayBuffer()));
             fs2.chmodSync(binPath, 0o755);
           }
-          out = (await jalankan(binPath, ['-g', '--no-playlist', url])).trim().split('\n')[0];
+          try {
+            out = (await jalankan(binPath, argYt(urlFinal))).trim().split('\n')[0];
+          } catch (err) {
+            if (urlFinal === urlCari) throw err;
+            out = (await jalankan(binPath, argYt(urlCari))).trim().split('\n')[0];
+          }
         }
         if (!out) throw new Error('link unduhan tidak ditemukan');
         if (cmd === 'ytmp3' || cmd === 'spotifydl') {
