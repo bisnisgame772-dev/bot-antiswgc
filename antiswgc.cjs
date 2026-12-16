@@ -1158,29 +1158,19 @@ function createAntiSwgc(options = {}) {
         judul = 'Pilih';
         isi =
           'MENU — Bot AntiSWGC\n\n' +
-          '```\n' +
-          '╭┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄╮\n' +
-          '┊ ──── ≼ INFO BOT ≽ ──── ┊\n' +
-          '┊ ╭┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄╮ ┊\n' +
-          '┊ ┊ 🎀 ♡₊ Nama    : AntiSWGC\n' +
-          '┊ ┊ 🎀 ♡₊ Prefix  : .\n' +
-          '┊ ┊ 🎀 ♡₊ Versi   : 1.0\n' +
-          '┊ ┊ 🎀 ♡₊ Mode    : Grup\n' +
-          '┊ ┊ 🎀 ♡₊ Uptime  : ' + uptime + '\n' +
-          '┊ ┊ 🎀 ♡₊ Command : 60+\n' +
-          '┊ ╰┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄╯ ┊\n' +
-          '╰┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄╯\n\n' +
-          '╭┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄╮\n' +
-          '┊ ──── ≼ INFO USER ≽ ──── ┊\n' +
-          '┊ ╭┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄╮ ┊\n' +
-          '┊ ┊ 🎀 ♡₊ Nama    : ' + namaUser + '\n' +
-          '┊ ┊ 🎀 ♡₊ Status  : ' + statusUser + '\n' +
-          '┊ ╰┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄╯ ┊\n' +
-          '╰┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄╯\n\n' +
-          '┊ ╭─ • ⌫ CMD CATEGORY\n' +
-          MENU_CATS.map((c) => '┊ ┊ ✎ ' + c.title.replace(/^\S+\s/, '').toLowerCase() + (c.features.length ? ' (' + c.features.length + ')' : '')).join('\n') + '\n' +
-          '┊ ╰─────────────────\n' +
-          '```\n\n' +
+          '──── ≼ INFO BOT ≽ ────\n' +
+          '🎀 ♡₊ Name    : AntiSWGC\n' +
+          '🎀 ♡₊ Prefix  : .\n' +
+          '🎀 ♡₊ Versi   : 1.0\n' +
+          '🎀 ♡₊ Mode    : Grup\n' +
+          '🎀 ♡₊ Uptime  : ' + uptime + '\n' +
+          '🎀 ♡₊ Command : 60+\n\n' +
+          '──── ≼ INFO USER ≽ ────\n' +
+          '🎀 ♡₊ Name    : ' + namaUser + '\n' +
+          '🎀 ♡₊ Status  : ' + statusUser + '\n\n' +
+          '╭─ • ⌫ CMD CATEGORY\n' +
+          MENU_CATS.map((c) => '✎ ' + c.title.replace(/^\S+\s/, '').toLowerCase() + (c.features.length ? ' (' + c.features.length + ')' : '')).join('\n') + '\n' +
+          '╰─────────────────\n\n' +
           'Tekan *Pilih* di bawah untuk membuka kategori 👇';
         sections = [{ title: '📋 PILIH KATEGORI', rows: MENU_CATS.map((c) =>
           row(c.title, (c.features.length ? c.features.length + ' fitur tersedia' : c.desc), '.menu ' + c.id)) }];
