@@ -1041,7 +1041,7 @@ function createAntiSwgc(options = {}) {
           if (cek && cek.isAdmin) statusUser = 'Admin Grup';
         }
         judul = '☰ Menu';
-        const jam = new Date().getHours();
+        const jam = Number(new Date().toLocaleString('en-US', { timeZone: 'Asia/Jakarta', hour: 'numeric', hour12: false }));
         const sapa = jam < 11 ? 'Selamat Pagi ☀️' : jam < 15 ? 'Selamat Siang ☀️' : jam < 19 ? 'Selamat Sore 🌤️' : 'Selamat Malam 🌙';
         judul = 'Pilih';
         isi =
