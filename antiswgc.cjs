@@ -1045,22 +1045,29 @@ function createAntiSwgc(options = {}) {
         const sapa = jam < 11 ? 'Selamat Pagi ☀️' : jam < 15 ? 'Selamat Siang ☀️' : jam < 19 ? 'Selamat Sore 🌤️' : 'Selamat Malam 🌙';
         judul = 'Pilih';
         isi =
-          sapa + ', ' + namaUser + '!\n' +
-          'Aku *Bot AntiSWGC*, siap menjaga grup kamu 🛡️\n\n' +
-          '╭─「 🤖 *INFO BOT* 」\n' +
-          '│ ◦ Nama    : Bot AntiSWGC\n' +
-          '│ ◦ Versi   : 1.0\n' +
-          '│ ◦ Mode    : Khusus Grup\n' +
-          '│ ◦ Prefix  : [ . ]\n' +
-          '│ ◦ Uptime  : ' + uptime + '\n' +
-          '│ ◦ Fitur   : 60+ command\n' +
-          '╰─────────────────\n\n' +
-          '╭─「 👤 *INFO PENGGUNA* 」\n' +
-          '│ ◦ Nama    : ' + namaUser + '\n' +
-          '│ ◦ Status  : ' + statusUser + '\n' +
-          '╰─────────────────\n\n' +
-          'Tekan *Pilih* di bawah untuk\n' +
-          'membuka kategori fitur 👇';
+          'MENU — Bot AntiSWGC\n\n' +
+          '╭┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄╮\n' +
+          '┊  ──── ≼ INFO BOT ≽ ────  ┊\n' +
+          '┊ ╭┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄╮ ┊\n' +
+          '┊ ┊ 🎀 ♡₊ Nama    : Bot AntiSWGC\n' +
+          '┊ ┊ 🎀 ♡₊ Prefix  : .\n' +
+          '┊ ┊ 🎀 ♡₊ Versi   : 1.0\n' +
+          '┊ ┊ 🎀 ♡₊ Mode    : Khusus Grup\n' +
+          '┊ ┊ 🎀 ♡₊ Uptime  : ' + uptime + '\n' +
+          '┊ ┊ 🎀 ♡₊ Command : 60+\n' +
+          '┊ ╰┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄╯ ┊\n' +
+          '╰┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄╯\n\n' +
+          '╭┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄╮\n' +
+          '┊  ──── ≼ INFO USER ≽ ────  ┊\n' +
+          '┊ ╭┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄╮ ┊\n' +
+          '┊ ┊ 🎀 ♡₊ Nama    : ' + namaUser + '\n' +
+          '┊ ┊ 🎀 ♡₊ Status  : ' + statusUser + '\n' +
+          '┊ ╰┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄╯ ┊\n' +
+          '╰┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄╯\n\n' +
+          '┊ ╭─ • ⌫ CMD CATEGORY\n' +
+          MENU_CATS.map((c) => '┊ ┊ ✎ ' + c.title.replace(/^\S+\s/, '').toLowerCase() + (c.features.length ? ' (' + c.features.length + ')' : '')).join('\n') + '\n' +
+          '┊ ╰─────────────────\n\n' +
+          'Tekan *Pilih* di bawah untuk membuka kategori 👇';
         sections = [{ title: '📋 PILIH KATEGORI', rows: MENU_CATS.map((c) =>
           row(c.title, (c.features.length ? c.features.length + ' fitur tersedia' : c.desc), '.menu ' + c.id)) }];
       }
