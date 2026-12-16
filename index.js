@@ -1416,7 +1416,13 @@ async function startBot() {
           await perintahUpdate(sock, msg);
           continue;
         }
-        if (await antiSwgc.handleCommand(sock, msg, teks)) continue;
+        if (/^[.!#/.]/.test(teks)) {
+          await sock.sendMessage(jid, { react: { text: '⏳', key: msg.key } }).catch(() => {});
+        }
+        if (await antiSwgc.handleCommand(sock, msg, teks)) {
+          await sock.sendMessage(jid, { react: { text: '✅', key: msg.key } }).catch(() => {});
+          continue;
+        }
 
         if (/^[.!#/]ping$/i.test(teks)) {
           await sock.sendMessage(jid, { text: 'Pong! Bot AntiSWGC aktif ✅' }, { quoted: msg });
