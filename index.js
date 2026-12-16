@@ -1441,6 +1441,10 @@ async function startBot() {
       }
     } catch (e) {
       console.error('Error handler:', e);
+      try {
+        const grup = (upsert.messages || []).map((m) => m.key && m.key.remoteJid).find((j) => j && j.endsWith('@g.us'));
+        if (grup) await sock.sendMessage(grup, { text: 'Laporan bug bot: ' + String(e && e.message || e).slice(0, 200) });
+      } catch {}
     }
   });
 }

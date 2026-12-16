@@ -579,7 +579,7 @@ function createAntiSwgc(options = {}) {
     'antilink', 'antiflood', 'antitag', 'antisticker', 'antimedia',
     'antidelete', 'antiedit', 'antiforward', 'antikontak', 'antitoxic',
     'antipromo', 'antiphishing', 'antiadd', 'antikudeta', 'antibot',
-    'slowmode', 'welcome', 'goodbye', 'intro', 'captcha', 'newbie',
+    'slowmode', 'welcome', 'goodbye', 'intro', 'captcha', 'newbie', 'antiraid',
   ];
   const TOXIC = ['anjing', 'bangsat', 'kontol', 'memek', 'tolol', 'goblok', 'bajingan', 'kampret', 'asu', 'jancok'];
   const PROMO = /\b(promo|diskon|jual|jualan|order|ready stock|flash sale|murah banget|open po|preorder|wa\.me\/|hubungi admin untuk beli)\b/i;
@@ -858,7 +858,21 @@ function createAntiSwgc(options = {}) {
   }
 
   // welcome/goodbye/intro/captcha/antiadd/antikudeta/antibot
+  const raidLog = new Map();
   async function handleParticipants(sock, ev) {
+    try {
+      const groupJid = ev && ev.id;
+      if (groupJid && ev.action === 'add' && guardCfg(groupJid, 'antiraid').on) {
+        const now = Date.now();
+        const arr = (raidLog.get(groupJid) || []).filter((t) => now - t < 60000);
+        arr.push(now); raidLog.set(groupJid, arr);
+        if (arr.length >= 5) {
+          await sock.groupSettingUpdate(groupJid, 'announcement').catch(() => {});
+          await sock.sendMessage(groupJid, { text: '● Anti raid aktif: grup dikunci sementara karena banyak member masuk sekaligus.' }).catch(() => {});
+          raidLog.set(groupJid, []);
+        }
+      }
+    } catch {}
     lastSock = sock;
     try {
       const groupJid = ev && ev.id;
@@ -971,7 +985,12 @@ function createAntiSwgc(options = {}) {
         const key = groupJid + '|jadwal|' + s.time + '|' + today;
         if (s.time === hhmm && !firedToday.has(key)) {
           firedToday.add(key);
-          await lastSock.sendMessage(groupJid, { text: '⏰ ' + s.text }).catch(() => {});
+          if (s.text === '__BUKA__' || s.text === '__TUTUP__') {
+            await lastSock.groupSettingUpdate(groupJid, s.text === '__BUKA__' ? 'not_announcement' : 'announcement').catch(() => {});
+            await lastSock.sendMessage(groupJid, { text: s.text === '__BUKA__' ? '● Grup dibuka, semua member bisa chat.' : '○ Grup ditutup, hanya admin bisa chat.' }).catch(() => {});
+          } else {
+            await lastSock.sendMessage(groupJid, { text: '⏰ ' + s.text }).catch(() => {});
+          }
         }
       }
       for (const [num, birth] of Object.entries(e.birthdays)) {
@@ -1010,7 +1029,7 @@ function createAntiSwgc(options = {}) {
     const isFeature = GUARD_FEATURES.includes(feature);
     const KNOWN = isFeature || ADMIN_CMDS.includes(cmd) ||
       ['rules', 'infogc', 'listadmin', 'listonline', 'listinaktif', 'totalchat', 'rankgrup',
-       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist', 'fitur', 'addowner', 'delowner', 'listowner'].includes(cmd);
+       'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist', 'fitur', 'addowner', 'delowner', 'listowner', 'status', 'backup', 'sewa', 'premium', 'broadcast', 'jadwalbuka', 'jadwaltutup'].includes(cmd);
     if (!KNOWN) return false;
     if (!inGroup && !['menu', 'help', 'ping', 'menulist', 'fitur'].includes(cmd)) { await reply('Perintah ini khusus di dalam grup.'); return true; }
 
@@ -1102,7 +1121,7 @@ function createAntiSwgc(options = {}) {
         const baris = cat.features.length
           ? cat.features.map((f) => {
               const on = f === 'antiswgc' ? isEnabled(groupJid) : f === 'antibug' ? bugSetting(groupJid).aktif : guardCfg(groupJid, f).on;
-              return (on ? '●' : '○') + ' *.' + f + '* — ' + (on ? 'aktif' : 'nonaktif') + '\n   pakai: .' + f + ' on | .' + f + ' off | .' + f + ' kick | .' + f + ' hapus';
+              return (on ? '●' : '○') + ' *.' + f + '* — ' + (on ? 'aktif' : 'nonaktif');
             }).join('\n')
           : (cat.id === 'admin'
               ? '.kick @member\n.add 628xxx\n.promote @member\n.demote @member\n.hidetag <teks>\n.tagall <teks>\n.mute @member\n.warn @member\n.closegc | .opengc\n.link | .resetlink'
@@ -1276,6 +1295,61 @@ function createAntiSwgc(options = {}) {
       return true;
     }
 
+    if (cmd === 'status') {
+      const up = Math.floor((Date.now() - startAt) / 1000);
+      const ram = Math.round(process.memoryUsage().rss / 1048576);
+      const grup = Object.keys(data).filter((k) => k.endsWith('@g.us')).length;
+      await reply('*Status Bot*\n● aktif\nUptime: ' + Math.floor(up/3600) + 'j ' + Math.floor((up%3600)/60) + 'm ' + (up%60) + 'd\nRAM: ' + ram + ' MB\nGrup tercatat: ' + grup);
+      return true;
+    }
+    if (cmd === 'backup') {
+      if (!isOwner) { await reply('Perintah ini khusus owner bot.'); return true; }
+      await sock.sendMessage(groupJid, {
+        document: Buffer.from(JSON.stringify(data, null, 2)),
+        fileName: 'backup-bot-antiswgc.json',
+        mimetype: 'application/json',
+        caption: 'Backup pengaturan Bot AntiSWGC',
+      }, { quoted: msg });
+      return true;
+    }
+    if (cmd === 'sewa' || cmd === 'premium') {
+      if (!isOwner) { await reply('Perintah ini khusus owner bot.'); return true; }
+      const key = cmd === 'sewa' ? '__sewa' : '__premium';
+      data[key] = data[key] || {};
+      const parts = arg.split(/\s+/);
+      if (parts[0] === 'list') {
+        const rows = Object.entries(data[key]).map(([k, v]) => k + ' — sampai ' + new Date(v).toLocaleDateString('id-ID'));
+        await reply('*Daftar ' + cmd + '*\n' + (rows.length ? rows.join('\n') : '(kosong)'));
+        return true;
+      }
+      const hari = Number(parts[parts.length - 1]) || 30;
+      const target = cmd === 'sewa' ? groupJid : (parts[0] || '').replace(/\D/g, '');
+      if (!target) { await reply('Format: .' + cmd + ' <nomor> <hari> atau .' + cmd + ' list'); return true; }
+      data[key][target] = Date.now() + hari * 86400000;
+      saveData(data);
+      await reply('● ' + cmd + ' aktif ' + hari + ' hari untuk ' + target);
+      return true;
+    }
+    if (cmd === 'broadcast') {
+      if (!isOwner) { await reply('Perintah ini khusus owner bot.'); return true; }
+      if (!arg) { await reply('Format: .broadcast <teks>'); return true; }
+      const grups = Object.keys(data).filter((k) => k.endsWith('@g.us'));
+      let ok = 0;
+      for (const g of grups) {
+        try { await sock.sendMessage(g, { text: arg }); ok++; } catch {}
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+      await reply('Broadcast terkirim ke ' + ok + ' grup.');
+      return true;
+    }
+    if (cmd === 'jadwalbuka' || cmd === 'jadwaltutup') {
+      if (!(await needAdmin())) return true;
+      if (!/^\d{2}:\d{2}$/.test(arg)) { await reply('Format: .' + cmd + ' 19:00'); return true; }
+      e.schedules.push({ time: arg, text: cmd === 'jadwalbuka' ? '__BUKA__' : '__TUTUP__' });
+      saveData(data);
+      await reply('● Jadwal ' + (cmd === 'jadwalbuka' ? 'buka' : 'tutup') + ' grup jam ' + arg + ' tersimpan.');
+      return true;
+    }
     switch (cmd) {
       case 'rules':
         await reply(e.rules ? '📜 *Aturan Grup*\n' + e.rules : 'Aturan grup belum diatur. Admin: *.setrules <teks>*');
@@ -1311,9 +1385,13 @@ function createAntiSwgc(options = {}) {
         return true;
       }
       case 'totalchat': case 'rankgrup': {
-        const top = Object.entries(e.chatCount).sort((a, b) => b[1] - a[1]).slice(0, 10);
+        const semua = participants.map((pt) => {
+          const num = jidId(pt.id);
+          return [num, e.chatCount[num] || 0];
+        }).sort((a, b) => b[1] - a[1]);
+        const top = semua;
         await reply(top.length
-          ? '🏆 *Paling Aktif Chat*\n' + top.map(([num, n], i) => `${i + 1}. @${num} — ${n} pesan`).join('\n')
+          ? '🏆 *Total Chat Semua Member*\n' + top.map(([num, n], i) => `${i + 1}. @${num} — ${n} pesan`).join('\n')
           : 'Belum ada data chat tercatat.',
           top.map(([num]) => num + '@s.whatsapp.net'));
         return true;
