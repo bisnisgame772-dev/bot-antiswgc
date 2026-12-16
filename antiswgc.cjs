@@ -1451,10 +1451,33 @@ function createAntiSwgc(options = {}) {
     if (['temagc', 'antidesah', 'antiranjau', 'autoclear', 'antiaudiosticker'].includes(cmd)) {
       const e2 = groupData(groupJid).extra;
       if (cmd === 'temagc') {
-        const warna = ['pink','biru','ungu','hitam','hijau','merah','kuning','oren','putih'];
-        if (!warna.includes(arg.toLowerCase())) { await reply('Pilih warna tema grup:\n' + warna.map(w => '● .temagc ' + w).join('\n')); return true; }
-        e2.temagc = arg.toLowerCase();
-        await reply('Tema grup diganti: ' + e2.temagc);
+        const PRESET = { pink:'ff69b4', biru:'1e90ff', ungu:'9b59b6', hitam:'121212', hijau:'2ecc71', merah:'e74c3c', kuning:'f1c40f', oren:'e67e22', putih:'f5f6fa' };
+        const q = arg.toLowerCase();
+        const hex = PRESET[q] || (/^#?[0-9a-f]{6}$/i.test(q) ? q.replace('#','') : null);
+        if (!hex && q !== 'reset') { await reply('Pilih warna tema grup:\n' + Object.keys(PRESET).map(w => '● .temagc ' + w).join('\n') + '\n● .temagc reset'); return true; }
+        try {
+          const varint = (v) => { let n = BigInt(v); if (n < 0n) n += 1n << 64n; const o = []; while (n > 0x7fn) { o.push(Number(n & 0x7fn) | 0x80); n >>= 7n; } o.push(Number(n)); return Buffer.from(o); };
+          const tag = (f, w) => varint((f << 3) | w);
+          const fV = (f, v) => Buffer.concat([tag(f, 0), varint(v)]);
+          const fB = (f, b) => { const buf = Buffer.isBuffer(b) ? b : Buffer.from(b); return Buffer.concat([tag(f, 2), varint(buf.length), buf]); };
+          const f32 = (f, v) => { const b = Buffer.alloc(4); b.writeUInt32LE(v >>> 0); return Buffer.concat([tag(f, 5), b]); };
+          const cor = hex ? ((0xff000000 | parseInt(hex, 16)) >>> 0) : 0;
+          const theme = q === 'reset'
+            ? Buffer.concat([fV(1, Date.now()), fV(2, 1)])
+            : Buffer.concat([fV(1, Date.now()), fB(11, Buffer.concat([f32(1, cor), f32(2, cor), fV(3, 1)]))]);
+          const msgBuf = fB(12, Buffer.concat([fV(2, 34), fB(30, theme)]));
+          const padLen = (Math.floor(Math.random() * 16)) + 1;
+          const padded = Buffer.concat([msgBuf, Buffer.alloc(padLen, padLen)]);
+          const me = (sock.authState && sock.authState.creds && sock.authState.creds.me) || sock.user || {};
+          const meta = await sock.groupMetadata(groupJid).catch(() => ({}));
+          const modo = meta.addressingMode || 'lid';
+          const meId = modo === 'lid' && me.lid ? me.lid : me.id;
+          const { ciphertext } = await sock.signalRepository.encryptGroupMessage({ group: groupJid, data: padded, meId });
+          await sock.sendNode({ tag: 'message', attrs: { id: 'TEMAGC' + Date.now(), to: groupJid, type: 'media', addressing_mode: modo }, content: [{ tag: 'enc', attrs: { v: '2', type: 'skmsg', mediatype: 'chat_theme' }, content: ciphertext }] });
+          e2.temagc = q;
+          await reply('Tema grup diganti: ' + q);
+        } catch (err) { await reply('Gagal mengubah tema grup: ' + err.message); }
+        return true;
       }
       else { e2[cmd] = arg.toLowerCase() !== 'off'; await reply('● *.' + cmd + '* ' + (e2[cmd] ? 'aktif' : 'nonaktif')); }
       return true;
