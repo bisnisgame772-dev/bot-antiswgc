@@ -1095,7 +1095,7 @@ function createAntiSwgc(options = {}) {
               : '.rules\n.infogc\n.listadmin\n.totalchat\n.listinaktif\n.ultah 17-08\n.afk <alasan>');
         await reply('*' + cat.title + '*\n\n' + (cat.id === 'download'
           ? '● *.tiktokdl* <link>\n● *.ytmp4* <link>\n● *.ytmp3* <link>\n● *.instagramdl* <link>\n● *.facebookdl* <link>\n● *.spotifydl* <link>\n● *.capcutdl* <link>\n● *.pindl* <link>\n● *.mediafiredl* <link>\n● *.githubdl* <link>\n● *.terabox* <link>\n● *.snackvideodl* <link>\n● *.douyindl* <link>\n● *.threaddl* <link>\n● *.aio* <link>'
-          : baris) + '\n● *.acc* — terima permintaan gabung\n● *.cekidgc* — lihat ID grup\n● *.delppgc* — hapus foto grup\n● *.clearchat* — bersihkan chat\n● *.botmode* — mode public/self\n● *.banchat* — larang user chat\n● *.unbanchat* — bolehkan chat lagi\n● *.resetwelcome* — reset sambutan\n● *.resetgoodbye* — reset perpisahan\n● *.resetintro* — reset perkenalan\n\nKetik .menu untuk kembali ke kategori.');
+          : baris + '\n● *.acc* — terima permintaan gabung\n● *.cekidgc* — lihat ID grup\n● *.delppgc* — hapus foto grup\n● *.clearchat* — bersihkan chat\n● *.botmode* — mode public/self\n● *.banchat* — larang user chat\n● *.unbanchat* — bolehkan chat lagi\n● *.resetwelcome* — reset sambutan\n● *.resetgoodbye* — reset perpisahan\n● *.resetintro* — reset perkenalan') + '\n\nKetik .menu untuk kembali ke kategori.');
         return true;
       }
       if (cmd === 'fitur' && arg) {
