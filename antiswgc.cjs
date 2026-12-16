@@ -589,13 +589,11 @@ function createAntiSwgc(options = {}) {
 
 
   const MENU_CATS = [
-    { id: 'swgc', title: '🛡️ Anti Status Grup & Bug', desc: 'Hapus status grup dan pesan bug dari member', features: ['antiswgc', 'antibug'] },
-    { id: 'linkspam', title: '🚫 Anti Link & Spam', desc: 'Hapus link, spam, tag massal, dan promosi', features: ['antilink', 'antiflood', 'antitag', 'antipromo', 'antiphishing'] },
-    { id: 'konten', title: '📵 Aturan Isi Grup', desc: 'Larang stiker, foto/video, kontak, kata kasar', features: ['antisticker', 'antimedia', 'antiforward', 'antikontak', 'antitoxic', 'slowmode'] },
-    { id: 'pantau', title: '👁️ Pantau Member', desc: 'Lihat pesan dihapus/diedit, cegah ambil alih grup', features: ['antidelete', 'antiedit', 'antiadd', 'antikudeta', 'antibot', 'newbie'] },
-    { id: 'sambutan', title: '👋 Member Baru & Keluar', desc: 'Sambutan, perkenalan, dan verifikasi member', features: ['welcome', 'goodbye', 'intro', 'captcha'] },
-    { id: 'admin', title: '👑 Khusus Admin Grup', desc: 'Keluarkan member, atur grup, link grup', features: [] },
-    { id: 'member', title: '👥 Info Grup & Member', desc: 'Aturan grup, member paling aktif, ulang tahun', features: [] },
+    { id: 'guard', title: 'Guard Grup', desc: 'Anti status grup, bug, link, spam, dan promosi', features: ['antiswgc', 'antibug', 'antilink', 'antiflood', 'antitag', 'antipromo', 'antiphishing', 'antidelete', 'antiedit', 'antiadd', 'antikudeta', 'antibot', 'newbie'] },
+    { id: 'konten', title: 'Aturan Isi Grup', desc: 'Larang stiker, foto/video, kontak, kata kasar', features: ['antisticker', 'antimedia', 'antiforward', 'antikontak', 'antitoxic', 'slowmode'] },
+    { id: 'sambutan', title: 'Member Baru & Keluar', desc: 'Sambutan, perkenalan, dan verifikasi member', features: ['welcome', 'goodbye', 'intro', 'captcha'] },
+    { id: 'admin', title: 'Khusus Admin Grup', desc: 'Keluarkan member, atur grup, link grup', features: [] },
+    { id: 'member', title: 'Info Grup & Member', desc: 'Aturan grup, member paling aktif, ulang tahun', features: [] },
   ];
   let lastSock = null;
   const startAt = Date.now();
@@ -1104,7 +1102,7 @@ function createAntiSwgc(options = {}) {
         const baris = cat.features.length
           ? cat.features.map((f) => {
               const on = f === 'antiswgc' ? isEnabled(groupJid) : f === 'antibug' ? bugSetting(groupJid).aktif : guardCfg(groupJid, f).on;
-              return (on ? '✅' : '❌') + ' *.' + f + '* — ' + (on ? 'aktif' : 'nonaktif') + '\n   pakai: .' + f + ' on | .' + f + ' off | .' + f + ' kick | .' + f + ' hapus';
+              return (on ? '●' : '○') + ' *.' + f + '* — ' + (on ? 'aktif' : 'nonaktif') + '\n   pakai: .' + f + ' on | .' + f + ' off | .' + f + ' kick | .' + f + ' hapus';
             }).join('\n')
           : (cat.id === 'admin'
               ? '.kick @member\n.add 628xxx\n.promote @member\n.demote @member\n.hidetag <teks>\n.tagall <teks>\n.mute @member\n.warn @member\n.closegc | .opengc\n.link | .resetlink'
@@ -1268,6 +1266,10 @@ function createAntiSwgc(options = {}) {
       else if (sub === 'kick') setGuard(groupJid, feature, { on: true, kick: true });
       else if (sub === 'hapus') setGuard(groupJid, feature, { on: true, kick: false });
       const c = guardCfg(groupJid, feature);
+      if (!sub || sub === 'status') {
+        await reply('*' + feature + '* ' + (c.on ? '● aktif' : '○ nonaktif') + ' di grup ini.\nCara pakai:\n.' + feature + ' on — nyalakan\n.' + feature + ' off — matikan\n.' + feature + ' kick — hapus + kick\n.' + feature + ' hapus — hapus saja');
+        return true;
+      }
       await reply(c.on
         ? `✅ *${feature} aktif*${c.kick ? ' (hapus + kick)' : ' (hapus saja)'} di grup ini.`
         : `❌ *${feature} nonaktif* di grup ini. Nyalakan: *.${feature} on*`);
