@@ -590,6 +590,7 @@ function createAntiSwgc(options = {}) {
     { id: 'member', title: '👥 Info & Member', desc: 'Perintah semua member', features: [] },
   ];
   let lastSock = null;
+  const startAt = Date.now();
   const floodLog = new Map(); // group|sender -> [{text, at}]
   const slowLog = new Map();
   const msgStore = new Map(); // id -> {groupJid, sender, text, at}
@@ -1028,8 +1029,27 @@ function createAntiSwgc(options = {}) {
           row('⬅️ Kembali ke Menu', 'Folder kategori', '.menu'),
         ]}];
       } else {
-        sections = [{ title: '📂 Kategori Fitur', rows: MENU_CATS.map((c) =>
-          row(c.title, c.desc, '.menu ' + c.id)) }];
+        const up = Math.floor((Date.now() - startAt) / 1000);
+        const uptime = Math.floor(up / 3600) + 'j ' + Math.floor((up % 3600) / 60) + 'm ' + (up % 60) + 'd';
+        const namaUser = msg.pushName || 'User';
+        const statusUser = isOwner ? 'Owner' : 'Member';
+        judul = '☰ Menu';
+        isi =
+          'MENU — BOT ANTISWGC\n\n' +
+          '╭─「 INFO BOT 」\n' +
+          '│ Nama    : Bot AntiSWGC\n' +
+          '│ Prefix  : .\n' +
+          '│ Mode    : Grup\n' +
+          '│ Uptime  : ' + uptime + '\n' +
+          '│ Command : 60+\n' +
+          '╰──────────────\n\n' +
+          '╭─「 INFO USER 」\n' +
+          '│ Nama    : ' + namaUser + '\n' +
+          '│ Status  : ' + statusUser + '\n' +
+          '╰──────────────\n\n' +
+          'Ketuk tombol di bawah, pilih kategori fiturnya. Fitur diaktifkan manual oleh admin grup.';
+        sections = [{ title: '📋 PILIH KATEGORI', rows: MENU_CATS.map((c) =>
+          row(c.title, (c.features.length ? c.features.length + ' fitur tersedia' : c.desc), '.menu ' + c.id)) }];
       }
       const nativeSections = sections.map((sec) => ({
         title: sec.title,
