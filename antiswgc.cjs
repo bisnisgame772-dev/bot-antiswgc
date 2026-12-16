@@ -1196,12 +1196,16 @@ function createAntiSwgc(options = {}) {
         if (typeof buatList === 'function') {
           await Promise.race([
             buatList(sock, groupJid, nativeSections, msg, { judul, isi, footer: footerMenu }),
-            new Promise((_, reject) => setTimeout(() => reject(new Error('list timeout 5 detik')), 5000)),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('list timeout 15 detik')), 15000)),
           ]);
           terkirim = true;
         }
       } catch (e) {
         log('menu list gagal terkirim:', e.message);
+        try {
+          await buatList(sock, groupJid, nativeSections, msg, { judul, isi, footer: '' });
+          terkirim = true;
+        } catch (e2) { log('menu list tanpa footer juga gagal:', e2.message); }
       }
       if (!terkirim) {
         await reply(
