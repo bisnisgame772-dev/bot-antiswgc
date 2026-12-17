@@ -643,7 +643,7 @@ function createAntiSwgc(options = {}) {
     'rules', 'infogc', 'listadmin', 'listonline', 'listinaktif', 'totalchat', 'rankgrup',
     'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist',
     'addowner', 'delowner', 'listowner', 'status', 'backup', 'sewa', 'premium', 'broadcast',
-    'jadwalbuka', 'jadwaltutup', 'tesfitur', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro',
+    'jadwalbuka', 'jadwaltutup', 'tesfitur', 'cekapi', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro',
     'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat',
     'antibangrup', 'antiswgc', 'antibug', 'swgc', 'update',
     'tiktokdl', 'ytmp4', 'ytmp3', 'instagramdl', 'facebookdl', 'spotifydl', 'capcutdl', 'pindl',
@@ -3042,6 +3042,53 @@ function createAntiSwgc(options = {}) {
       e.schedules.push({ time: arg, text: cmd === 'jadwalbuka' ? '__BUKA__' : '__TUTUP__' });
       saveData(data);
       await reply('● Jadwal ' + (cmd === 'jadwalbuka' ? 'buka' : 'tutup') + ' grup jam ' + arg + ' tersimpan.');
+      return true;
+    }
+    if (cmd === 'cekapi') {
+      if (!isOwner) { await reply('Perintah ini khusus owner bot.'); return true; }
+      await reply('Mengecek API bot, tunggu sebentar...');
+      // Semua API di bot ini gratis tanpa API key. Cek ini hanya
+      // memastikan servernya menjawab; hasil akhir fitur tetap
+      // dibuktikan dengan memakai fiturnya di grup.
+      const pngKecil = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64');
+      const formFakecall = () => {
+        const f = new FormData();
+        f.append('avatarUrl', new Blob([pngKecil], { type: 'image/png' }), 'avatar.png');
+        f.append('name', 'tes');
+        f.append('duration', '00:00');
+        return f;
+      };
+      const formTtChat = () => {
+        const f = new FormData();
+        f.append('username', 'tes');
+        f.append('text', 'tes');
+        f.append('avatar', new Blob([pngKecil], { type: 'image/png' }), 'avatar.png');
+        return f;
+      };
+      const daftar = [
+        ['Maker iqc (izuka)', 'https://my.izuka-api.xyz/api/canvas/iqc?text=tes', {}],
+        ['Maker fakecall (izuka)', 'https://my.izuka-api.xyz/api/canvas/fakecall-android', { method: 'POST', body: formFakecall() }],
+        ['Maker tiktokchat (izuka)', 'https://my.izuka-api.xyz/api/canvas/tiktok-chat', { method: 'POST', body: formTtChat() }],
+        ['Maker teks ephoto360', 'https://en.ephoto360.com/3d-underwater-text-effect-online-682.html', {}],
+        ['Download TikTok (tikwm)', 'https://www.tikwm.com/api/?url=' + encodeURIComponent('https://www.tiktok.com/@tiktok'), {}],
+        ['Wallpaper uhdpaper', 'https://www.uhdpaper.com/search?q=anime&by-date=true&i=0', {}],
+        ['Blox Fruits (fandom)', 'https://blox-fruits.fandom.com/api.php?action=parse&page=Blox_Fruit_Dealer&prop=text&format=json', {}],
+      ];
+      const hasil = await Promise.all(daftar.map(async ([nama, url, opsi]) => {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 12000);
+        try {
+          const res = await fetch(url, { ...opsi, signal: ctrl.signal });
+          try { await res.body?.cancel(); } catch {}
+          return (res.ok ? '● ' : '○ ') + nama + (res.ok ? ' hidup' : ' mati (HTTP ' + res.status + ')');
+        } catch (err) {
+          return '○ ' + nama + ' mati (' + (err?.name === 'AbortError' ? 'timeout' : 'tidak nyambung') + ')';
+        } finally { clearTimeout(t); }
+      }));
+      await reply('*Hasil Cek API*\n' + hasil.join('\n') +
+        '\n\nSemua API di atas gratis, tanpa API key.' +
+        '\nKalau ada yang mati: maker otomatis pakai gambar cadangan bot sendiri, download lain pakai yt-dlp di panel.' +
+        '\nBot tidak bisa mencari API baru sendiri. Kirim screenshot hasil ini ke pembuat bot, nanti diperbaiki lalu tinggal .update.');
       return true;
     }
     if (cmd === 'tesfitur') {
