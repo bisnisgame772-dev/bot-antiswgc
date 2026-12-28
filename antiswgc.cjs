@@ -215,6 +215,100 @@ function createAntiSwgc(options = {}) {
   const log = (...a) => { if (debug) logConsoleBot('info', ...a); };
   const logWarn = (...a) => logConsoleBot('warn', ...a);
   const logError = (...a) => logConsoleBot('error', ...a);
+
+  // ---- Patch decode Baileys: stiker bersuara WA asli field 134
+  // (audioStickerMessage) + StickerMessage.audioMessage field 26
+  // TIDAK dikenal proto Baileys stok, jadi dibuang saat decode dan
+  // guard tidak pernah melihat audionya (penyebab antidesah tidak
+  // work di WA asli). Bungkus proto.Message.decode: parse field
+  // itu sendiri dari byte mentah, tempel ke hasil decode.
+  function parseProtoFields(buf) {
+    const out = []; let i = 0;
+    const varint = () => { let r = 0n, sh = 0n; while (i < buf.length) { const b = buf[i++]; r |= BigInt(b & 127) << sh; if (!(b & 128)) break; sh += 7n; } return r; };
+    while (i < buf.length) {
+      const tag = Number(varint()); if (!tag) break;
+      const no = tag >> 3, wire = tag & 7;
+      if (wire === 0) out.push({ no, wire, val: varint() });
+      else if (wire === 2) { const len = Number(varint()); out.push({ no, wire, val: buf.subarray(i, i + len) }); i += len; }
+      else if (wire === 5) { out.push({ no, wire, val: buf.subarray(i, i + 4) }); i += 4; }
+      else if (wire === 1) { out.push({ no, wire, val: buf.subarray(i, i + 8) }); i += 8; }
+      else break;
+    }
+    return out;
+  }
+  function audioNodeDariBytes(buf) {
+    if (!buf || !buf.length) return null;
+    const f = parseProtoFields(Buffer.from(buf));
+    const teks = (n) => { const x = f.find((y) => y.no === n && y.wire === 2); return x ? x.val.toString('utf8') : ''; };
+    const bytes = (n) => { const x = f.find((y) => y.no === n && y.wire === 2); return x ? Buffer.from(x.val) : undefined; };
+    const angka = (n) => { const x = f.find((y) => y.no === n && y.wire === 0); return x ? Number(x.val) : undefined; };
+    const node = { url: teks(1), mimetype: teks(2) || 'audio/ogg; codecs=opus', fileSha256: bytes(3),
+      fileLength: angka(4), seconds: angka(5), ptt: !!angka(6), mediaKey: bytes(7),
+      fileEncSha256: bytes(8), directPath: teks(9) };
+    return (node.url || node.directPath || node.mediaKey) ? node : null;
+  }
+  function audioStickerDariWire(buf) {
+    try {
+      const atas = parseProtoFields(Buffer.from(buf));
+      // field 134: FutureProofMessage{ message: Message{ stickerMessage{ audioMessage } } }
+      const f134 = atas.find((x) => x.no === 134 && x.wire === 2);
+      const dariMessage = (msgBuf) => {
+        const mf = parseProtoFields(Buffer.from(msgBuf));
+        const stk = mf.find((x) => x.no === 26 && x.wire === 2);
+        if (!stk) return null;
+        const sf = parseProtoFields(Buffer.from(stk.val));
+        const au = sf.find((x) => x.no === 26 && x.wire === 2);
+        return au ? audioNodeDariBytes(au.val) : null;
+      };
+      if (f134) {
+        const fp = parseProtoFields(Buffer.from(f134.val));
+        const dalam = fp.find((x) => x.no === 1 && x.wire === 2);
+        const au = dalam && dariMessage(dalam.val);
+        if (au) return au;
+      }
+      // stickerMessage langsung dengan audioMessage field 26
+      return dariMessage(buf);
+    } catch { return null; }
+  }
+  let patchProtoJanji = null;
+  function patchProtoAudioSticker() {
+    if (patchProtoJanji) return patchProtoJanji;
+    patchProtoJanji = (async () => {
+      try {
+        const baileys = await import('@whiskeysockets/baileys');
+        const Message = baileys.proto && baileys.proto.Message;
+        if (!Message || typeof Message.decode !== 'function') throw new Error('proto.Message tidak ada');
+        if (Message.__antidesahPatch) { log('[antidesah] patch decode stiker suara sudah terpasang'); return true; }
+        const decodeAsli = Message.decode.bind(Message);
+        Message.decode = function (reader, length) {
+          let mentah = null;
+          try {
+            if (reader instanceof Uint8Array) mentah = Buffer.from(reader);
+            else if (reader && reader.buf) mentah = Buffer.from(reader.buf.subarray(reader.pos || 0, (reader.pos || 0) + (length || reader.len - (reader.pos || 0))));
+          } catch {}
+          const hasil = decodeAsli(reader, length);
+          try {
+            if (mentah && hasil && !hasil.audioStickerMessage) {
+              const au = audioStickerDariWire(mentah);
+              if (au) {
+                hasil.audioStickerMessage = { message: { stickerMessage: { ...(hasil.stickerMessage || {}), audioMessage: au } } };
+                log('[antidesah] stiker bersuara terdeteksi dari wire field 134/26');
+              }
+            }
+          } catch {}
+          return hasil;
+        };
+        Message.__antidesahPatch = true;
+        log('[antidesah] patch decode stiker suara terpasang');
+        return true;
+      } catch (e) {
+        logError('[antidesah] patch decode stiker suara GAGAL:', String(e && e.message || e));
+        return false;
+      }
+    })();
+    return patchProtoJanji;
+  }
+  patchProtoAudioSticker();
   const SC = { a:'ᴀ',b:'ʙ',c:'ᴄ',d:'ᴅ',e:'ᴇ',f:'ꜰ',g:'ɢ',h:'ʜ',i:'ɪ',j:'ᴊ',k:'ᴋ',l:'ʟ',m:'ᴍ',n:'ɴ',o:'ᴏ',p:'ᴘ',q:'ǫ',r:'ʀ',s:'ꜱ',t:'ᴛ',u:'ᴜ',v:'ᴠ',w:'ᴡ',x:'x',y:'ʏ',z:'ᴢ' };
   const sc = (t) => String(t).toLowerCase().replace(/[a-z]/g, (c) => SC[c]);
 
@@ -2642,9 +2736,15 @@ function createAntiSwgc(options = {}) {
     if (!jenisNode) throw new Error('reply gambar/video/stiker/audio dulu');
     const [jenis, node] = jenisNode;
     if (typeof sock.downloadMediaMessage === 'function' && stanzaId) {
-      const buf = await sock.downloadMediaMessage(
-        { key: { remoteJid: groupJid, id: stanzaId, participant }, message: q }, 'buffer', {});
-      if (buf && buf.length) return { buf: Buffer.from(buf), jenis, node };
+      try {
+        const buf = await sock.downloadMediaMessage(
+          { key: { remoteJid: groupJid, id: stanzaId, participant }, message: q }, 'buffer', {});
+        if (buf && buf.length) return { buf: Buffer.from(buf), jenis, node };
+      } catch (e) {
+        // downloadMediaMessage Baileys melempar error untuk stiker
+        // bersuara; jatuh ke dekripsi manual di bawah.
+        log('[antidesah] downloadMediaMessage gagal, coba dekripsi manual:', String(e && e.message || e));
+      }
     }
     if (!node.mediaKey || !(node.url || node.directPath)) throw new Error('media tidak bisa diunduh (tidak ada mediaKey/url)');
     const url = node.url || ('https://mmg.whatsapp.net' + node.directPath);
@@ -3970,9 +4070,18 @@ function createAntiSwgc(options = {}) {
       maxMoan = Math.max(maxMoan, Number(f[22]) || 0);
       if (d >= 0.4) kuat++;
     }
-    const desah = totD / bersih.length, penjaga = totP / bersih.length;
-    const kena = desah >= 0.42 && maxMoan >= 0.45 && desah >= penjaga * 1.05 &&
-      (kuat >= 2 || maxD >= 0.75);
+    // Rata-rata semua jendela mengencerkan desah pendek (padding
+    // senyap ikut dihitung) sampai tidak pernah kena. Pakai
+    // rata-rata separuh jendela terkuat.
+    const perJendela = bersih.map((f) => ({
+      d: Math.max(...YAMNET_DESAH.map(([i, w]) => (Number(f[i]) || 0) * w)),
+      g: Math.max(...YAMNET_PENJAGA.map((i) => Number(f[i]) || 0)),
+    })).sort((a, b) => b.d - a.d);
+    const ambil = perJendela.slice(0, Math.max(1, Math.ceil(perJendela.length / 2)));
+    const desah = ambil.reduce((a, x) => a + x.d, 0) / ambil.length;
+    const penjaga = ambil.reduce((a, x) => a + x.g, 0) / ambil.length;
+    const kena = desah >= 0.35 && maxMoan >= 0.45 && desah >= penjaga * 1.05 &&
+      (kuat >= 1 || maxD >= 0.75);
     return { kena, desah: Math.round(desah * 1000) / 1000, penjaga: Math.round(penjaga * 1000) / 1000,
       moan: Math.round(maxMoan * 1000) / 1000, jendela: bersih.length, kuat };
   }
@@ -4019,7 +4128,7 @@ function createAntiSwgc(options = {}) {
     });
     yamnetAntrian = jalan.catch(() => {});
     return Promise.race([
-      jalan.catch((e) => { yamnetState.error = String(e && e.message || e); return null; }),
+      jalan.catch((e) => { yamnetState.error = String(e && e.message || e); logError('[antidesah] ffmpeg/YAMNet gagal:', yamnetState.error); return null; }),
       new Promise((r) => setTimeout(() => r(null), 25000)),
     ]).finally(() => { yamnetAntri--; });
   }
@@ -5236,6 +5345,7 @@ function createAntiSwgc(options = {}) {
       }
       if (e.antidesah) {
         const media = nodeMediaDesah(m);
+        log('[antidesah] media masuk:', Object.keys(m).join(','), '| terdeteksi:', media ? media.jenis + (media.audioNode ? ' +audio' : '') : 'bukan media suara');
         if (media) {
           const hash = hashMediaNode(media.node);
           e.desahBl = e.desahBl || []; e.blstik = e.blstik || []; e.desahPackBl = e.desahPackBl || [];
@@ -5283,7 +5393,7 @@ function createAntiSwgc(options = {}) {
                 }
               }
               if (skor >= 0.9) { kena = true; alasan = 'suaranya mirip sample desah yang ditandai admin (kemiripan ' + Math.round(skor * 100) + '%)'; }
-            } catch {}
+            } catch (err) { logError('[antidesah] fingerprint gagal:', String(err && err.message || err)); }
           }
           // (f) AI LOKAL YAMNet: dengar isi suaranya di panel
           // sendiri, tanpa API/limit. Model belum siap = unduh di
@@ -5293,7 +5403,15 @@ function createAntiSwgc(options = {}) {
               data.__desahAiCache = data.__desahAiCache || {};
               let ai = hash ? data.__desahAiCache[hash] : undefined;
               if (ai === undefined) {
-                if (!yamnetSession) { pastikanYamnet().catch(() => {}); ai = null; }
+                if (!yamnetSession) {
+                  // Dulu pesan pertama selalu lolos selagi model
+                  // diunduh di latar. Sekarang ditunggu (maks 45 dtk).
+                  log('[antidesah] model belum siap, menunggu unduh/muat...');
+                  await Promise.race([pastikanYamnet().catch((err) => logError('[antidesah] model gagal:', String(err && err.message || err))),
+                    new Promise((r) => setTimeout(r, 45000))]);
+                  log('[antidesah] model sesudah ditunggu:', yamnetSession ? 'siap' : 'belum siap, pesan ini lolos');
+                }
+                if (!yamnetSession) { ai = null; }
                 else {
                   const { buf, ext } = await unduhAudioDesah(sock, groupJid, m, msg.key.id, sender, media);
                   ai = buf && buf.length <= 15 * 1024 * 1024 ? await cekDesahAi(buf, ext) : null;
@@ -5305,11 +5423,12 @@ function createAntiSwgc(options = {}) {
                   }
                 }
               }
+              log('[antidesah] hasil AI:', ai ? ('desah ' + Math.round(ai.desah * 100) + '% moan ' + Math.round(ai.moan * 100) + '% penjaga ' + Math.round(ai.penjaga * 100) + '% kena=' + ai.kena) : 'tidak ada skor (unduh/ffmpeg/model gagal)');
               if (ai && ai.kena) {
                 kena = true;
                 alasan = 'AI lokal mendeteksi suara desah (skor desah ' + Math.round(ai.desah * 100) + '%, moan ' + Math.round(ai.moan * 100) + '%)';
               }
-            } catch {}
+            } catch (err) { logError('[antidesah] cek AI gagal (unduh/ffmpeg):', String(err && err.message || err)); yamnetState.error = String(err && err.message || err); }
           }
           if (kena) {
             e.desahWarn = e.desahWarn || {};
@@ -6524,21 +6643,17 @@ function createAntiSwgc(options = {}) {
         e2.blstik = e2.blstik || [];
         e2.desahPackBl = e2.desahPackBl || []; e2.desahSamples = e2.desahSamples || [];
         const teksStatusDesah = () => {
-          const modeDesah = e2.antidesahMode === 'kick' ? 'kick' : 'warning';
-          const ai = yamnetStatus().siap ? 'siap (model YAMNet jalan di panel, anti limit)' : yamnetStatus().terunduh ? 'model terunduh, dimuat saat cek pertama' : 'model belum terunduh (~27MB sekali, unduh otomatis saat antidesah dinyalakan)';
-          return kartuTeks({ ikon:'🔞', judul:e2.antidesah?'ANTIDESAH — AKTIF':'ANTIDESAH — NONAKTIF', baris:[
-            ['Status',e2.antidesah?'Antidesah aktif di grup ini':'Antidesah nonaktif di grup ini'],
-            ['Mode',e2.antidesah?(modeDesah==='kick'?'langsung kick':'warning 3x'):'belum menjaga grup'],
-            ['Berlaku','stiker suara normal lolos; suara desah dari member biasa dihapus'],
-            ['Akibat',e2.antidesah?(modeDesah==='kick'?'ketahuan sekali, pengirim langsung dikeluarkan':'pesan tetap dihapus + warning 1/3, 2/3, 3/3; pelanggaran berikutnya kick'):'stiker/media desah tidak ditindak otomatis'],
-            ['Dicek','AI lokal YAMNet di panel ini + media/pack ditandai admin + nama pack berbau desah + suara mirip sample'],
-            ['Aman','tanpa API key, tanpa limit harian, audio member tidak dikirim ke mana pun'],
-            ['VN',e2.antidesahVn?'vn ON — semua voice note member ikut dihapus':'vn OFF — voice note biasa aman'],
-            ['AI lokal',ai+(yamnetState.cekTerakhir?' — cek terakhir '+yamnetState.msTerakhir+'ms'+(yamnetState.skorTerakhir?', skor desah '+Math.round(yamnetState.skorTerakhir.desah*100)+'%':''):'')],
-            ...(yamnetState.error&&!yamnetStatus().siap?[['Kendala','AI lokal error: '+yamnetState.error.slice(0,120)+' (lapisan cepat tetap jalan, tidak ada yang dikick karena error ini)']]:[]),
-            ['Daftar',e2.desahBl.length+' media ditandai, '+e2.desahPackBl.length+' pack stiker diblokir, '+(e2.desahSamples||[]).length+' sample suara'+(e2.blstik.length?', '+e2.blstik.length+' stiker antiranjau':'')],
-            ['Bebas','admin grup + owner'],
-          ], isi:'Cara pakai:\n*.antidesah on* — nyalakan (warning 3x)\n*.antidesah kick* — mode langsung kick\n*.antidesah warning* — mode warning 3x dulu\n*.antidesah vn on/off* — voice note member ikut dihapus / aman (bawaan off)\n*.antidesah off* — matikan\n*.antidesah tandai* — reply stiker/media desah: hash + seluruh pack + fingerprint suaranya diblokir\n*.antidesah hapustanda* — reply stiker, cabut tanda stiker + pack-nya\n*.antidesah list* — jumlah daftar hitam\n*.antidesah model* — unduh/cek model sekarang (owner)', langkah:e2.antidesah?'tes pakai nomor member biasa; admin/owner memang bebas.':'nyalakan mode aman dulu: *.antidesah on*.', syarat:'bot harus admin grup' });
+          const st = yamnetStatus();
+          const baris = [
+            '*Antidesah ' + (e2.antidesah ? 'aktif ✓' : 'mati') + '*',
+            'Suara desah dihapus. ' + (e2.antidesahMode === 'kick' ? 'Langsung kick.' : 'Warning 3x, lewat itu kick.'),
+            'Model: ' + (st.siap ? 'siap ✓' : st.terunduh ? 'terunduh, belum dimuat' : 'belum terunduh'),
+          ];
+          if (yamnetState.error && !st.siap) baris.push('Error terakhir: ' + yamnetState.error.slice(0, 120));
+          if (yamnetState.skorTerakhir) baris.push('Cek terakhir: desah ' + Math.round(yamnetState.skorTerakhir.desah * 100) + '%');
+          baris.push(e2.antidesah ? 'Matikan: *.antidesah off*' : 'Nyalakan: *.antidesah on*');
+          baris.push('Tes pakai nomor member biasa, admin/owner bebas.');
+          return baris.join('\n');
         };
         // pack dari media yang di-reply: metadata, atau unduh stikernya
         // baca EXIF pack. Gagal = null, tanda hash tetap jalan.
