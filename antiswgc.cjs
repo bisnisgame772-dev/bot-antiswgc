@@ -338,7 +338,7 @@ function createAntiSwgc(options = {}) {
     // .list toko sengaja simpel atas permintaan user: kategori lalu nama
     // produk saja, dipisah garis, tanpa tutorial/langkah berikutnya.
     // Jangan ditambahi kaki apa pun di batas kirim.
-    if (t.startsWith('💎 *DIAMONDKU STORE*')) return t;
+    if (t.startsWith('💎 *DIAMONDKU STORE*') || t.startsWith('🛍️ *PRODUK DIAMONDKU STORE*')) return t;
     const sudahKartu = t.includes(GARIS_TEKS) || t.startsWith('╭');
     if (sudahKartu) {
       // Caption panjang jangan ditambah kaki sampai lewat batas caption WA.
@@ -1218,11 +1218,12 @@ function createAntiSwgc(options = {}) {
   function tokoBarisNama(p) {
     return '▸ ' + p.name + (p?.is_closed ? ' ⛔ tutup sementara' : '');
   }
-  // .list varian A minimal (pilihan user 28 Des 2026, persis preview
-  // 36-list-a.png): kategori tebal huruf besar, produk menjorok tanpa
-  // bullet, garis tipis antar kategori, tanpa tutorial. Urutan kategori:
-  // 1 Top Up Game, 2 Aplikasi Premium, sisanya urutan web.
-  const TOKO_GARIS_TIPIS = '───────────────';
+  // .list/.produk final (acc user 28 Des 2026, persis preview
+  // 48-list-bullet.png): kategori tebal huruf besar, produk pakai tanda
+  // bullet, garis tipis 13 karakter antar kategori (15 patah baris di WA
+  // HP user), tanpa tutorial. Urutan kategori: 1 Top Up Game,
+  // 2 Aplikasi Premium, sisanya urutan web.
+  const TOKO_GARIS_TIPIS = '─────────────';
   function tokoKategoriUrut(data) {
     const peringkat = (kat) => {
       const n = tokoNormal(kat.name);
@@ -1236,7 +1237,7 @@ function createAntiSwgc(options = {}) {
     let s = '💎 *' + TOKO_NAMA.toUpperCase() + '*';
     for (const kat of tokoKategoriUrut(data)) {
       s += '\n' + TOKO_GARIS_TIPIS + '\n*' + String(kat.name || '').toUpperCase() + '*\n' +
-        kat.produk.map((p) => '   ' + p.name + (p?.is_closed ? ' — tutup' : '')).join('\n');
+        kat.produk.map((p) => '• ' + p.name + (p?.is_closed ? ' — tutup' : '')).join('\n');
     }
     s += '\n' + TOKO_GARIS_TIPIS + '\n' + TOKO_URL.replace(/^https?:\/\//, '');
     return s;
@@ -1259,25 +1260,36 @@ function createAntiSwgc(options = {}) {
       })),
     }];
   }
-  function tokoSectionsProduk(data, kat, sekarang = Date.now()) {
-    return [{
-      title: tokoPotongRow(String(kat.name || '').toUpperCase(), 24),
-      rows: kat.produk.map((p) => {
-        const mulai = p?.is_closed ? null : tokoHargaMulai(data, p, sekarang);
-        const ket = p?.is_closed ? 'tutup sementara'
-          : mulai != null ? 'mulai ' + tokoRupiah(mulai) : 'lihat harga';
-        return {
-          title: tokoPotongRow(p.name, 24),
-          description: tokoPotongRow((String(p.name || '').length > 24 ? p.name + ' • ' : '') + ket, 72),
-          id: '.listproduk ' + encodeURIComponent(String(p.id ?? '')),
-        };
-      }),
-    }];
+  function tokoSectionsProduk(data, kat, halaman = 1, sekarang = Date.now()) {
+    // Batas list WhatsApp 10 row: kategori >10 produk dipaginasi
+    // 9 produk + Produk berikutnya (Aplikasi Premium 13 = 2 halaman,
+    // persis preview 50-filter-produk-premium.png).
+    const semua = kat.produk || [];
+    const perHalaman = semua.length > 10 ? 9 : 10;
+    const totalHalaman = Math.max(1, Math.ceil(semua.length / perHalaman));
+    const hal = Math.min(Math.max(1, Number(halaman) || 1), totalHalaman);
+    const rows = semua.slice((hal - 1) * perHalaman, hal * perHalaman).map((p) => {
+      const mulai = p?.is_closed ? null : tokoHargaMulai(data, p, sekarang);
+      const ket = p?.is_closed ? 'tutup sementara'
+        : mulai != null ? 'mulai ' + tokoRupiah(mulai) : 'lihat harga';
+      return {
+        title: tokoPotongRow(p.name, 24),
+        description: tokoPotongRow((String(p.name || '').length > 24 ? p.name + ' • ' : '') + ket, 72),
+        id: '.listproduk ' + encodeURIComponent(String(p.id ?? '')),
+      };
+    });
+    if (hal < totalHalaman) rows.push({
+      title: 'Produk berikutnya',
+      description: 'halaman ' + (hal + 1) + ' dari ' + totalHalaman,
+      id: '.listkat ' + encodeURIComponent(String(kat.id ?? '')) + ' ' + (hal + 1),
+    });
+    const judulSection = totalHalaman > 1
+      ? tokoPotongRow(String(kat.name || '') + ' • halaman ' + hal + ' dari ' + totalHalaman, 72)
+      : tokoPotongRow(String(kat.name || ''), 72);
+    return [{ title: judulSection, rows }];
   }
-  // Filter campur (acc user 28 Des 2026, preview 41-44): semua produk
-  // satu sheet tanpa label kategori, urutan teratur per kategori
-  // (Top Up Game, Aplikasi Premium, dst), 9 produk + Produk berikutnya
-  // per halaman (batas list WhatsApp 10 row).
+  // Legacy filter campur: hanya buat pesan list lama (.listhalaman)
+  // yang sudah terkirim sebelum filter balik ke kategori.
   function tokoProdukCampur(data) {
     return tokoKategoriUrut(data).flatMap((kat) => kat.produk);
   }
@@ -1305,7 +1317,7 @@ function createAntiSwgc(options = {}) {
   function tokoTeksListKategori(kat) {
     return '💎 *' + TOKO_NAMA.toUpperCase() + '*\n' + TOKO_GARIS_TIPIS + '\n' +
       '*' + String(kat.name || '').toUpperCase() + '*\n' +
-      kat.produk.map((p) => '   ' + p.name + (p?.is_closed ? ' — tutup' : '')).join('\n') +
+      kat.produk.map((p) => '• ' + p.name + (p?.is_closed ? ' — tutup' : '')).join('\n') +
       '\n' + TOKO_GARIS_TIPIS + '\n' + TOKO_URL.replace(/^https?:\/\//, '');
   }
   function tokoTeksKategori(data, kat) {
@@ -1317,14 +1329,14 @@ function createAntiSwgc(options = {}) {
   // .produk tanpa nama: NAMA PRODUK DOANG per kategori, ringkas.
   // Harga/varian hanya muncul di detail produknya.
   function tokoTeksSemuaProduk(data) {
-    let s = '🛍️ *PRODUK ' + TOKO_NAMA.toUpperCase() + '*\n' + TOKO_GARIS + '\n' +
-      labelTeks('Status') + ' nama produk saja, harga muncul di detailnya.\n' +
-      labelTeks('Cara') + ' ketik nama/singkatannya buat lihat harga:\n';
+    // Sama persis format .list final: kategori tebal huruf besar,
+    // produk bullet, garis 13 karakter, nama saja tanpa harga/tutorial.
+    let s = '🛍️ *PRODUK ' + TOKO_NAMA.toUpperCase() + '*';
     for (const kat of tokoKategoriUrut(data)) {
-      s += '\n🗂️ *' + String(kat.name || '').toUpperCase() + '*\n';
-      s += kat.produk.map(tokoBarisNama).join('\n') + '\n';
+      s += '\n' + TOKO_GARIS_TIPIS + '\n*' + String(kat.name || '').toUpperCase() + '*\n' +
+        kat.produk.map((p) => '• ' + p.name + (p?.is_closed ? ' — tutup' : '')).join('\n');
     }
-    s += '\n' + TOKO_GARIS + '\n➜ *Langkah berikutnya:* *.produk ff* • *.produk ml* • *.produk netflix*, atau langsung *.ff* • *.ml* • *.pubg*.\n🌐 ' + TOKO_URL;
+    s += '\n' + TOKO_GARIS_TIPIS + '\n' + TOKO_URL.replace(/^https?:\/\//, '');
     return s;
   }
   function tokoCaraProduk() {
@@ -2190,12 +2202,12 @@ function createAntiSwgc(options = {}) {
       const data = hasil.data;
       const sekarang = Date.now();
       if (cmd === 'list' || cmd === 'listkat' || cmd === 'listproduk' || cmd === 'listhalaman') {
-        // Varian A minimal + filter campur: .list -> sheet semua produk
-        // campur teratur per kategori, 9 + Produk berikutnya per halaman
-        // (.listhalaman) -> ketuk produk (.listproduk) -> detail + .order.
-        // .listkat lama tetap ditangani buat pesan list versi sebelumnya.
-        // Teks varian A jadi isi list dan fallback bila interaktif gagal;
-        // .list teks memaksa versi teks saja.
+        // Final acc user: .list -> Pilih Kategori (8 kategori + jumlah
+        // produk) -> ketuk kategori (.listkat) -> sheet produk kategori
+        // itu (9 + Produk berikutnya bila >10) -> ketuk produk
+        // (.listproduk) -> detail + .order. Teks bullet jadi isi list
+        // dan fallback bila interaktif gagal; .list teks = teks saja.
+        // .listhalaman campur lama tetap ditangani buat pesan lama.
         const catatanBasi = hasil?.stale
           ? '\n⚠️ data terakhir per ' + tokoJam(hasil.diambilPada)
           : '';
@@ -2218,7 +2230,9 @@ function createAntiSwgc(options = {}) {
           return true;
         }
         if (cmd === 'listkat' && arg.trim()) {
-          let idKat = arg.trim();
+          const bagianKat = arg.trim().split(/\s+/);
+          let idKat = bagianKat[0];
+          const halamanKat = parseInt(bagianKat[1], 10) || 1;
           try { idKat = decodeURIComponent(idKat); } catch {}
           const kat = tokoKategoriUrut(data).find((k) =>
             String(k.id) === idKat || tokoNormal(k.name) === tokoNormal(idKat));
@@ -2226,7 +2240,7 @@ function createAntiSwgc(options = {}) {
             await reply(teksError('KATEGORI TIDAK KETEMU', 'kategori pilihanmu sudah tidak ada di katalog web.', 'ketik *.list* buat pilih lagi ya kak.\n🌐 ' + TOKO_URL) + tokoCatatanStale(hasil));
             return true;
           }
-          await tokoKirimList(sock, jid, msg, tokoSectionsProduk(data, kat, sekarang),
+          await tokoKirimList(sock, jid, msg, tokoSectionsProduk(data, kat, halamanKat, sekarang),
             { judul: 'Pilih Produk', isi: tokoTeksListKategori(kat) + catatanBasi, footer: TOKO_URL.replace(/^https?:\/\//, '') },
             tokoTeksListKategori(kat) + catatanBasi);
           return true;
@@ -2236,8 +2250,8 @@ function createAntiSwgc(options = {}) {
           await tokoKirim(sock, jid, msg, { texts: tokoPotong(teksA) });
           return true;
         }
-        await tokoKirimList(sock, jid, msg, tokoSectionsCampur(data, 1, sekarang),
-          { judul: 'Pilih Produk', isi: teksA, footer: TOKO_URL.replace(/^https?:\/\//, '') },
+        await tokoKirimList(sock, jid, msg, tokoSectionsKategori(data),
+          { judul: 'Pilih Kategori', isi: teksA, footer: TOKO_URL.replace(/^https?:\/\//, '') },
           teksA);
         return true;
       }
@@ -2314,7 +2328,8 @@ function createAntiSwgc(options = {}) {
         return true;
       }
       // .produk / .harga / .kategori / shortcut (.ff .ml dst)
-      const kataCari = TOKO_SHORTCUT.includes(cmd) ? cmd : arg;
+      const kataCari = TOKO_SHORTCUT.includes(cmd) ? cmd
+        : /^(teks|text|all|semua)$/i.test(arg.trim()) ? '' : arg;
       if (cmd === 'kategori' || kataCari) {
         const r = tokoCari(data, kataCari);
         if (r.jenis === 'produk') { await tokoKirim(sock, jid, msg, tokoDetailBalasan(data, r.produk, sekarang, hasil)); return true; }
@@ -2327,8 +2342,8 @@ function createAntiSwgc(options = {}) {
         await reply(teksError('PRODUK TIDAK KETEMU', 'produk *' + kataCari + '* tidak ketemu di katalog web. Kategori yang ada: ' + kats, 'ketik *.produk* buat lihat semua, atau *.list*.\n🌐 ' + TOKO_URL) + tokoCatatanStale(hasil));
         return true;
       }
-      // .produk tanpa nama: teks nama produk doang + filter campur
-      // persis .list (Pilih Produk, 9 + Produk berikutnya per halaman).
+      // .produk tanpa nama: teks nama produk bullet + filter kategori
+      // persis .list (Pilih Kategori -> produk kategori -> detail).
       // .produk teks memaksa versi teks saja.
       const teksProduk = tokoTeksSemuaProduk(data) +
         (hasil?.stale ? '\n⚠️ data terakhir per ' + tokoJam(hasil.diambilPada) : '');
@@ -2336,8 +2351,8 @@ function createAntiSwgc(options = {}) {
         await tokoKirim(sock, jid, msg, { texts: tokoPotong(teksProduk) });
         return true;
       }
-      await tokoKirimList(sock, jid, msg, tokoSectionsCampur(data, 1, sekarang),
-        { judul: 'Pilih Produk', isi: teksProduk, footer: TOKO_URL.replace(/^https?:\/\//, '') },
+      await tokoKirimList(sock, jid, msg, tokoSectionsKategori(data),
+        { judul: 'Pilih Kategori', isi: teksProduk, footer: TOKO_URL.replace(/^https?:\/\//, '') },
         teksProduk);
       return true;
     } catch (e) {
