@@ -1264,41 +1264,42 @@ function createAntiSwgc(options = {}) {
   }
   function tokoCaraOrder() {
     return '🛒 *.order* — format order siap salin-isi\n\nCara pakai:\n' +
-      '• *.order <produk>* — contoh: .order ff\n' +
-      '• *.order <singkatan> <varian>* — contoh: .order ff 140 diamond, .order ml 86 diamond\n' +
+      '• *.order <produk>* — contoh: .order ff (format muncul, variannya isi manual)\n' +
+      '• *.order <singkatan> <nominal>* — contoh: .order ff 140 dm, .order ml 86 dm ' +
+      '(variannya otomatis terisi di format)\n' +
       '• Belum tahu produknya? Ketik *.produk* dulu\n\n' +
-      'Bot kasih formatnya, kamu salin, isi, lalu kirim ke admin/grup order. ' +
+      'Salin formatnya, isi, lalu kirim di grup ini. ' +
       'Harga varian yang disebut ikut tampil sesuai web.';
   }
   function tokoTeksOrder(data, produk, sisa = '', sekarang = Date.now()) {
     if (produk?.is_closed) {
       return '⛔ *' + produk.name + '* lagi TUTUP SEMENTARA, belum bisa diorder.\n' +
-        'Cek lagi nanti atau tanya admin ya.\n👤 Chat admin: ' + (tokoLinkAdmin(data) || TOKO_URL) +
-        '\n🌐 Web: ' + TOKO_URL;
+        'Cek lagi nanti ya kak.';
     }
     const varian = tokoCariVarian(data, produk, sisa);
     const flash = tokoFlash(data, produk.id, sekarang);
+    // Format bersih siap salin: tanpa link web/chat admin (pelanggan sudah
+    // di grup). Tanpa nominal, Varian kosong untuk diisi manual; nominal
+    // yang cocok varian web otomatis terisi (mis. .order ff 140 dm).
     let s = '🛒 *FORMAT ORDER ' + TOKO_NAMA.toUpperCase() + '*\n' + TOKO_GARIS + '\n' +
-      'Salin format di bawah, isi, lalu kirim ke admin/grup order ya:\n\n' +
+      'Salin format di bawah, isi, lalu kirim di grup ini ya:\n\n' +
       '```\n🛒 ORDER ' + TOKO_NAMA + '\n' +
       '📦 Produk: ' + produk.name + '\n' +
-      '💎 Varian: ' + (varian ? varian.name : (sisa || '(isi varian/nominalnya)')) + '\n';
+      '💎 Varian: ' + (varian ? varian.name : (sisa || '')) + '\n';
     for (const label of tokoFieldOrder(produk)) s += '🆔 ' + label + ': \n';
-    s += '💳 Pembayaran: \n📝 Catatan: \n```\n';
+    s += '💳 Pembayaran: \n📝 Catatan: \n```';
     if (varian) {
       const h = tokoHargaVarian(varian, flash);
-      s += '\n💰 Harga ' + varian.name + ': ' +
+      s += '\n\n💰 Harga ' + varian.name + ': ' +
         (h.adaDiskon ? '~' + tokoRupiah(h.normal) + '~ *' + tokoRupiah(h.total) + '*' : '*' + tokoRupiah(h.total) + '*') +
-        (flash ? ' 🔥 FLASH SALE -' + Number(flash.discount_percent) + '%' : '') + '\n';
+        (flash ? ' 🔥 FLASH SALE -' + Number(flash.discount_percent) + '%' : '');
     } else if (sisa) {
-      s += '\n⚠️ Varian "' + sisa + '" belum ketemu persis di web — cek pilihan variannya: *.produk ' +
-        produk.name.toLowerCase() + '*\n';
+      const pintas = TOKO_SHORTCUT.find((k) => TOKO_ALIAS[k] === tokoNormal(produk.name));
+      s += '\n\n⚠️ Nominal "' + sisa + '" tidak ditemukan di list varian — cek dulu: *.' +
+        (pintas || ('produk ' + produk.name.toLowerCase())) + '*';
     }
     const bayar = tokoPembayaranWeb(data).map((p) => p.name).join(' / ');
-    if (bayar) s += '💳 Pembayaran yang diterima: ' + bayar + ' (detail: *.bayar*)\n';
-    s += '🛒 Order di web: ' + tokoLinkProduk(produk);
-    const admin = tokoLinkAdmin(data, 'Halo Admin ' + TOKO_NAMA + ', saya mau order ' + produk.name + '. Tolong dibantu ya.');
-    if (admin) s += '\n👤 Chat admin: ' + admin;
+    if (bayar) s += '\n💳 Pembayaran: ' + bayar + ' (detail: *.bayar*)';
     return s;
   }
   // 2) .cekorder — pelanggan cek order miliknya sendiri saja
@@ -1485,7 +1486,7 @@ function createAntiSwgc(options = {}) {
       '1️⃣ Ketik *.list* atau *.produk* buat lihat produknya\n' +
       '2️⃣ Ketik nama/singkatannya, contoh *.ff* atau *.produk ml*, buat lihat varian + harga\n' +
       '3️⃣ Ketik *.order <produk>* — bot kasih format order, salin & isi ID/nickname kamu\n' +
-      '4️⃣ Kirim format terisi ke admin/grup order, lalu bayar (detail: *.bayar*)\n' +
+      '4️⃣ Kirim format terisi di grup ini, lalu bayar (detail: *.bayar*)\n' +
       '5️⃣ Kirim bukti bayar — admin tandai *.proses*, kamu bisa cek pakai *.cekorder*\n' +
       '6️⃣ Selesai admin tandai *.done*. Jangan lupa testimoni ya ⭐\n';
     if (tutorial) s += '\n🎬 Video tutorial order: ' + tutorial + '\n';
@@ -4427,9 +4428,13 @@ function createAntiSwgc(options = {}) {
         const kat3 = await tokoAmbil();
         const parsedFf = tokoParseOrder(kat3.data, 'ff');
         const tOrder = parsedFf.produk ? tokoTeksOrder(kat3.data, parsedFf.produk, parsedFf.sisa) : '';
+        const parsed140 = tokoParseOrder(kat3.data, 'ff 140 dm');
+        const tOrder140 = parsed140.produk ? tokoTeksOrder(kat3.data, parsed140.produk, parsed140.sisa) : '';
         hasil.push(((parsedFf.produk && /free fire/i.test(parsedFf.produk.name) &&
-          tOrder.includes('FORMAT ORDER') && tOrder.includes('Pembayaran')) ? '✅' : '❌') +
-          ' toko .order format + alias ff (dicek beneran)');
+          tOrder.includes('FORMAT ORDER') && tOrder.includes('Varian: \n') &&
+          !/chat admin|wa\.me|\?produk=/i.test(tOrder) &&
+          /Varian: 140/.test(tOrder140) && !/chat admin|wa\.me|\?produk=/i.test(tOrder140)) ? '✅' : '❌') +
+          ' toko .order ff format kosong + 140 dm otomatis terisi, tanpa chat admin/link (dicek beneran)');
         const tBayar = tokoTeksBayar(kat3.data);
         hasil.push(((tokoPembayaranWeb(kat3.data).length > 0 && tBayar.includes('CARA BAYAR')) ? '✅' : '❌') +
           ' toko .bayar metode dari web (dicek beneran) ' + tokoPembayaranWeb(kat3.data).map((p) => p.name).join('/'));
