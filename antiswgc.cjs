@@ -1320,7 +1320,7 @@ function createAntiSwgc(options = {}) {
     let s = '🛍️ *PRODUK ' + TOKO_NAMA.toUpperCase() + '*\n' + TOKO_GARIS + '\n' +
       labelTeks('Status') + ' nama produk saja, harga muncul di detailnya.\n' +
       labelTeks('Cara') + ' ketik nama/singkatannya buat lihat harga:\n';
-    for (const kat of tokoKategori(data)) {
+    for (const kat of tokoKategoriUrut(data)) {
       s += '\n🗂️ *' + String(kat.name || '').toUpperCase() + '*\n';
       s += kat.produk.map(tokoBarisNama).join('\n') + '\n';
     }
@@ -2298,8 +2298,18 @@ function createAntiSwgc(options = {}) {
         await reply(teksError('PRODUK TIDAK KETEMU', 'produk *' + kataCari + '* tidak ketemu di katalog web. Kategori yang ada: ' + kats, 'ketik *.produk* buat lihat semua, atau *.list*.\n🌐 ' + TOKO_URL) + tokoCatatanStale(hasil));
         return true;
       }
-      // .produk tanpa nama: nama produk doang, ringkas per kategori
-      await tokoKirim(sock, jid, msg, { texts: tokoPotong(tokoTeksSemuaProduk(data) + tokoCatatanStale(hasil)) });
+      // .produk tanpa nama: teks nama produk doang + filter campur
+      // persis .list (Pilih Produk, 9 + Produk berikutnya per halaman).
+      // .produk teks memaksa versi teks saja.
+      const teksProduk = tokoTeksSemuaProduk(data) +
+        (hasil?.stale ? '\n⚠️ data terakhir per ' + tokoJam(hasil.diambilPada) : '');
+      if (/^(teks|text|all|semua)$/i.test(arg.trim())) {
+        await tokoKirim(sock, jid, msg, { texts: tokoPotong(teksProduk) });
+        return true;
+      }
+      await tokoKirimList(sock, jid, msg, tokoSectionsCampur(data, 1, sekarang),
+        { judul: 'Pilih Produk', isi: teksProduk, footer: TOKO_URL.replace(/^https?:\/\//, '') },
+        teksProduk);
       return true;
     } catch (e) {
       log('toko: error perintah .' + cmd + ':', e?.message);
@@ -7064,7 +7074,7 @@ function createAntiSwgc(options = {}) {
     return false;
   }
 
-  return { _porno: { skorPorno, nsfwStatus, pastikanNsfw, cekPornoBuffer, nodeMediaPorno }, _backup: { buatBackup, parseBackup, terapkanBackup, ringkasanBackup, backupAutoStore, backupAutoJatuhTempo, cekBackupAuto, kirimBackupKe }, _autoblock: { autoblockPmStore, tanganiPmMasuk, handleCall }, handleCall, _desah: { packStikerDariWebp, nodeMediaDesah, fingerprintPcm, kemiripanSuara, audioDariAudioSticker, skorDesahYamnet, yamnetStatus, pastikanYamnet, cekDesahYamnetPcm, cekDesahAi }, handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksList: tokoTeksList, kategoriUrut: tokoKategoriUrut, sectionsKategori: tokoSectionsKategori, sectionsProduk: tokoSectionsProduk, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
+  return { _porno: { skorPorno, nsfwStatus, pastikanNsfw, cekPornoBuffer, nodeMediaPorno }, _backup: { buatBackup, parseBackup, terapkanBackup, ringkasanBackup, backupAutoStore, backupAutoJatuhTempo, cekBackupAuto, kirimBackupKe }, _autoblock: { autoblockPmStore, tanganiPmMasuk, handleCall }, handleCall, _desah: { packStikerDariWebp, nodeMediaDesah, fingerprintPcm, kemiripanSuara, audioDariAudioSticker, skorDesahYamnet, yamnetStatus, pastikanYamnet, cekDesahYamnetPcm, cekDesahAi }, handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksList: tokoTeksList, kategoriUrut: tokoKategoriUrut, sectionsKategori: tokoSectionsKategori, sectionsProduk: tokoSectionsProduk, sectionsCampur: tokoSectionsCampur, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
     teksOrder: tokoTeksOrder, parseOrder: tokoParseOrder, caraOrder: tokoCaraOrder,
     teksCekOrder: tokoTeksCekOrder, orderMilik: tokoOrderMilik, teksRekap: tokoTeksRekap,
     teksBayar: tokoTeksBayar, linkTestimoni: tokoLinkTestimoni, teksTestimoni: tokoTeksTestimoni,
