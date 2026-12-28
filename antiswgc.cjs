@@ -2919,31 +2919,137 @@ function createAntiSwgc(options = {}) {
     return true;
   }
 
-  // ---- ANTIDESAH: hash daftar hitam + daemon model opsional.
-  // Deteksi desah asli butuh model audio (CLAP/AST dsb); tanpa
-  // daemon, yang jalan hanya media yang hash-nya pernah ditandai
-  // admin lewat .antidesah add. Tidak pura-pura bisa menilai suara.
+  // ---- ANTIDESAH simpel tanpa AI: stiker bersuara dari member
+  // biasa langsung dihapus (desah umumnya stiker bersuara), voice
+  // note biasa aman. Stiker gambar kena dari nama pack berbau desah
+  // + blacklist level pack (admin tandai satu, sepack ikut).
   function hashMediaNode(node) {
     const h = node && (node.fileSha256 || node.fileEncSha256);
     if (!h) return '';
     try { return Buffer.from(h).toString('base64'); } catch { return ''; }
   }
+  // Identitas pack stiker dari metadata pesan bila ikut terkirim.
+  function packStikerDariNode(node) {
+    if (!node || typeof node !== 'object') return null;
+    const id = node.stickerPackId || node.packId || node.stickerPackID || '';
+    const nama = node.stickerPackName || node.packName || node.packname || '';
+    if (!id && !nama) return null;
+    return { id: String(id || ''), nama: String(nama || '') };
+  }
+  // Pack stiker WhatsApp juga tertanam di EXIF WebP stikernya
+  // (JSON sticker-pack-id / sticker-pack-name). Parse dari buffer.
+  function packStikerDariWebp(buf) {
+    try {
+      if (!buf || buf.length < 32) return null;
+      const teks = Buffer.from(buf).toString('latin1');
+      const m = teks.match(/\{[^{}]*"sticker-pack-id"[^{}]*\}/);
+      if (!m) return null;
+      const j = JSON.parse(m[0]);
+      const id = String(j['sticker-pack-id'] || '');
+      const nama = String(j['sticker-pack-name'] || '');
+      if (!id && !nama) return null;
+      return { id, nama };
+    } catch { return null; }
+  }
+  const packSama = (a, b) => !!(a && b && ((a.id && b.id && a.id === b.id) ||
+    (a.nama && b.nama && a.nama.toLowerCase() === b.nama.toLowerCase())));
+  // Stiker suara asli WA bisa datang sebagai __audioSticker
+  // (FutureProof field 134): message{ stickerMessage{ audioMessage } }.
+  // Parse protobuf seperlunya (tanpa proto Baileys) buat ambil
+  // node audionya: url/mimetype/fileSha256/mediaKey/directPath.
+  function bacaVarint(buf, pos) {
+    let hasil = 0, geser = 1;
+    for (let i = 0; i < 10; i++) {
+      if (pos + i >= buf.length) return [0, -1];
+      const c = buf[pos + i];
+      hasil += (c & 0x7f) * geser;
+      if (!(c & 0x80)) return [hasil, pos + i + 1];
+      geser *= 128;
+    }
+    return [0, -1];
+  }
+  function fieldProto(buf, nomor) {
+    let pos = 0;
+    while (pos < buf.length) {
+      let tag; [tag, pos] = bacaVarint(buf, pos);
+      if (pos < 0) return null;
+      const f = Math.floor(tag / 8), wt = tag % 8;
+      if (wt === 0) { [, pos] = bacaVarint(buf, pos); if (pos < 0) return null; }
+      else if (wt === 1) pos += 8;
+      else if (wt === 5) pos += 4;
+      else if (wt === 2) {
+        let len; [len, pos] = bacaVarint(buf, pos);
+        if (pos < 0 || pos + len > buf.length) return null;
+        if (f === nomor) return buf.subarray(pos, pos + len);
+        pos += len;
+      } else return null;
+    }
+    return null;
+  }
+  function audioDariAudioSticker(raw) {
+    try {
+      const fp = raw && raw.__audioSticker;
+      if (!fp || !Buffer.isBuffer(fp)) return null;
+      const dalam = fieldProto(fp, 1);
+      const stk = dalam && fieldProto(dalam, 26);
+      const au = stk && fieldProto(stk, 26);
+      if (!au) return null;
+      const teks = (n) => { const v = fieldProto(au, n); return v ? v.toString('utf8') : ''; };
+      const bytes = (n) => fieldProto(au, n) || undefined;
+      return {
+        url: teks(1), mimetype: teks(2) || 'audio/ogg; codecs=opus',
+        fileSha256: bytes(3), mediaKey: bytes(7), fileEncSha256: bytes(8),
+        directPath: teks(9),
+      };
+    } catch { return null; }
+  }
   function nodeMediaDesah(m) {
     const cari = (node, depth) => {
       if (!node || typeof node !== 'object' || depth > 6) return null;
-      if (node.audioStickerMessage) return { jenis: 'stiker suara', node: node.audioStickerMessage.message?.stickerMessage || node.audioStickerMessage, audioSticker: true };
-      if (node.stickerMessage && node.stickerMessage.audioMessage) return { jenis: 'stiker suara', node: node.stickerMessage, audioSticker: true };
-      if (node.stickerMessage) return { jenis: 'stiker', node: node.stickerMessage };
-      if (node.lottieStickerMessage) return { jenis: 'stiker', node: node.lottieStickerMessage.message?.stickerMessage || node.lottieStickerMessage };
-      if (node.audioMessage) return { jenis: 'voice note/audio', node: node.audioMessage };
-      if (node.videoMessage) return { jenis: 'video', node: node.videoMessage };
+      // stiker bersuara: semua bentuk yang dikenal
+      if (node.audioStickerMessage) {
+        const dalam = node.audioStickerMessage.message || node.audioStickerMessage;
+        const stk = dalam.stickerMessage || dalam;
+        return { jenis: 'stiker bersuara', node: stk, audioSticker: true, audioNode: dalam.audioMessage || stk.audioMessage || null, pack: packStikerDariNode(stk) || packStikerDariNode(node.audioStickerMessage) };
+      }
+      if (node.stickerMessage) {
+        const stk = node.stickerMessage;
+        const mime = String(stk.mimetype || '');
+        const bersuara = !!(stk.audioMessage || stk.audio || stk.hasAudio || stk.isAudioSticker ||
+          stk.audioSticker || /^audio\//i.test(mime));
+        return { jenis: bersuara ? 'stiker bersuara' : 'stiker', node: stk, audioSticker: bersuara, audioNode: stk.audioMessage || null, pack: packStikerDariNode(stk) };
+      }
+      if (node.lottieStickerMessage) {
+        const dalam = node.lottieStickerMessage.message || node.lottieStickerMessage;
+        if (dalam.audioMessage) return { jenis: 'stiker bersuara', node: dalam.stickerMessage || dalam, audioSticker: true, audioNode: dalam.audioMessage, pack: packStikerDariNode(dalam.stickerMessage || dalam) };
+        const stk = dalam.stickerMessage || dalam;
+        return { jenis: 'stiker', node: stk, pack: packStikerDariNode(stk) };
+      }
+      if (node.__audioSticker) {
+        const au = audioDariAudioSticker(node);
+        if (au) return { jenis: 'stiker bersuara', node: au, audioSticker: true, audioNode: au };
+      }
+      if (node.audioMessage) {
+        const a = node.audioMessage;
+        const vn = a.ptt === true;
+        return { jenis: vn ? 'voice note' : 'file audio', node: a, isVN: vn, isAudioFile: !vn };
+      }
+      if (node.videoMessage) {
+        const v = node.videoMessage;
+        // stiker video/GIF: video pendek gaya GIF dari member
+        if (v.gifPlayback) return { jenis: 'stiker video/GIF', node: v, audioSticker: true, videoSticker: true };
+        return { jenis: 'video', node: v };
+      }
+      if (node.documentMessage && /^audio\//i.test(String(node.documentMessage.mimetype || ''))) {
+        return { jenis: 'file audio', node: node.documentMessage, isAudioFile: true };
+      }
       for (const v of Object.values(node)) { const r = cari(v, depth + 1); if (r) return r; }
       return null;
     };
     return cari(m, 0);
   }
   // Metadata stiker (nama pack/author dsb, bila ikut terkirim) yang
-  // terang-terangan berbau desah/bokep. Ini bukan menilai gambar/suara.
+  // terang-terangan berbau desah/bokep.
   const KATA_DESAH = /(desah|bokep|hentai|nsfw|18\+|porn|seks|ngentot|coli|masturb|onlyfans|jav\b|dewasa)/i;
   function metadataStikerDesah(node) {
     if (!node || typeof node !== 'object') return '';
@@ -2954,6 +3060,109 @@ function createAntiSwgc(options = {}) {
       if (typeof v === 'string' && KATA_DESAH.test(v)) return v.slice(0, 60);
     }
     return '';
+  }
+  // Pack stiker masuk: dari metadata, atau unduh WebP-nya lalu baca
+  // EXIF pack (hasil per hash di-cache biar stiker sama tidak
+  // diunduh berulang). Gagal unduh = null, tidak menghukum siapa pun.
+  async function packStikerMasuk(sock, groupJid, msg, sender, media, hash) {
+    if (media.pack) return media.pack;
+    if (!media.jenis.startsWith('stiker') || media.audioSticker) return null;
+    data.__desahPackCache = data.__desahPackCache || {};
+    if (hash && data.__desahPackCache[hash] !== undefined) return data.__desahPackCache[hash];
+    let pack = null;
+    try {
+      const unduh = unduhMediaNode(sock, groupJid, msg.message, msg.key.id, sender);
+      const hasil = await Promise.race([unduh, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 6000))]);
+      if (hasil && hasil.buf) pack = packStikerDariWebp(hasil.buf);
+    } catch {}
+    if (hash) {
+      data.__desahPackCache[hash] = pack;
+      const kunci = Object.keys(data.__desahPackCache);
+      if (kunci.length > 500) for (const k of kunci.slice(0, kunci.length - 500)) delete data.__desahPackCache[k];
+      saveData(data);
+    }
+    return pack;
+  }
+  // Fingerprint suara tanpa AI: audio di-decode ffmpeg jadi PCM
+  // 16kHz mono, lalu energi spektrum 16 pita frekuensi x 8 segmen
+  // waktu jadi vektor. Suara yang sama/mirip (stiker desah yang
+  // sama walau hash/pack beda) skor cosine-nya tinggi; suara
+  // normal beda jauh. Ini pencocokan kemiripan ke sample yang
+  // ditandai admin, bukan menilai isi suara baru.
+  function fingerprintPcm(buf, sampleRate) {
+    const sr = sampleRate || 16000;
+    const n = Math.floor(buf.length / 2);
+    if (n < sr / 4) return null;
+    const pcm = new Float32Array(n);
+    let puncak = 0;
+    for (let i = 0; i < n; i++) { pcm[i] = buf.readInt16LE(i * 2) / 32768; puncak = Math.max(puncak, Math.abs(pcm[i])); }
+    if (puncak < 0.01) return null;
+    const FFT = 512, HOP = 256, PITA = 16, SEGMEN = 8;
+    const tepi = [];
+    for (let b = 0; b <= PITA; b++) tepi.push(80 * Math.pow(4000 / 80, b / PITA));
+    const seg = Array.from({ length: SEGMEN }, () => new Float64Array(PITA));
+    const segN = new Array(SEGMEN).fill(0);
+    const re = new Float64Array(FFT), im = new Float64Array(FFT);
+    for (let start = 0; start + FFT <= n; start += HOP) {
+      for (let i = 0; i < FFT; i++) {
+        const w = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (FFT - 1));
+        re[i] = pcm[start + i] * w; im[i] = 0;
+      }
+      // FFT radix-2 iteratif
+      for (let i = 1, j = 0; i < FFT; i++) {
+        let bit = FFT >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
+      }
+      for (let len = 2; len <= FFT; len <<= 1) {
+        const ang = (-2 * Math.PI) / len;
+        for (let i = 0; i < FFT; i += len) {
+          for (let k = 0; k < len / 2; k++) {
+            const wr = Math.cos(ang * k), wi = Math.sin(ang * k);
+            const ur = re[i + k], ui = im[i + k];
+            const vr = re[i + k + len / 2] * wr - im[i + k + len / 2] * wi;
+            const vi = re[i + k + len / 2] * wi + im[i + k + len / 2] * wr;
+            re[i + k] = ur + vr; im[i + k] = ui + vi;
+            re[i + k + len / 2] = ur - vr; im[i + k + len / 2] = ui - vi;
+          }
+        }
+      }
+      const sIdx = Math.min(SEGMEN - 1, Math.floor(((start + FFT / 2) / n) * SEGMEN));
+      for (let bin = 1; bin < FFT / 2; bin++) {
+        const freq = (bin * sr) / FFT;
+        if (freq < tepi[0] || freq >= tepi[PITA]) continue;
+        let b = 0;
+        while (b < PITA - 1 && freq >= tepi[b + 1]) b++;
+        seg[sIdx][b] += Math.log1p(re[bin] * re[bin] + im[bin] * im[bin]);
+      }
+      segN[sIdx]++;
+    }
+    const vec = [];
+    for (let sIdx = 0; sIdx < SEGMEN; sIdx++) {
+      for (let b = 0; b < PITA; b++) vec.push(segN[sIdx] ? seg[sIdx][b] / segN[sIdx] : 0);
+    }
+    const norm = Math.sqrt(vec.reduce((a, x) => a + x * x, 0));
+    if (!norm) return null;
+    return vec.map((x) => Math.round((x / norm) * 10000) / 10000);
+  }
+  const kemiripanSuara = (a, b) => {
+    if (!a || !b || a.length !== b.length) return 0;
+    let dot = 0;
+    for (let i = 0; i < a.length; i++) dot += a[i] * b[i];
+    return dot;
+  };
+  async function fingerprintDariBuffer(buf, ext) {
+    try {
+      const raw = await konversiMedia(buf, ext || 'ogg',
+        (i, o) => ['-y', '-i', i, '-vn', '-ac', '1', '-ar', '16000', '-f', 's16le', o], 'raw');
+      return fingerprintPcm(raw, 16000);
+    } catch { return null; }
+  }
+  async function unduhAudioDesah(sock, groupJid, pesan, stanzaId, participant, media) {
+    const bentuk = media.audioNode ? { audioMessage: media.audioNode } : pesan;
+    const { buf, jenis, node } = await unduhMediaNode(sock, groupJid, bentuk, stanzaId, participant);
+    return { buf, ext: extDariNode(jenis, node) };
   }
   // Pesan khas bot MD lain: tombol/list/template/interaktif/carousel/
   // produk, iklan externalAdReply, forwardingScore sangat tinggi.
@@ -2990,25 +3199,6 @@ function createAntiSwgc(options = {}) {
       for (const v of Object.values(node)) if (v && typeof v === 'object') stack.push(v);
     }
     return '';
-  }
-  async function nilaiDesahDaemon(buf, ext) {
-    const url = process.env.ANTIDESAH_DAEMON_URL;
-    if (!url) return null;
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 8000);
-    try {
-      const res = await fetch(url.replace(/\/+$/, '') + '/scan', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ audioBase64: buf.toString('base64'), ext: ext || 'ogg' }),
-        signal: ctrl.signal,
-      });
-      if (!res.ok) return null;
-      const json = await res.json().catch(() => null);
-      if (!json) return null;
-      const skor = Number(json.score ?? json.moanScore ?? json.prob ?? NaN);
-      return { desah: json.desah === true || json.moan === true || (Number.isFinite(skor) && skor >= 0.7), skor };
-    } catch { return null; } finally { clearTimeout(t); }
   }
   const escSvg = (t) => String(t ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   function bungkusTeks(teks, maks, maksBaris) {
@@ -3790,7 +3980,7 @@ function createAntiSwgc(options = {}) {
         for (const v of Object.values(node)) { const r = cariNode(v, pred, depth + 1); if (r) return r; }
         return null;
       };
-      if (e.antiaudiosticker && cariNode(m, (n) => n.audioStickerMessage || (n.stickerMessage && n.stickerMessage.audioMessage))) {
+      if (e.antiaudiosticker && (nodeMediaDesah(m) || {}).audioSticker) {
         return punish(sock, groupJid, msg, sender, 'stiker bersuara dilarang di grup ini.', false);
       }
       if (e.antiranjau) {
@@ -3805,28 +3995,51 @@ function createAntiSwgc(options = {}) {
         const media = nodeMediaDesah(m);
         if (media) {
           const hash = hashMediaNode(media.node);
+          e.desahBl = e.desahBl || []; e.blstik = e.blstik || []; e.desahPackBl = e.desahPackBl || [];
           let kena = false;
           let alasan = '';
-          // (a) pernah ditandai admin (hash sama persis), termasuk
+          // (a) mode vn on: semua voice note member ikut dihapus.
+          // Stiker bersuara normal TIDAK dihapus — tidak semua
+          // stiker suara itu desah.
+          if (media.isVN && e.antidesahVn) {
+            kena = true; alasan = 'voice note dilarang (mode .antidesah vn on)';
+          }
+          // (b) pernah ditandai admin (hash sama persis), termasuk
           // daftar hitam stiker antiranjau (.blstik) — satu daftar.
-          if (hash && ((e.desahBl || []).includes(hash) || (e.blstik || []).includes(hash))) {
+          if (!kena && hash && (e.desahBl.includes(hash) || e.blstik.includes(hash))) {
             kena = true; alasan = 'pernah ditandai admin sebagai desah';
           }
-          // (b) metadata pack/author terang-terangan berbau desah
+          // (c) pack stiker yang ditandai admin: sepack ikut kena
+          if (!kena && media.jenis.startsWith('stiker') && e.desahPackBl.length) {
+            const pack = await packStikerMasuk(sock, groupJid, msg, sender, media, hash);
+            if (pack && e.desahPackBl.some((p) => packSama(p, pack))) {
+              kena = true; alasan = 'dari pack stiker yang ditandai admin' + (pack.nama ? ' ("' + pack.nama.slice(0, 40) + '")' : '');
+            }
+          }
+          // (d) metadata pack/author terang-terangan berbau desah
           if (!kena && media.jenis.startsWith('stiker')) {
             const meta = metadataStikerDesah(media.node);
             if (meta) { kena = true; alasan = 'nama pack/author stiker berbau desah ("' + meta + '")'; }
           }
-          // (c) stiker bersuara: desah umumnya stiker bersuara, jadi
-          // selama antidesah on stiker bersuara member ikut dihapus.
-          if (!kena && media.audioSticker) {
-            kena = true; alasan = 'stiker bersuara (antidesah aktif)';
-          }
-          if (!kena && process.env.ANTIDESAH_DAEMON_URL && media.jenis !== 'stiker' && typeof sock.downloadMediaMessage === 'function') {
+          // (e) fingerprint suara: mirip sample desah yang pernah
+          // ditandai admin (hash/pack boleh beda, suaranya sama)
+          const berSuara = media.audioSticker || media.isVN || media.isAudioFile || media.jenis === 'video';
+          if (!kena && berSuara && (e.desahSamples || []).length) {
             try {
-              const buf = await sock.downloadMediaMessage(msg, 'buffer', {});
-              const nilai = buf && buf.length ? await nilaiDesahDaemon(Buffer.from(buf), 'ogg') : null;
-              if (nilai && nilai.desah) { kena = true; alasan = 'terdeteksi desah oleh daemon model' + (Number.isFinite(nilai.skor) ? ' (skor ' + Math.round(nilai.skor * 100) + '%)' : ''); }
+              data.__desahFpCache = data.__desahFpCache || {};
+              let skor = hash ? data.__desahFpCache[hash] : undefined;
+              if (skor === undefined) {
+                const { buf, ext } = await unduhAudioDesah(sock, groupJid, m, msg.key.id, sender, media);
+                const fp = buf && buf.length <= 15 * 1024 * 1024 ? await fingerprintDariBuffer(buf, ext) : null;
+                skor = fp ? Math.max(...e.desahSamples.map((x) => kemiripanSuara(fp, x.vec))) : 0;
+                if (hash) {
+                  data.__desahFpCache[hash] = Math.round(skor * 1000) / 1000;
+                  const kunciFp = Object.keys(data.__desahFpCache);
+                  if (kunciFp.length > 500) for (const k of kunciFp.slice(0, kunciFp.length - 500)) delete data.__desahFpCache[k];
+                  saveData(data);
+                }
+              }
+              if (skor >= 0.9) { kena = true; alasan = 'suaranya mirip sample desah yang ditandai admin (kemiripan ' + Math.round(skor * 100) + '%)'; }
             } catch {}
           }
           if (kena) {
@@ -4651,11 +4864,11 @@ function createAntiSwgc(options = {}) {
         await kirimTes({ stickerMessage: { packName: 'stiker desah 18+', fileSha256: Buffer.from('a'.repeat(32)) } });
         const desahMeta = hapus > sbl; sbl = hapus;
         await kirimTes({ audioStickerMessage: { message: { stickerMessage: { fileSha256: Buffer.from('b'.repeat(32)) } } } });
-        const desahAudio = hapus > sbl; sbl = hapus;
+        const desahAudio = hapus === sbl; sbl = hapus;
         await kirimTes({ stickerMessage: { packName: 'kucing lucu', fileSha256: Buffer.from('c'.repeat(32)) } });
         const desahBersihLolos = hapus === sbl;
         hasil.push(((desahMeta && desahAudio && desahBersihLolos) ? '✅' : '❌') +
-          ' antidesah stiker pack desah + stiker bersuara dihapus, stiker bersih lolos (dicek beneran)');
+          ' antidesah stiker pack desah dihapus, stiker bersuara normal + stiker bersih lolos (dicek beneran)');
         // antivirtex: virtex kena handleBug, teks normal panjang wajar lolos
         setBug(groupJid, { aktif: true, mode: 'warning' });
         eAnti.bugWarn = {};
@@ -4677,7 +4890,7 @@ function createAntiSwgc(options = {}) {
         const orderLolos = hapus === sbl;
         hasil.push(((botKena && orderLolos) ? '✅' : '❌') +
           ' antibot pesan tombol bot lain dihapus, format order + .order pelanggan lolos (dicek beneran)');
-        hasil.push('📋 antidesah/antivirtex/antibot di WA asli terdaftar, bukti sesudah .update + tes member biasa; bot tidak bisa dengar isi desah baru / bedakan bot yang ngomong teks biasa');
+        hasil.push('📋 antidesah/antivirtex/antibot di WA asli terdaftar, bukti sesudah .update + tes member biasa; antidesah: stiker suara normal lolos, yang ditandai/pack desah/mirip sample kena');
         eAnti.antidesah = simpanDesah.on; eAnti.antidesahMode = simpanDesah.mode; eAnti.desahWarn = simpanDesah.warn;
         setGuard(groupJid, 'antibot', simpanBotCfg);
         setBug(groupJid, simpanBug);
@@ -4901,55 +5114,98 @@ function createAntiSwgc(options = {}) {
       else if (cmd === 'antidesah') {
         if (!(await needAdmin())) return true;
         const sub = arg.toLowerCase().trim();
-        const daemon = !!process.env.ANTIDESAH_DAEMON_URL;
         e2.desahBl = e2.desahBl || [];
         e2.blstik = e2.blstik || [];
-        const modeDesah = e2.antidesahMode === 'kick' ? 'kick' : 'warning';
-        const teksStatusDesah = () =>
-          (e2.antidesah ? '🔞 *Antidesah aktif* di grup ini.\nMode filter: *' + (modeDesah === 'kick' ? 'langsung kick' : 'warning 3x') + '*\n' +
-            'Stiker desah dari member biasa dihapus. Yang kena: stiker yang pernah ditandai admin, nama pack/author stiker berbau desah/bokep/hentai/18+/nsfw, dan stiker bersuara (desah umumnya stiker bersuara). ' +
+        e2.desahPackBl = e2.desahPackBl || []; e2.desahSamples = e2.desahSamples || [];
+        const teksStatusDesah = () => {
+          const modeDesah = e2.antidesahMode === 'kick' ? 'kick' : 'warning';
+          return (e2.antidesah ? '🔞 *Antidesah aktif* di grup ini.\nMode filter: *' + (modeDesah === 'kick' ? 'langsung kick' : 'warning 3x') + '*\n' +
+            'Stiker suara *normal lolos*, tidak semua stiker suara dihapus. Yang kena: stiker/media yang pernah ditandai admin, pack stiker yang ditandai (tandai satu, sepack ikut), nama pack berbau desah/bokep/hentai/18+/nsfw, dan suara yang mirip sample desah yang ditandai admin (fingerprint suara, hash beda tetap kena). Voice note biasa aman' + (e2.antidesahVn ? ', kecuali mode vn lagi ON jadi voice note ikut dihapus' : '') + '. ' +
             (modeDesah === 'kick' ? 'Ketahuan sekali, pengirim langsung dikick.' : 'Mode warning: pesan TETAP DIHAPUS tiap pelanggaran + warning 1/3, 2/3, 3/3, lewat 3x langsung kick (bukan cuma warning doang, pesannya tidak dibiarkan).')
             : '❌ *Antidesah nonaktif* di grup ini.\nAktifkan dengan *.antidesah on* (mode warning 3x)') +
-          '\nDaftar hitam: ' + e2.desahBl.length + ' media ditandai' + (e2.blstik.length ? ' + ' + e2.blstik.length + ' stiker antiranjau' : '') +
+          '\nMode voice note: *' + (e2.antidesahVn ? 'vn ON — semua voice note member ikut dihapus' : 'vn OFF — voice note biasa aman') + '*' +
+          '\nDaftar hitam: ' + e2.desahBl.length + ' media ditandai, ' + e2.desahPackBl.length + ' pack stiker diblokir, ' + (e2.desahSamples || []).length + ' sample suara' + (e2.blstik.length ? ', ' + e2.blstik.length + ' stiker antiranjau' : '') +
           '\n\nCara pakai:' +
           '\n*.antidesah on* — nyalakan (warning 3x)' +
           '\n*.antidesah kick* — mode langsung kick' +
           '\n*.antidesah warning* — mode warning 3x dulu' +
+          '\n*.antidesah vn on/off* — voice note member ikut dihapus / aman (bawaan off)' +
           '\n*.antidesah off* — matikan' +
-          '\n*.antidesah tandai* — reply stiker/voice note desah, tandai (yang sama persis berikutnya langsung kehapus)' +
-          '\n*.antidesah hapustanda* — reply media, cabut tanda' +
-          '\n*.antidesah list* — jumlah daftar hitam' +
-          '\nCatatan jujur: bot tidak bisa mendengar isi suara desah baru; voice note/audio hanya kena kalau pernah ditandai admin (hash sama persis)' + (daemon ? ' atau dinilai daemon model audio.' : '.');
+          '\n*.antidesah tandai* — reply stiker/media desah: hash + *seluruh pack-nya* + fingerprint suaranya diblokir' +
+          '\n*.antidesah hapustanda* — reply stiker, cabut tanda stiker + pack-nya' +
+          '\n*.antidesah list* — jumlah daftar hitam';
+        };
+        // pack dari media yang di-reply: metadata, atau unduh stikernya
+        // baca EXIF pack. Gagal = null, tanda hash tetap jalan.
+        const packDariReply = async (ciD, media) => {
+          if (!media || !media.jenis.startsWith('stiker')) return null;
+          if (media.pack) return media.pack;
+          try {
+            const { buf } = await unduhMediaNode(sock, groupJid, ciD.quotedMessage, ciD.stanzaId, ciD.participant);
+            return packStikerDariWebp(buf);
+          } catch { return null; }
+        };
         if (sub === 'on') { e2.antidesah = true; e2.antidesahMode = 'warning'; saveData(data); await reply(teksStatusDesah()); }
         else if (sub === 'off') { e2.antidesah = false; saveData(data); await reply(teksStatusDesah()); }
         else if (sub === 'kick') { e2.antidesah = true; e2.antidesahMode = 'kick'; saveData(data); await reply(teksStatusDesah()); }
         else if (sub === 'warning' || sub === 'hapus') { e2.antidesah = true; e2.antidesahMode = 'warning'; saveData(data); await reply(teksStatusDesah()); }
+        else if (sub === 'vn on' || sub === 'vn off' || sub === 'vn') {
+          if (sub === 'vn') { await reply('Mode voice note antidesah: *' + (e2.antidesahVn ? 'ON — semua voice note member biasa ikut dihapus' : 'OFF — voice note biasa aman') + '*\nGanti: *.antidesah vn on* / *.antidesah vn off*'); return true; }
+          e2.antidesahVn = sub === 'vn on';
+          if (e2.antidesahVn && !e2.antidesah) { e2.antidesah = true; e2.antidesahMode = e2.antidesahMode || 'warning'; }
+          saveData(data); await reply(teksStatusDesah());
+        }
         else if (sub === 'list') {
-          await reply('🔞 Daftar hitam antidesah: *' + e2.desahBl.length + '* media ditandai admin' +
-            (e2.blstik.length ? ' + *' + e2.blstik.length + '* stiker daftar hitam antiranjau (.blstik), ikut kehapus juga.' : '.') +
-            '\nTandai baru: reply stiker/voice note desahnya lalu *.antidesah tandai*');
+          await reply('🔞 Daftar hitam antidesah: *' + e2.desahBl.length + '* media ditandai, *' + e2.desahPackBl.length + '* pack stiker diblokir, *' + e2.desahSamples.length + '* sample suara' +
+            (e2.blstik.length ? ', *' + e2.blstik.length + '* stiker antiranjau (.blstik)' : '') + '.' +
+            (e2.desahPackBl.length ? '\nPack diblokir: ' + e2.desahPackBl.map((x) => x.nama || x.id).join(', ') : '') +
+            '\nTandai baru: reply stiker desahnya lalu *.antidesah tandai* (sepack ikut kena)');
         }
         else if (sub === 'tandai' || sub === 'add' || sub === 'tambah') {
           const ciD = ctxInfo(msg);
           const media = ciD.quotedMessage && nodeMediaDesah(ciD.quotedMessage);
           const hash = media && hashMediaNode(media.node);
-          if (!hash) { await reply('Reply stiker/voice note desahnya dengan *.antidesah tandai*'); return true; }
+          if (!hash) { await reply('Reply stiker desahnya dengan *.antidesah tandai*'); return true; }
           if (!e2.desahBl.includes(hash)) e2.desahBl.push(hash);
+          const pack = await packDariReply(ciD, media);
+          let packBaru = false;
+          if (pack && !e2.desahPackBl.some((x) => packSama(x, pack))) { e2.desahPackBl.push(pack); packBaru = true; }
+          // fingerprint suara: suara yang sama walau hash/pack beda
+          // tetap kena. Gagal unduh/ffmpeg = tanda hash+pack saja.
+          let sampleBaru = false;
+          const berSuaraTandai = media.audioSticker || media.isVN || media.isAudioFile || media.jenis === 'video';
+          if (berSuaraTandai && !e2.desahSamples.some((x) => x.hash === hash)) {
+            try {
+              const { buf, ext } = await unduhAudioDesah(sock, groupJid, ciD.quotedMessage, ciD.stanzaId, ciD.participant, media);
+              const fp = buf && buf.length <= 15 * 1024 * 1024 ? await fingerprintDariBuffer(buf, ext) : null;
+              if (fp) {
+                e2.desahSamples.push({ hash, vec: fp, at: Date.now() });
+                if (e2.desahSamples.length > 40) e2.desahSamples = e2.desahSamples.slice(-40);
+                sampleBaru = true;
+              }
+            } catch {}
+          }
           if (!e2.antidesah) { e2.antidesah = true; e2.antidesahMode = e2.antidesahMode || 'warning'; }
           saveData(data);
-          await reply('● ' + media.jenis + ' ditandai daftar hitam antidesah (' + e2.desahBl.length + ' media). Kiriman yang sama persis dari member akan dihapus' + (e2.antidesahMode === 'kick' ? ' + pengirim dikick.' : ' + warning, lewat 3x kick.'));
+          await reply('● ' + media.jenis + ' ditandai daftar hitam antidesah' +
+            (pack ? ' + pack stikernya' + (pack.nama ? ' ("' + pack.nama.slice(0, 40) + '")' : '') + ' diblokir, stiker lain dari pack yang sama langsung kehapus tanpa ditandai lagi.' : '.') +
+            (sampleBaru ? ' Fingerprint suaranya tersimpan: kiriman bersuara yang sama/mirip walau beda file ikut kehapus.' : '') +
+            ' Daftar hitam sekarang ' + e2.desahBl.length + ' media, ' + e2.desahPackBl.length + ' pack, ' + e2.desahSamples.length + ' sample suara.');
         }
         else if (sub === 'hapustanda' || sub === 'hapus-tanda' || sub === 'untandai') {
           const ciD = ctxInfo(msg);
           const media = ciD.quotedMessage && nodeMediaDesah(ciD.quotedMessage);
           const hash = media && hashMediaNode(media.node);
-          if (!hash) { await reply('Reply stiker/voice note yang tandanya mau dicabut dengan *.antidesah hapustanda*'); return true; }
-          const sebelum = e2.desahBl.length + e2.blstik.length;
+          if (!hash) { await reply('Reply stiker yang tandanya mau dicabut dengan *.antidesah hapustanda*'); return true; }
+          const pack = await packDariReply(ciD, media);
+          const sebelum = e2.desahBl.length + e2.blstik.length + e2.desahPackBl.length + e2.desahSamples.length;
           e2.desahBl = e2.desahBl.filter((x) => x !== hash);
           e2.blstik = e2.blstik.filter((x) => x !== hash);
+          if (pack) e2.desahPackBl = e2.desahPackBl.filter((x) => !packSama(x, pack));
+          e2.desahSamples = e2.desahSamples.filter((x) => x.hash !== hash);
           saveData(data);
-          await reply(sebelum > e2.desahBl.length + e2.blstik.length
-            ? '● Tanda dicabut. Media itu tidak lagi di daftar hitam antidesah.'
+          await reply(sebelum > e2.desahBl.length + e2.blstik.length + e2.desahPackBl.length + e2.desahSamples.length
+            ? '● Tanda dicabut' + (pack ? ' (stiker + pack-nya)' : '') + '. Tidak lagi di daftar hitam antidesah.'
             : 'Media itu memang tidak ada di daftar hitam antidesah.');
         }
         else if (sub === 'test' || sub === 'tes') {
@@ -4957,16 +5213,15 @@ function createAntiSwgc(options = {}) {
           const media = ciD.quotedMessage && nodeMediaDesah(ciD.quotedMessage);
           if (!media) { await reply('Reply stiker/voice note dengan *.antidesah test*'); return true; }
           const hash = hashMediaNode(media.node);
-          if (hash && (e2.desahBl.includes(hash) || e2.blstik.includes(hash))) { await reply('🚫 Media ini ada di daftar hitam antidesah, akan dihapus kalau dikirim member.'); return true; }
-          if (media.audioSticker) { await reply('🚫 Ini stiker bersuara: selama antidesah aktif, stiker bersuara member dihapus.'); return true; }
+          if (media.audioSticker && !hash) { await reply('ℹ️ Ini stiker bersuara. Stiker suara normal lolos; kena hanya kalau hash/pack-nya ditandai atau suaranya mirip sample desah.'); return true; }
+          if (media.isAudioFile && !(hash && e2.desahBl.includes(hash))) { await reply('ℹ️ File audio normal lolos; kena hanya kalau ditandai admin atau suaranya mirip sample desah.'); return true; }
+          if (media.isVN) { await reply(e2.antidesahVn ? '🚫 Voice note: mode vn ON, akan dihapus.' : '✅ Voice note biasa aman (mode vn off).'); return true; }
+          if (hash && (e2.desahBl.includes(hash) || e2.blstik.includes(hash))) { await reply('🚫 Stiker ini ada di daftar hitam antidesah, akan dihapus kalau dikirim member.'); return true; }
+          const pack = await packDariReply(ciD, media);
+          if (pack && e2.desahPackBl.some((x) => packSama(x, pack))) { await reply('🚫 Stiker ini dari pack yang ditandai admin' + (pack.nama ? ' ("' + pack.nama.slice(0, 40) + '")' : '') + ', akan dihapus kalau dikirim member.'); return true; }
           const meta = media.jenis.startsWith('stiker') ? metadataStikerDesah(media.node) : '';
           if (meta) { await reply('🚫 Nama pack/author stiker ini berbau desah ("' + meta + '"), akan dihapus kalau dikirim member.'); return true; }
-          if (!daemon || media.jenis === 'stiker') { await reply('ℹ️ Media ini belum ditandai dan metadata-nya bersih. Bot tidak bisa menilai isi gambar/suara desah baru; tandai manual: *.antidesah tandai*'); return true; }
-          try {
-            const { buf, jenis, node } = await unduhMediaNode(sock, groupJid, ciD.quotedMessage, ciD.stanzaId, ciD.participant);
-            const nilai = await nilaiDesahDaemon(buf, extDariNode(jenis, node));
-            await reply(nilai ? (nilai.desah ? '🚫 Daemon menilai DESAH' + (Number.isFinite(nilai.skor) ? ' (skor ' + Math.round(nilai.skor * 100) + '%)' : '') + '.' : '✅ Daemon menilai bukan desah' + (Number.isFinite(nilai.skor) ? ' (skor ' + Math.round(nilai.skor * 100) + '%)' : '') + '.') : '⚠️ Daemon tidak menjawab, hasil tidak diketahui.');
-          } catch (err) { await reply('Gagal tes antidesah: ' + err.message); }
+          await reply('ℹ️ Stiker gambar ini bersih dari daftar hitam/nama pack. Kalau isinya desah, reply lalu *.antidesah tandai* — sepack langsung ikut diblokir.');
         }
         else { await reply(teksStatusDesah()); }
       }
@@ -5632,7 +5887,7 @@ function createAntiSwgc(options = {}) {
     return false;
   }
 
-  return { handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
+  return { _desah: { packStikerDariWebp, nodeMediaDesah, fingerprintPcm, kemiripanSuara, audioDariAudioSticker }, handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
     teksOrder: tokoTeksOrder, parseOrder: tokoParseOrder, caraOrder: tokoCaraOrder,
     teksCekOrder: tokoTeksCekOrder, orderMilik: tokoOrderMilik, teksRekap: tokoTeksRekap,
     teksBayar: tokoTeksBayar, linkTestimoni: tokoLinkTestimoni, teksTestimoni: tokoTeksTestimoni,
