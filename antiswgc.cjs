@@ -3164,6 +3164,148 @@ function createAntiSwgc(options = {}) {
     const { buf, jenis, node } = await unduhMediaNode(sock, groupJid, bentuk, stanzaId, participant);
     return { buf, ext: extDariNode(jenis, node) };
   }
+
+  // ---- AI LOKAL antidesah: YAMNet (Google, Apache-2.0) jalan di
+  // panel sendiri via ONNX Runtime WASM. Tanpa API key, tanpa
+  // kuota/limit harian, audio tidak dikirim ke mana pun. Model +
+  // runtime (~27MB) diunduh SEKALI ke folder cache di samping file
+  // ini, diverifikasi sha256, sesudah itu offline. Unduh/gagal
+  // model tidak pernah bikin bot mati: pesan lolos + log.
+  const YAMNET_FILES = [
+    { nama: 'yamnet.onnx', sha256: 'd3835ffbbd4a1bb3e777f0ca217b5007907f5171dd5d17c4236b95b2af8f908e',
+      url: 'https://huggingface.co/audiomagic/yamnet-onnx/resolve/f25b741c2f0bdc6d7e6db24b5fddda23347dbafd/yamnet.onnx' },
+    { nama: 'ort.wasm.min.js', sha256: 'e66568724f8848e57cc2a56e4bea3a5b86ce3ff81b2da11eac8ed7ab02b27bd4',
+      url: 'https://unpkg.com/onnxruntime-web@1.20.1/dist/ort.wasm.min.js' },
+    { nama: 'ort-wasm-simd-threaded.wasm', sha256: '207d02be4591c156b0a98f024f3d58005b5b04c92274d759fb390338c63559ea',
+      url: 'https://unpkg.com/onnxruntime-web@1.20.1/dist/ort-wasm-simd-threaded.wasm' },
+    { nama: 'ort-wasm-simd-threaded.mjs', sha256: '745eb7c0ce6f18a6aa521971b2877babc7ffb27eecb58ab3bc6e5ef4692672e8',
+      url: 'https://unpkg.com/onnxruntime-web@1.20.1/dist/ort-wasm-simd-threaded.mjs' },
+  ];
+  // Index kelas dari yamnet_class_map.csv resmi (AudioSet 521):
+  // 0 Speech, 12 Whispering, 13 Laughter, 19 Crying/sobbing,
+  // 20 Baby cry, 21 Whimper, 22 Wail/moan, 23 Sigh, 24 Singing,
+  // 32 Humming, 33 Groan, 36 Breathing, 39 Gasp, 40 Pant, 132 Music.
+  const YAMNET_DESAH = [[22, 1], [21, 0.85], [23, 0.8], [33, 0.85], [40, 0.7], [39, 0.55], [36, 0.4]];
+  const YAMNET_PENJAGA = [0, 12, 13, 19, 20, 24, 32, 132];
+  const yamnetState = { status: 'belum', error: '', cekTerakhir: 0, msTerakhir: 0, skorTerakhir: null };
+  let yamnetSession = null, yamnetOrt = null, yamnetJanji = null;
+  let yamnetAntrian = Promise.resolve(), yamnetAntri = 0;
+  function yamnetDir() {
+    if (process.env.ANTIDESAH_YAMNET_DIR) return process.env.ANTIDESAH_YAMNET_DIR;
+    return path.join(__dirname, 'cache-yamnet');
+  }
+  function sha256File(f) {
+    try { return crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex'); } catch { return ''; }
+  }
+  async function unduhYamnetFile(dir, f) {
+    const tujuan = path.join(dir, f.nama);
+    if (sha256File(tujuan) === f.sha256) return;
+    console.log('[antidesah] unduh AI lokal:', f.nama, '...');
+    const res = await fetch(f.url);
+    if (!res.ok) throw new Error('unduh ' + f.nama + ' gagal HTTP ' + res.status);
+    const buf = Buffer.from(await res.arrayBuffer());
+    const sha = crypto.createHash('sha256').update(buf).digest('hex');
+    if (sha !== f.sha256) throw new Error('sha256 ' + f.nama + ' tidak cocok, file ditolak');
+    fs.writeFileSync(tujuan + '.tmp', buf);
+    fs.renameSync(tujuan + '.tmp', tujuan);
+    console.log('[antidesah] AI lokal:', f.nama, 'beres (' + Math.round(buf.length / 1024) + 'KB, sha256 cocok)');
+  }
+  async function pastikanYamnet() {
+    if (yamnetSession) return yamnetSession;
+    if (yamnetJanji) return yamnetJanji;
+    yamnetJanji = (async () => {
+      yamnetState.status = 'mengunduh';
+      const dir = yamnetDir();
+      fs.mkdirSync(dir, { recursive: true });
+      for (const f of YAMNET_FILES) await unduhYamnetFile(dir, f);
+      yamnetOrt = require(path.join(dir, 'ort.wasm.min.js'));
+      yamnetOrt.env.wasm.wasmPaths = dir.replace(/\\/g, '/') + '/';
+      yamnetOrt.env.wasm.numThreads = 1;
+      yamnetSession = await yamnetOrt.InferenceSession.create(
+        new Uint8Array(fs.readFileSync(path.join(dir, 'yamnet.onnx'))),
+        { executionProviders: ['wasm'] });
+      yamnetState.status = 'siap'; yamnetState.error = '';
+      console.log('[antidesah] AI lokal YAMNet siap, cek desah jalan di panel ini (tanpa API/limit)');
+      return yamnetSession;
+    })().catch((e) => {
+      yamnetState.status = 'gagal'; yamnetState.error = String(e && e.message || e);
+      yamnetJanji = null;
+      console.error('[antidesah] AI lokal gagal siap:', yamnetState.error);
+      throw e;
+    });
+    return yamnetJanji;
+  }
+  function yamnetStatus() {
+    const dir = yamnetDir();
+    const ada = YAMNET_FILES.every((f) => sha256File(path.join(dir, f.nama)) === f.sha256);
+    return { ...yamnetState, terunduh: ada, siap: !!yamnetSession };
+  }
+  // Gabung skor per jendela jadi keputusan. Konservatif: desah harus
+  // tinggi DAN dominan atas bicara/nyanyi/ketawa/nangis/musik.
+  function skorDesahYamnet(frames) {
+    const bersih = (frames || []).filter((f) => f && f.length >= 521);
+    if (!bersih.length) return { kena: false, desah: 0, penjaga: 0, moan: 0, jendela: 0, kuat: 0 };
+    let totD = 0, totP = 0, maxMoan = 0, maxD = 0, kuat = 0;
+    for (const f of bersih) {
+      const d = Math.max(...YAMNET_DESAH.map(([i, w]) => (Number(f[i]) || 0) * w));
+      const g = Math.max(...YAMNET_PENJAGA.map((i) => Number(f[i]) || 0));
+      totD += d; totP += g; maxD = Math.max(maxD, d);
+      maxMoan = Math.max(maxMoan, Number(f[22]) || 0);
+      if (d >= 0.4) kuat++;
+    }
+    const desah = totD / bersih.length, penjaga = totP / bersih.length;
+    const kena = desah >= 0.42 && maxMoan >= 0.45 && desah >= penjaga * 1.05 &&
+      (kuat >= 2 || maxD >= 0.75);
+    return { kena, desah: Math.round(desah * 1000) / 1000, penjaga: Math.round(penjaga * 1000) / 1000,
+      moan: Math.round(maxMoan * 1000) / 1000, jendela: bersih.length, kuat };
+  }
+  // PCM s16le 16kHz mono -> skor YAMNet per jendela 15600 sampel
+  // (0,975 dtk), hop 0,48 dtk, maks 24 jendela merata. Antrian
+  // satu-satu biar panel tidak macet; timeout = lolos.
+  async function cekDesahYamnetPcm(raw) {
+    const session = await pastikanYamnet();
+    const n = Math.floor(raw.length / 2);
+    if (n < 4800) return null;
+    const pcm = new Float32Array(n);
+    let puncak = 0;
+    for (let i = 0; i < n; i++) { pcm[i] = raw.readInt16LE(i * 2) / 32768; puncak = Math.max(puncak, Math.abs(pcm[i])); }
+    if (puncak < 0.01) return null;
+    const gain = Math.min(4, 0.9 / puncak);
+    if (gain > 1) for (let i = 0; i < n; i++) pcm[i] *= gain;
+    const WIN = 15600, HOP = 7680;
+    const mulai = [];
+    for (let s0 = 0; s0 + 4800 <= n; s0 += HOP) mulai.push(s0);
+    if (!mulai.length) mulai.push(0);
+    const pilih = mulai.length <= 24 ? mulai
+      : Array.from({ length: 24 }, (_, i) => mulai[Math.floor((i * mulai.length) / 24)]);
+    const frames = [];
+    for (const s0 of pilih) {
+      const wav = new Float32Array(WIN);
+      wav.set(pcm.subarray(s0, Math.min(n, s0 + WIN)));
+      const out = await session.run({ [session.inputNames[0]]: new yamnetOrt.Tensor('float32', wav, [WIN]) });
+      frames.push(Array.from(out[session.outputNames[0]].data));
+    }
+    return skorDesahYamnet(frames);
+  }
+  function cekDesahAi(buf, ext) {
+    if (yamnetAntri >= 10) return Promise.resolve(null);
+    yamnetAntri++;
+    const jalan = yamnetAntrian.then(async () => {
+      const t0 = Date.now();
+      const raw = await konversiMedia(buf, ext || 'ogg',
+        (i, o) => ['-y', '-i', i, '-vn', '-t', '30', '-ac', '1', '-ar', '16000', '-f', 's16le', o], 'raw');
+      const hasil = await cekDesahYamnetPcm(raw);
+      yamnetState.cekTerakhir = Date.now();
+      yamnetState.msTerakhir = Date.now() - t0;
+      yamnetState.skorTerakhir = hasil;
+      return hasil;
+    });
+    yamnetAntrian = jalan.catch(() => {});
+    return Promise.race([
+      jalan.catch((e) => { yamnetState.error = String(e && e.message || e); return null; }),
+      new Promise((r) => setTimeout(() => r(null), 25000)),
+    ]).finally(() => { yamnetAntri--; });
+  }
   // Pesan khas bot MD lain: tombol/list/template/interaktif/carousel/
   // produk, iklan externalAdReply, forwardingScore sangat tinggi.
   // Teks biasa tidak pernah kena di sini.
@@ -4042,6 +4184,32 @@ function createAntiSwgc(options = {}) {
               if (skor >= 0.9) { kena = true; alasan = 'suaranya mirip sample desah yang ditandai admin (kemiripan ' + Math.round(skor * 100) + '%)'; }
             } catch {}
           }
+          // (f) AI LOKAL YAMNet: dengar isi suaranya di panel
+          // sendiri, tanpa API/limit. Model belum siap = unduh di
+          // latar, pesan ini lolos dulu (lapisan cepat tetap jalan).
+          if (!kena && berSuara) {
+            try {
+              data.__desahAiCache = data.__desahAiCache || {};
+              let ai = hash ? data.__desahAiCache[hash] : undefined;
+              if (ai === undefined) {
+                if (!yamnetSession) { pastikanYamnet().catch(() => {}); ai = null; }
+                else {
+                  const { buf, ext } = await unduhAudioDesah(sock, groupJid, m, msg.key.id, sender, media);
+                  ai = buf && buf.length <= 15 * 1024 * 1024 ? await cekDesahAi(buf, ext) : null;
+                  if (ai && hash) {
+                    data.__desahAiCache[hash] = ai;
+                    const kunciAi = Object.keys(data.__desahAiCache);
+                    if (kunciAi.length > 500) for (const k of kunciAi.slice(0, kunciAi.length - 500)) delete data.__desahAiCache[k];
+                    saveData(data);
+                  }
+                }
+              }
+              if (ai && ai.kena) {
+                kena = true;
+                alasan = 'AI lokal mendeteksi suara desah (skor desah ' + Math.round(ai.desah * 100) + '%, moan ' + Math.round(ai.moan * 100) + '%)';
+              }
+            } catch {}
+          }
           if (kena) {
             e.desahWarn = e.desahWarn || {};
             if (e.antidesahMode === 'kick') {
@@ -4868,7 +5036,7 @@ function createAntiSwgc(options = {}) {
         await kirimTes({ stickerMessage: { packName: 'kucing lucu', fileSha256: Buffer.from('c'.repeat(32)) } });
         const desahBersihLolos = hapus === sbl;
         hasil.push(((desahMeta && desahAudio && desahBersihLolos) ? '✅' : '❌') +
-          ' antidesah stiker pack desah dihapus, stiker bersuara normal + stiker bersih lolos (dicek beneran)');
+          ' antidesah stiker pack desah dihapus, stiker bersuara normal + stiker bersih lolos; AI lokal YAMNet ' + (yamnetStatus().siap ? 'siap' : yamnetStatus().terunduh ? 'model terunduh' : 'model belum terunduh, unduh otomatis saat antidesah on') + ' (dicek beneran)');
         // antivirtex: virtex kena handleBug, teks normal panjang wajar lolos
         setBug(groupJid, { aktif: true, mode: 'warning' });
         eAnti.bugWarn = {};
@@ -4890,7 +5058,7 @@ function createAntiSwgc(options = {}) {
         const orderLolos = hapus === sbl;
         hasil.push(((botKena && orderLolos) ? '✅' : '❌') +
           ' antibot pesan tombol bot lain dihapus, format order + .order pelanggan lolos (dicek beneran)');
-        hasil.push('📋 antidesah/antivirtex/antibot di WA asli terdaftar, bukti sesudah .update + tes member biasa; antidesah: stiker suara normal lolos, yang ditandai/pack desah/mirip sample kena');
+        hasil.push('📋 antidesah/antivirtex/antibot di WA asli terdaftar, bukti sesudah .update + tes member biasa; antidesah: AI lokal YAMNet di panel (anti limit) + stiker suara normal lolos, desah/ditandai/pack desah kena');
         eAnti.antidesah = simpanDesah.on; eAnti.antidesahMode = simpanDesah.mode; eAnti.desahWarn = simpanDesah.warn;
         setGuard(groupJid, 'antibot', simpanBotCfg);
         setBug(groupJid, simpanBug);
@@ -5120,10 +5288,13 @@ function createAntiSwgc(options = {}) {
         const teksStatusDesah = () => {
           const modeDesah = e2.antidesahMode === 'kick' ? 'kick' : 'warning';
           return (e2.antidesah ? '🔞 *Antidesah aktif* di grup ini.\nMode filter: *' + (modeDesah === 'kick' ? 'langsung kick' : 'warning 3x') + '*\n' +
-            'Stiker suara *normal lolos*, tidak semua stiker suara dihapus. Yang kena: stiker/media yang pernah ditandai admin, pack stiker yang ditandai (tandai satu, sepack ikut), nama pack berbau desah/bokep/hentai/18+/nsfw, dan suara yang mirip sample desah yang ditandai admin (fingerprint suara, hash beda tetap kena). Voice note biasa aman' + (e2.antidesahVn ? ', kecuali mode vn lagi ON jadi voice note ikut dihapus' : '') + '. ' +
+            'Stiker suara *normal lolos*, tidak semua stiker suara dihapus. Isi suaranya dicek *AI lokal YAMNet di panel ini* (tanpa API key, tanpa limit harian, audio tidak dikirim ke mana pun): suara desah kena, nyanyi/ketawa/bicara/nangis lolos. Ditambah lapisan cepat: media/pack yang ditandai admin, nama pack berbau desah/bokep/hentai/18+/nsfw, suara mirip sample yang ditandai. Voice note biasa aman' + (e2.antidesahVn ? ', kecuali mode vn lagi ON jadi voice note ikut dihapus' : '') + '. ' +
             (modeDesah === 'kick' ? 'Ketahuan sekali, pengirim langsung dikick.' : 'Mode warning: pesan TETAP DIHAPUS tiap pelanggaran + warning 1/3, 2/3, 3/3, lewat 3x langsung kick (bukan cuma warning doang, pesannya tidak dibiarkan).')
             : '❌ *Antidesah nonaktif* di grup ini.\nAktifkan dengan *.antidesah on* (mode warning 3x)') +
           '\nMode voice note: *' + (e2.antidesahVn ? 'vn ON — semua voice note member ikut dihapus' : 'vn OFF — voice note biasa aman') + '*' +
+          '\nAI lokal: *' + (yamnetStatus().siap ? 'siap (model YAMNet jalan di panel, anti limit)' : yamnetStatus().terunduh ? 'model terunduh, dimuat saat cek pertama' : 'model belum terunduh (~27MB sekali, unduh otomatis saat antidesah dinyalakan)') + '*' +
+          (yamnetState.cekTerakhir ? ' — cek terakhir ' + yamnetState.msTerakhir + 'ms' + (yamnetState.skorTerakhir ? ', skor desah ' + Math.round(yamnetState.skorTerakhir.desah * 100) + '%' : '') : '') +
+          (yamnetState.error && !yamnetStatus().siap ? '\n⚠️ AI lokal error: ' + yamnetState.error.slice(0, 120) + ' (lapisan cepat tetap jalan, tidak ada yang dikick karena error ini)' : '') +
           '\nDaftar hitam: ' + e2.desahBl.length + ' media ditandai, ' + e2.desahPackBl.length + ' pack stiker diblokir, ' + (e2.desahSamples || []).length + ' sample suara' + (e2.blstik.length ? ', ' + e2.blstik.length + ' stiker antiranjau' : '') +
           '\n\nCara pakai:' +
           '\n*.antidesah on* — nyalakan (warning 3x)' +
@@ -5133,7 +5304,8 @@ function createAntiSwgc(options = {}) {
           '\n*.antidesah off* — matikan' +
           '\n*.antidesah tandai* — reply stiker/media desah: hash + *seluruh pack-nya* + fingerprint suaranya diblokir' +
           '\n*.antidesah hapustanda* — reply stiker, cabut tanda stiker + pack-nya' +
-          '\n*.antidesah list* — jumlah daftar hitam';
+          '\n*.antidesah list* — jumlah daftar hitam' +
+          '\n*.antidesah model* — unduh/cek model AI lokal sekarang (owner)';
         };
         // pack dari media yang di-reply: metadata, atau unduh stikernya
         // baca EXIF pack. Gagal = null, tanda hash tetap jalan.
@@ -5145,15 +5317,25 @@ function createAntiSwgc(options = {}) {
             return packStikerDariWebp(buf);
           } catch { return null; }
         };
-        if (sub === 'on') { e2.antidesah = true; e2.antidesahMode = 'warning'; saveData(data); await reply(teksStatusDesah()); }
+        if (sub === 'on') { e2.antidesah = true; e2.antidesahMode = 'warning'; saveData(data); pastikanYamnet().catch(() => {}); await reply(teksStatusDesah()); }
         else if (sub === 'off') { e2.antidesah = false; saveData(data); await reply(teksStatusDesah()); }
-        else if (sub === 'kick') { e2.antidesah = true; e2.antidesahMode = 'kick'; saveData(data); await reply(teksStatusDesah()); }
-        else if (sub === 'warning' || sub === 'hapus') { e2.antidesah = true; e2.antidesahMode = 'warning'; saveData(data); await reply(teksStatusDesah()); }
+        else if (sub === 'kick') { e2.antidesah = true; e2.antidesahMode = 'kick'; saveData(data); pastikanYamnet().catch(() => {}); await reply(teksStatusDesah()); }
+        else if (sub === 'warning' || sub === 'hapus') { e2.antidesah = true; e2.antidesahMode = 'warning'; saveData(data); pastikanYamnet().catch(() => {}); await reply(teksStatusDesah()); }
         else if (sub === 'vn on' || sub === 'vn off' || sub === 'vn') {
           if (sub === 'vn') { await reply('Mode voice note antidesah: *' + (e2.antidesahVn ? 'ON — semua voice note member biasa ikut dihapus' : 'OFF — voice note biasa aman') + '*\nGanti: *.antidesah vn on* / *.antidesah vn off*'); return true; }
           e2.antidesahVn = sub === 'vn on';
           if (e2.antidesahVn && !e2.antidesah) { e2.antidesah = true; e2.antidesahMode = e2.antidesahMode || 'warning'; }
           saveData(data); await reply(teksStatusDesah());
+        }
+        else if (sub === 'model') {
+          if (!isOwner) { await reply('Perintah *.antidesah model* khusus owner bot.'); return true; }
+          await reply('🤖 Menyiapkan AI lokal YAMNet di panel ini... unduhan sekali ~27MB bila belum ada, sesudah itu offline tanpa limit.');
+          try {
+            await pastikanYamnet();
+            await reply('✅ *AI lokal siap.* Model YAMNet jalan di panel ini, cek desah tanpa API key dan tanpa limit harian. Audio member tidak dikirim ke mana pun.');
+          } catch (e) {
+            await reply('❌ AI lokal gagal siap: ' + String(e && e.message || e).slice(0, 200) + '\nAntidesah lapisan cepat (tandai/pack/nama pack/fingerprint) tetap jalan, tidak ada yang dikick karena error ini. Coba lagi *.antidesah model* nanti.');
+          }
         }
         else if (sub === 'list') {
           await reply('🔞 Daftar hitam antidesah: *' + e2.desahBl.length + '* media ditandai, *' + e2.desahPackBl.length + '* pack stiker diblokir, *' + e2.desahSamples.length + '* sample suara' +
@@ -5887,7 +6069,7 @@ function createAntiSwgc(options = {}) {
     return false;
   }
 
-  return { _desah: { packStikerDariWebp, nodeMediaDesah, fingerprintPcm, kemiripanSuara, audioDariAudioSticker }, handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
+  return { _desah: { packStikerDariWebp, nodeMediaDesah, fingerprintPcm, kemiripanSuara, audioDariAudioSticker, skorDesahYamnet, yamnetStatus, pastikanYamnet, cekDesahYamnetPcm, cekDesahAi }, handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
     teksOrder: tokoTeksOrder, parseOrder: tokoParseOrder, caraOrder: tokoCaraOrder,
     teksCekOrder: tokoTeksCekOrder, orderMilik: tokoOrderMilik, teksRekap: tokoTeksRekap,
     teksBayar: tokoTeksBayar, linkTestimoni: tokoLinkTestimoni, teksTestimoni: tokoTeksTestimoni,
