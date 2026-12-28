@@ -648,7 +648,7 @@ function createAntiSwgc(options = {}) {
     'jadwalbuka', 'jadwaltutup', 'tesfitur', 'cekapi', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro',
     'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat',
     'antibangrup', 'antiswgc', 'antibug', 'swgc', 'update',
-    'toko', 'list', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'harga', 'order', 'proses', 'done', 'cekproses', 'antrian', 'cekorder', 'ff', 'ml', 'mlbb', 'pubg', 'mcgg', 'fc', 'bs', 'netflix', 'capcut', 'canva', 'am',
+    'toko', 'list', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'harga', 'order', 'cekorder', 'rekap', 'bayar', 'setbayar', 'testimoni', 'settestimoni', 'caraorder', 'garansi', 'setgaransi', 'notifpromo', 'sambutanorder', 'proses', 'done', 'cekproses', 'antrian', 'ff', 'ml', 'mlbb', 'pubg', 'mcgg', 'fc', 'bs', 'netflix', 'capcut', 'canva', 'am',
     'tiktokdl', 'ytmp4', 'ytmp3', 'instagramdl', 'facebookdl', 'spotifydl', 'capcutdl', 'pindl',
     'mediafiredl', 'githubdl', 'terabox', 'snackvideodl', 'douyindl', 'threaddl', 'aio', 'dl',
     'brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme', 'temagc',
@@ -671,7 +671,7 @@ function createAntiSwgc(options = {}) {
   }
 
   const MENU_CATS = [
-    { id: 'toko', title: 'Toko', desc: 'List produk & harga sinkron web Diamondku', features: ['list', 'produk', 'promo', 'admin', 'proses', 'done', 'cekproses', 'ceksinkron'] },
+    { id: 'toko', title: 'Toko', desc: 'List produk & harga sinkron web Diamondku', features: ['list', 'produk', 'order', 'cekorder', 'promo', 'bayar', 'admin', 'proses', 'done', 'cekproses', 'rekap', 'testimoni', 'caraorder', 'garansi', 'notifpromo', 'sambutanorder', 'ceksinkron'] },
     { id: 'download', title: 'Download', desc: 'Unduh video dan musik dari link', features: [] },
     { id: 'maker', title: 'Maker', desc: 'Buat gambar teks dan fake', features: [] },
     { id: 'game', title: 'Game', desc: 'Permainan grup', features: [] },
@@ -691,7 +691,7 @@ function createAntiSwgc(options = {}) {
   const TOKO_URL = 'https://diamondku-store.my.id';
   const TOKO_NAMA = 'Diamondku Store';
   const TOKO_CACHE_MS = 60000;
-  const TOKO_CMDS = ['list', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'toko', 'harga', 'order', 'proses', 'done', 'cekproses', 'antrian', 'cekorder',
+  const TOKO_CMDS = ['list', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'toko', 'harga', 'order', 'cekorder', 'rekap', 'bayar', 'setbayar', 'testimoni', 'settestimoni', 'caraorder', 'garansi', 'setgaransi', 'notifpromo', 'sambutanorder', 'proses', 'done', 'cekproses', 'antrian',
     'ff', 'ml', 'mlbb', 'pubg', 'mcgg', 'fc', 'bs', 'netflix', 'capcut', 'canva', 'am'];
   // Shortcut langsung ke detail produk. .tt/.ig/.yt TIDAK diambil alih
   // (sudah jadi singkatan download), tapi .produk tt / .produk ig tetap nyambung.
@@ -991,7 +991,7 @@ function createAntiSwgc(options = {}) {
   // Daftar fitur kategori Toko (menu step 2: nama fitur saja, satu per baris)
   function tokoDaftarFitur() {
     return '*Toko — ' + TOKO_NAMA + '*\n\n' +
-      '● *.list*\n● *.produk*\n● *.promo*\n● *.admin*\n● *.proses*\n● *.done*\n● *.cekproses*\n● *.ceksinkron*\n\n' +
+      '● *.list*\n● *.produk*\n● *.order*\n● *.cekorder*\n● *.promo*\n● *.bayar*\n● *.admin*\n● *.proses*\n● *.done*\n● *.cekproses*\n● *.rekap*\n● *.testimoni*\n● *.caraorder*\n● *.garansi*\n● *.notifpromo*\n● *.sambutanorder*\n● *.ceksinkron*\n\n' +
       'List produk & harga sinkron otomatis dari web ' + TOKO_URL + '\n' +
       'Contoh: *.produk ff* atau langsung *.ff*\n\nKetik .menu untuk kembali ke kategori.';
   }
@@ -1022,7 +1022,7 @@ function createAntiSwgc(options = {}) {
   }
   // Teks status order .proses/.done (khusus admin grup/owner).
   // target = JID pelanggan (dari reply/@tag) buat mention, boleh kosong.
-  function tokoTeksStatus(jenis, { target = '', catatan = '', sekarang = Date.now() } = {}) {
+  function tokoTeksStatus(jenis, { target = '', catatan = '', sekarang = Date.now(), testimoni = '' } = {}) {
     const sapaan = target && jidId(target) ? 'Halo @' + jidId(target) + ', ' : 'Halo kak, ';
     const barisCatatan = catatan ? '\n📦 Catatan: ' + catatan : '';
     const kaki = '\n🕐 ' + tokoJam(sekarang) + ' • ' + TOKO_NAMA;
@@ -1035,6 +1035,7 @@ function createAntiSwgc(options = {}) {
       sapaan + 'pesananmu sudah *selesai*.' + barisCatatan +
       '\nTerima kasih sudah order di *' + TOKO_NAMA + '* 💎' +
       '\nDitunggu order berikutnya ya!' +
+      (testimoni ? '\n⭐ Bantu testimoni di sini ya: ' + testimoni : '') +
       '\n🌐 ' + TOKO_URL + kaki;
   }
   function tokoCaraStatus(jenis) {
@@ -1158,7 +1159,7 @@ function createAntiSwgc(options = {}) {
       '• *.cekproses* — ringkasan: belum terkirim berapa, done hari ini berapa, siapa saja\n' +
       '• *.cekproses proses* — hanya yang belum terkirim, urut terlama dulu\n' +
       '• *.cekproses done* — hanya yang sudah done hari ini\n' +
-      '• Alias: *.antrian* / *.cekorder*\n\n' +
+      '• Alias: *.antrian*\n• Pelanggan cek ordernya sendiri: *.cekorder*\n\n' +
       'Antrian tercatat otomatis tiap admin pakai *.proses*, dan pindah ke done tiap *.done*.';
   }
   // filter: '' ringkasan | 'proses' belum terkirim saja | 'done' done hari ini saja
@@ -1192,12 +1193,329 @@ function createAntiSwgc(options = {}) {
     s += '\n\nFilter: *.cekproses proses* • *.cekproses done*';
     return s;
   }
+  // --- Setting toko persisten (data.__tokoSetting, pola __tokoOrder):
+  // teks/gambar pembayaran owner, link testimoni, teks garansi,
+  // grup notif flash sale, grup sambutan order. Default semua kosong/OFF.
+  function tokoSettingStore() {
+    if (!data.__tokoSetting || typeof data.__tokoSetting !== 'object') data.__tokoSetting = {};
+    const st = data.__tokoSetting;
+    if (!st.notifPromoGrup || typeof st.notifPromoGrup !== 'object') st.notifPromoGrup = {};
+    if (!st.sambutanOrderGrup || typeof st.sambutanOrderGrup !== 'object') st.sambutanOrderGrup = {};
+    return st;
+  }
+  function tokoSimpan() { saveData(data); }
+  function tokoLinkSosial(data, kata) {
+    const list = Array.isArray(data?.socials) ? data.socials : [];
+    const s = list.find((x) => x?.enabled !== false && tokoNormal(x?.title).includes(kata) &&
+      /^https:\/\//i.test(String(x?.url || '')));
+    return s ? String(s.url) : '';
+  }
+  function tokoLinkTestimoni(data) {
+    const st = tokoSettingStore();
+    if (/^https:\/\//i.test(String(st.testimoni || ''))) return String(st.testimoni);
+    return tokoLinkSosial(data, 'testimoni');
+  }
+  function tokoPembayaranWeb(data) {
+    return (Array.isArray(data?.payments) ? data.payments : [])
+      .filter((p) => p?.enabled !== false && p?.name);
+  }
+  // 1) .order — format order siap salin-isi, field ikut form produk di web
+  function tokoFieldOrder(produk) {
+    let f = produk?.form_fields;
+    if (typeof f === 'string') { try { f = JSON.parse(f); } catch { f = null; } }
+    const labels = (Array.isArray(f) ? f : [])
+      .map((x) => String(x?.label || x?.name || x?.id || '').trim()).filter(Boolean);
+    return labels.length ? labels.slice(0, 6) : ['ID', 'Nickname', 'Server (kalau ada)'];
+  }
+  function tokoCariVarian(data, produk, sisa) {
+    const q = tokoNormal(sisa);
+    if (!q) return null;
+    const varian = tokoVarian(data, produk.id);
+    const persis = varian.find((v) => tokoNormal(v.name) === q);
+    if (persis) return persis;
+    const kata = q.split(' ').filter(Boolean);
+    const cocok = varian.filter((v) => {
+      const n = tokoNormal(v.name);
+      return kata.every((k) => n.split(' ').includes(k) || n.includes(k));
+    });
+    if (cocok.length === 1) return cocok[0];
+    const angka = q.match(/\d+/g) || [];
+    if (angka.length) {
+      const byAngka = varian.filter((v) => {
+        const nAngka = tokoNormal(v.name).match(/\d+/g) || [];
+        return angka.every((a) => nAngka.includes(a));
+      });
+      if (byAngka.length === 1) return byAngka[0];
+      if (byAngka.length > 1) return byAngka.slice().sort((a, b) =>
+        tokoNormal(a.name).length - tokoNormal(b.name).length)[0];
+    }
+    return cocok[0] || null;
+  }
+  // Pisahkan ".order ff 140 diamond" jadi produk + sisa varian:
+  // coba awalan terpanjang yang ketemu produknya.
+  function tokoParseOrder(data, arg) {
+    const kata = String(arg || '').trim().split(/\s+/).filter(Boolean);
+    for (let n = kata.length; n >= 1; n--) {
+      const r = tokoCari(data, kata.slice(0, n).join(' '));
+      if (r.jenis === 'produk') return { produk: r.produk, sisa: kata.slice(n).join(' ') };
+      if (n === kata.length && r.jenis === 'banyak') return { banyak: r.daftar };
+    }
+    return {};
+  }
+  function tokoCaraOrder() {
+    return '🛒 *.order* — format order siap salin-isi\n\nCara pakai:\n' +
+      '• *.order <produk>* — contoh: .order ff\n' +
+      '• *.order <singkatan> <varian>* — contoh: .order ff 140 diamond, .order ml 86 diamond\n' +
+      '• Belum tahu produknya? Ketik *.produk* dulu\n\n' +
+      'Bot kasih formatnya, kamu salin, isi, lalu kirim ke admin/grup order. ' +
+      'Harga varian yang disebut ikut tampil sesuai web.';
+  }
+  function tokoTeksOrder(data, produk, sisa = '', sekarang = Date.now()) {
+    if (produk?.is_closed) {
+      return '⛔ *' + produk.name + '* lagi TUTUP SEMENTARA, belum bisa diorder.\n' +
+        'Cek lagi nanti atau tanya admin ya.\n👤 Chat admin: ' + (tokoLinkAdmin(data) || TOKO_URL) +
+        '\n🌐 Web: ' + TOKO_URL;
+    }
+    const varian = tokoCariVarian(data, produk, sisa);
+    const flash = tokoFlash(data, produk.id, sekarang);
+    let s = '🛒 *FORMAT ORDER ' + TOKO_NAMA.toUpperCase() + '*\n' + TOKO_GARIS + '\n' +
+      'Salin format di bawah, isi, lalu kirim ke admin/grup order ya:\n\n' +
+      '```\n🛒 ORDER ' + TOKO_NAMA + '\n' +
+      '📦 Produk: ' + produk.name + '\n' +
+      '💎 Varian: ' + (varian ? varian.name : (sisa || '(isi varian/nominalnya)')) + '\n';
+    for (const label of tokoFieldOrder(produk)) s += '🆔 ' + label + ': \n';
+    s += '💳 Pembayaran: \n📝 Catatan: \n```\n';
+    if (varian) {
+      const h = tokoHargaVarian(varian, flash);
+      s += '\n💰 Harga ' + varian.name + ': ' +
+        (h.adaDiskon ? '~' + tokoRupiah(h.normal) + '~ *' + tokoRupiah(h.total) + '*' : '*' + tokoRupiah(h.total) + '*') +
+        (flash ? ' 🔥 FLASH SALE -' + Number(flash.discount_percent) + '%' : '') + '\n';
+    } else if (sisa) {
+      s += '\n⚠️ Varian "' + sisa + '" belum ketemu persis di web — cek pilihan variannya: *.produk ' +
+        produk.name.toLowerCase() + '*\n';
+    }
+    const bayar = tokoPembayaranWeb(data).map((p) => p.name).join(' / ');
+    if (bayar) s += '💳 Pembayaran yang diterima: ' + bayar + ' (detail: *.bayar*)\n';
+    s += '🛒 Order di web: ' + tokoLinkProduk(produk);
+    const admin = tokoLinkAdmin(data, 'Halo Admin ' + TOKO_NAMA + ', saya mau order ' + produk.name + '. Tolong dibantu ya.');
+    if (admin) s += '\n👤 Chat admin: ' + admin;
+    return s;
+  }
+  // 2) .cekorder — pelanggan cek order miliknya sendiri saja
+  function tokoOrderMilik(ids, orders = null) {
+    const semua = Array.isArray(orders) ? orders : tokoOrderStore().orders;
+    const idSet = new Set((ids || []).map(jidId).filter(Boolean));
+    return semua.filter((o) => idSet.has(jidId(o?.pelanggan)))
+      .slice().sort((a, b) => {
+        const rank = (o) => (o.status === 'proses' ? 0 : 1);
+        return rank(a) - rank(b) ||
+          (Number(b.prosesPada) || 0) - (Number(a.prosesPada) || 0);
+      });
+  }
+  function tokoTeksCekOrder(ids, sekarang = Date.now(), orders = null) {
+    const milik = tokoOrderMilik(ids, orders);
+    if (!milik.length) {
+      return '🧾 *CEK ORDER*\n' + TOKO_GARIS + '\n' +
+        'Belum ada order atas namamu yang tercatat di bot.\n' +
+        'Kalau baru mau order, ketik *.produk* buat lihat produk, lalu *.order <produk>* buat formatnya.\n' +
+        'Kalau sudah order tapi belum tercatat, tanya admin ya: *.admin*';
+    }
+    let s = '🧾 *ORDER KAMU*\n' + TOKO_GARIS + '\n';
+    s += milik.slice(0, 3).map((o) => {
+      const catatan = o.catatanDone || o.catatan;
+      if (o.status === 'proses') {
+        return '⏳ *#' + o.id + ' LAGI DIPROSES*' + (catatan ? '\n📦 ' + catatan : '') +
+          '\nMasuk ' + tokoJamSaja(o.prosesPada) + ' • sudah ' + tokoLama(sekarang - (Number(o.prosesPada) || sekarang)) +
+          '\nMohon ditunggu ya, jangan spam chat — admin kabari kalau sudah selesai.';
+      }
+      return '✅ *#' + o.id + ' SUDAH DONE*' + (catatan ? '\n📦 ' + catatan : '') +
+        '\nSelesai ' + tokoJamSaja(o.donePada) + '. Terima kasih sudah order 💎';
+    }).join('\n\n');
+    if (milik.length > 3) s += '\n\n…dan ' + (milik.length - 3) + ' order sebelumnya.';
+    return s;
+  }
+  // 3) .rekap — ringkasan owner/admin sekali lihat
+  function tokoTeksRekap(hari = 1, sekarang = Date.now(), orders = null) {
+    const semua = Array.isArray(orders) ? orders : tokoOrderStore().orders;
+    const nHari = Math.min(30, Math.max(1, Math.floor(Number(hari) || 1)));
+    const batas = sekarang - nHari * 24 * 3600 * 1000;
+    const proses = semua.filter((o) => o?.status === 'proses')
+      .slice().sort((a, b) => (Number(a.prosesPada) || 0) - (Number(b.prosesPada) || 0));
+    const donePeriode = semua.filter((o) => o?.status === 'done' && (Number(o.donePada) || 0) >= batas);
+    const done7 = semua.filter((o) => o?.status === 'done' &&
+      (Number(o.donePada) || 0) >= sekarang - 7 * 24 * 3600 * 1000);
+    const hitung = {};
+    for (const o of donePeriode) {
+      const k = String(o.catatanDone || o.catatan || '').trim();
+      if (k) hitung[k] = (hitung[k] || 0) + 1;
+    }
+    const terlaris = Object.entries(hitung).sort((a, b) => b[1] - a[1]).slice(0, 3);
+    let s = '📊 *REKAP ORDER ' + (nHari === 1 ? 'HARI INI' : nHari + ' HARI TERAKHIR') + '*\n' + TOKO_GARIS + '\n' +
+      '✅ Done ' + (nHari === 1 ? 'hari ini' : nHari + ' hari ini') + ': *' + donePeriode.length + '* order\n' +
+      '⏳ Belum terkirim (proses): *' + proses.length + '* order\n' +
+      '🗓️ Done 7 hari terakhir: *' + done7.length + '* order\n';
+    if (proses.length) {
+      s += '\n⏳ Paling lama nunggu: *#' + proses[0].id + ' ' + tokoNamaPelanggan(proses[0]) + '*' +
+        (proses[0].catatan ? ' — ' + proses[0].catatan : '') +
+        ' (sudah ' + tokoLama(sekarang - (Number(proses[0].prosesPada) || sekarang)) + ')' +
+        '\nDetail antrian: *.cekproses*\n';
+    } else s += '\n🎉 Antrian bersih, tidak ada yang nyangkut.\n';
+    s += '\n🏆 *Paling laris* ' + (nHari === 1 ? 'hari ini' : nHari + ' hari ini') + ':\n' +
+      (terlaris.length
+        ? terlaris.map(([k, n], i) => (i + 1) + '. ' + k + ' — ' + n + 'x done').join('\n')
+        : 'Belum ada order done di periode ini.');
+    s += '\n\nFilter lain: *.rekap 7* • *.cekproses* • *.cekproses done*';
+    return s;
+  }
+  // 4) .bayar — metode dari web + teks/gambar QRIS yang owner atur
+  function tokoTeksBayar(data) {
+    const st = tokoSettingStore();
+    let s = '💳 *CARA BAYAR ' + TOKO_NAMA.toUpperCase() + '*\n' + TOKO_GARIS + '\n';
+    const metode = tokoPembayaranWeb(data);
+    if (metode.length) {
+      s += '*Metode pembayaran:*\n' + metode.map((p) =>
+        '▸ *' + p.name + '*' + (p.description && tokoNormal(p.description) !== tokoNormal(p.name)
+          ? ' — ' + String(p.description).trim() : '')).join('\n') + '\n';
+    }
+    if (st.bayarTeks) s += '\n' + String(st.bayarTeks).trim() + '\n';
+    if (!metode.length && !st.bayarTeks && !st.bayarGambar && !st.bayarGambarData) {
+      s += 'Detail pembayaran dikasih admin pas order ya kak.\n';
+    }
+    s += '\nSesudah bayar, kirim bukti transfernya ke admin biar order langsung diproses.\n' +
+      '👤 Chat admin: ' + (tokoLinkAdmin(data) || TOKO_URL) + '\n🌐 Web: ' + TOKO_URL;
+    return s;
+  }
+  function tokoCaraSetBayar() {
+    return '💳 *.setbayar* — atur info pembayaran (khusus owner)\n\nCara pakai:\n' +
+      '• Reply gambar QRIS, ketik *.setbayar* — gambarnya disimpan bot, dikirim tiap *.bayar*\n' +
+      '• *.setbayar <link gambar>* — simpan link gambar QRIS\n' +
+      '• *.setbayar <teks>* — simpan teks pembayaran (nomor DANA/bank dll)\n' +
+      '• *.setbayar hapus* — hapus setting pembayaran bot\n\n' +
+      'Metode pembayaran dari web (QRIS/DANA/GoPay/bank) tetap tampil otomatis di *.bayar*.';
+  }
+  // 5) Notif flash sale baru ke grup yang owner nyalakan (default OFF)
+  function tokoFlashAktifList(data, sekarang = Date.now()) {
+    const prods = Array.isArray(data?.products) ? data.products : [];
+    return (Array.isArray(data?.flash_sales) ? data.flash_sales : [])
+      .filter((f) => Number(f?.starts_at) <= sekarang && Number(f?.ends_at) > sekarang)
+      .map((f) => ({
+        key: [f.product_id, f.discount_percent, f.ends_at].join('|'),
+        flash: f,
+        produk: prods.find((p) => p.id === f.product_id) || null,
+      })).filter((x) => x.produk && !x.produk.is_closed);
+  }
+  // Tandai flash yang sudah jalan sebagai "sudah dilihat" grup ini,
+  // biar yang diumumkan cuma flash BARU sesudah fitur dinyalakan.
+  function tokoFlashSeedGrup(grupJid, data, sekarang = Date.now()) {
+    const st = tokoSettingStore();
+    const g = st.notifPromoGrup[grupJid] || (st.notifPromoGrup[grupJid] = { on: false, seen: {} });
+    if (!g.seen || typeof g.seen !== 'object') g.seen = {};
+    for (const x of tokoFlashAktifList(data, sekarang)) g.seen[x.key] = sekarang;
+    return g;
+  }
+  function tokoFlashBaruGrup(grupJid, katalog, sekarang = Date.now()) {
+    const st = tokoSettingStore();
+    const g = st.notifPromoGrup[grupJid];
+    if (!g?.on) return [];
+    if (!g.seen || typeof g.seen !== 'object') g.seen = {};
+    const baru = tokoFlashAktifList(katalog, sekarang).filter((x) => !g.seen[x.key]);
+    for (const x of baru) g.seen[x.key] = sekarang;
+    // bersihkan kunci lama biar data tidak membengkak
+    const kunci = Object.keys(g.seen);
+    if (kunci.length > 100) for (const k of kunci.slice(0, kunci.length - 100)) delete g.seen[k];
+    if (baru.length) saveData(data);
+    return baru;
+  }
+  function tokoTeksNotifFlash(data, item, sekarang = Date.now(), contoh = false) {
+    const { flash, produk } = item;
+    const mulai = tokoHargaMulai(data, produk, sekarang);
+    return '🔥 *FLASH SALE ' + TOKO_NAMA.toUpperCase() + '*' + (contoh ? ' (contoh)' : '') + '\n' + TOKO_GARIS + '\n' +
+      '*' + produk.name + '* lagi diskon *-' + Number(flash.discount_percent) + '%*' +
+      (mulai != null ? '\nHarga mulai *' + tokoRupiah(mulai) + '*' : '') +
+      '\n⏰ Berakhir ' + tokoSisa(Number(flash.ends_at) - sekarang) +
+      '\n\nKetik *.produk ' + produk.name.toLowerCase() + '* buat lihat variannya, ' +
+      'atau *.order ' + produk.name.toLowerCase() + '* buat format order.\n🛒 ' + tokoLinkProduk(produk);
+  }
+  async function tokoCekNotifPromo(sock) {
+    try {
+      const st = tokoSettingStore();
+      const grupOn = Object.keys(st.notifPromoGrup).filter((j) => st.notifPromoGrup[j]?.on);
+      if (!grupOn.length || !sock) return 0;
+      const hasil = await tokoAmbil({ paksa: true });
+      let terkirim = 0;
+      for (const grupJid of grupOn) {
+        for (const item of tokoFlashBaruGrup(grupJid, hasil.data)) {
+          await sock.sendMessage(grupJid, { text: tokoTeksNotifFlash(hasil.data, item) }).catch(() => {});
+          terkirim++;
+        }
+      }
+      return terkirim;
+    } catch (e) { log('toko: cek notif promo gagal:', e?.message); return 0; }
+  }
+  // 6) .testimoni — link dari web (socials) atau setting owner
+  function tokoTeksTestimoni(data) {
+    const link = tokoLinkTestimoni(data);
+    if (!link) {
+      return '⭐ *TESTIMONI ' + TOKO_NAMA.toUpperCase() + '*\n' + TOKO_GARIS + '\n' +
+        'Link testimoni belum diatur di bot. Tanya admin ya kak.\n' +
+        '👤 Chat admin: ' + (tokoLinkAdmin(data) || TOKO_URL) + '\n🌐 Web: ' + TOKO_URL;
+    }
+    return '⭐ *TESTIMONI ' + TOKO_NAMA.toUpperCase() + '*\n' + TOKO_GARIS + '\n' +
+      'Bukti order pelanggan yang sudah done ada di sini:\n' + link +
+      '\n\nSudah order dan selesai? Bantu testimoni di sana ya kak, terima kasih 💎';
+  }
+  // 7) Sambutan member baru grup order (per grup, default OFF)
+  function tokoTeksSambutanOrder(jids) {
+    const daftar = (jids || []).filter(Boolean);
+    const tampil = daftar.slice(0, 10);
+    const sapaan = tampil.map((j) => '@' + jidId(j)).join(' ') +
+      (daftar.length > 10 ? ' dan ' + (daftar.length - 10) + ' member baru lainnya' : '');
+    return '👋 Halo ' + sapaan + ', selamat datang di grup order *' + TOKO_NAMA + '* 💎\n' + TOKO_GARIS + '\n' +
+      '▸ *.list* — kategori produk\n' +
+      '▸ *.produk* — nama semua produk (contoh: *.ff* / *.ml*)\n' +
+      '▸ *.order <produk>* — format order siap isi\n' +
+      '▸ *.bayar* — cara pembayaran\n' +
+      '▸ *.admin* — chat admin\n\n' +
+      'Harga sinkron langsung dari web: ' + TOKO_URL;
+  }
+  // 8) .caraorder + .garansi
+  function tokoTeksCaraOrder(data) {
+    const tutorial = tokoLinkSosial(data, 'tutorial');
+    let s = '🧭 *CARA ORDER DI ' + TOKO_NAMA.toUpperCase() + '*\n' + TOKO_GARIS + '\n' +
+      '1️⃣ Ketik *.list* atau *.produk* buat lihat produknya\n' +
+      '2️⃣ Ketik nama/singkatannya, contoh *.ff* atau *.produk ml*, buat lihat varian + harga\n' +
+      '3️⃣ Ketik *.order <produk>* — bot kasih format order, salin & isi ID/nickname kamu\n' +
+      '4️⃣ Kirim format terisi ke admin/grup order, lalu bayar (detail: *.bayar*)\n' +
+      '5️⃣ Kirim bukti bayar — admin tandai *.proses*, kamu bisa cek pakai *.cekorder*\n' +
+      '6️⃣ Selesai admin tandai *.done*. Jangan lupa testimoni ya ⭐\n';
+    if (tutorial) s += '\n🎬 Video tutorial order: ' + tutorial + '\n';
+    s += '\n🌐 Order langsung di web juga bisa: ' + TOKO_URL +
+      '\n👤 Chat admin: ' + (tokoLinkAdmin(data) || TOKO_URL);
+    return s;
+  }
+  function tokoTeksGaransi(data, produk = null) {
+    const st = tokoSettingStore();
+    let s = '🛡️ *GARANSI ' + TOKO_NAMA.toUpperCase() + '*\n' + TOKO_GARIS + '\n';
+    if (st.garansi) s += String(st.garansi).trim() + '\n';
+    else {
+      s += 'Simpan bukti order + bukti pembayaran kamu ya kak.\n' +
+        'Kalau ada kendala sesudah order selesai, langsung hubungi admin dengan bukti itu, ' +
+        'nanti dibantu cek. Ketentuan garansi/refund mengikuti produk yang dibeli.\n';
+    }
+    if (produk?.note) {
+      const note = String(produk.note).trim();
+      s += '\n📌 *Catatan ' + produk.name + ' dari web:*\n' +
+        (note.length > 800 ? note.slice(0, 800).trim() + '…' : note) + '\n';
+    }
+    s += '\n👤 Chat admin: ' + (tokoLinkAdmin(data) || TOKO_URL) + '\n🌐 Web: ' + TOKO_URL;
+    return s;
+  }
   async function tokoTangani(sock, msg, cmd, arg, isOwner, opsi = {}) {
     const jid = msg.key && msg.key.remoteJid;
     const reply = (t) => sock.sendMessage(jid, { text: t }, { quoted: msg }).catch(() => {});
     try {
       if (cmd === 'toko') { await reply(tokoDaftarFitur()); return true; }
-      if (cmd === 'cekproses' || cmd === 'antrian' || cmd === 'cekorder') {
+      if (cmd === 'cekproses' || cmd === 'antrian') {
         if (!isOwner && !(opsi.inGroup && opsi.isAdmin)) {
           await reply('Perintah *.cekproses* khusus admin grup/owner bot ya kak. Buat lihat produk ketik *.list* atau *.produk*.');
           return true;
@@ -1209,6 +1527,125 @@ function createAntiSwgc(options = {}) {
         if (f && !filter) { await reply(tokoCaraCekProses()); return true; }
         tokoOrderBersihkan();
         await reply(tokoTeksCekProses(filter));
+        return true;
+      }
+      if (cmd === 'cekorder') {
+        // pelanggan cek order MILIKNYA sendiri; owner boleh .cekorder @tag
+        const ciCek = ctxInfo(msg);
+        const targetCek = isOwner ? ((ciCek.mentionedJid || [])[0] || '') : '';
+        const ids = targetCek ? [targetCek]
+          : [msg.key.participant, msg.key.participantAlt,
+             /@(s\.whatsapp\.net|lid)$/.test(jid || '') ? jid : ''].filter(Boolean);
+        tokoOrderBersihkan();
+        await reply(tokoTeksCekOrder(ids));
+        return true;
+      }
+      if (cmd === 'rekap') {
+        if (!isOwner && !(opsi.inGroup && opsi.isAdmin)) {
+          await reply('Perintah *.rekap* khusus admin grup/owner bot ya kak.');
+          return true;
+        }
+        if (/^(help|cara|\?)$/i.test(arg.trim())) {
+          await reply('📊 *.rekap* — ringkasan order (khusus admin/owner)\n\n• *.rekap* — done hari ini, antrian proses, terlaris hari ini\n• *.rekap 7* — 7 hari terakhir (maks 30)');
+          return true;
+        }
+        tokoOrderBersihkan();
+        await reply(tokoTeksRekap(parseInt(arg, 10) || 1));
+        return true;
+      }
+      if (cmd === 'setbayar' || cmd === 'settestimoni' || cmd === 'setgaransi') {
+        if (!isOwner) { await reply('Perintah ini khusus owner bot.'); return true; }
+        const st = tokoSettingStore();
+        const isi = arg.trim();
+        if (cmd === 'settestimoni') {
+          if (/^(hapus|off|reset)$/i.test(isi)) { delete st.testimoni; tokoSimpan(); await reply('✅ Link testimoni bot dihapus, balik pakai link dari web.'); return true; }
+          if (!/^https:\/\//i.test(isi)) { await reply('Format: *.settestimoni <link https>*\nContoh: .settestimoni https://chat.whatsapp.com/xxxx\nHapus: *.settestimoni hapus*'); return true; }
+          st.testimoni = isi.split(/\s+/)[0]; tokoSimpan();
+          await reply('✅ Link testimoni disimpan:\n' + st.testimoni + '\nMuncul di *.testimoni* dan ajakan sesudah *.done*.');
+          return true;
+        }
+        if (cmd === 'setgaransi') {
+          if (/^(hapus|off|reset)$/i.test(isi)) { delete st.garansi; tokoSimpan(); await reply('✅ Teks garansi bot dihapus, balik ke teks bawaan.'); return true; }
+          if (!isi) { await reply('Format: *.setgaransi <teks garansi kamu>*\nHapus: *.setgaransi hapus*'); return true; }
+          st.garansi = isi.slice(0, 1500); tokoSimpan();
+          await reply('✅ Teks garansi disimpan, tampil di *.garansi*.');
+          return true;
+        }
+        // setbayar: reply gambar QRIS / link gambar / teks / hapus
+        if (/^(hapus|off|reset)$/i.test(isi)) {
+          delete st.bayarTeks; delete st.bayarGambar; delete st.bayarGambarData; delete st.bayarGambarMime;
+          tokoSimpan(); await reply('✅ Setting pembayaran bot dihapus, *.bayar* balik pakai metode dari web + admin.');
+          return true;
+        }
+        const ciBayar = ctxInfo(msg);
+        const adaGambarReply = !!(ciBayar.quotedMessage && ciBayar.quotedMessage.imageMessage);
+        if (!isi && adaGambarReply) {
+          try {
+            const { buf, node } = await unduhMediaNode(sock, jid, ciBayar.quotedMessage, ciBayar.stanzaId, ciBayar.participant);
+            if (!buf || buf.length > 1500 * 1024) throw new Error('gambar terlalu besar (maks 1,5 MB)');
+            st.bayarGambarData = buf.toString('base64');
+            st.bayarGambarMime = String(node?.mimetype || 'image/jpeg');
+            delete st.bayarGambar;
+            tokoSimpan();
+            await reply('✅ Gambar QRIS disimpan di bot. Tiap *.bayar*, gambar ini yang dikirim.');
+          } catch (e) {
+            await reply('❌ Gambar QRIS gagal disimpan: ' + String(e?.message || e) +
+              '\nAlternatif: *.setbayar <link gambar>* atau *.setbayar <teks pembayaran>*.');
+          }
+          return true;
+        }
+        if (!isi) { await reply(tokoCaraSetBayar()); return true; }
+        if (/^https:\/\//i.test(isi) && !/\s/.test(isi)) {
+          st.bayarGambar = isi; delete st.bayarGambarData; delete st.bayarGambarMime; tokoSimpan();
+          await reply('✅ Link gambar QRIS disimpan:\n' + isi + '\nDikirim tiap *.bayar*.');
+          return true;
+        }
+        st.bayarTeks = isi.slice(0, 1500); tokoSimpan();
+        await reply('✅ Teks pembayaran disimpan, tampil di *.bayar*.');
+        return true;
+      }
+      if (cmd === 'notifpromo' || cmd === 'sambutanorder') {
+        const namaCmd = cmd === 'notifpromo' ? 'notif flash sale' : 'sambutan member baru grup order';
+        if (!opsi.inGroup) { await reply('Perintah *.' + cmd + '* diatur di dalam grup yang mau dinyalakan ya kak.'); return true; }
+        if (!isOwner && !opsi.isAdmin) { await reply('Perintah *.' + cmd + '* khusus admin grup/owner bot ya kak.'); return true; }
+        const st = tokoSettingStore();
+        const peta = cmd === 'notifpromo' ? st.notifPromoGrup : st.sambutanOrderGrup;
+        const sub = arg.trim().toLowerCase();
+        if (cmd === 'notifpromo' && sub === 'tes') {
+          let katalogTes = tokoState.data;
+          try { katalogTes = (await tokoAmbil()).data; } catch {}
+          const contohProduk = (katalogTes?.products || []).find((p) => !p.is_closed) || { name: 'Mobile Legends' };
+          const itemTes = { flash: { discount_percent: 20, ends_at: Date.now() + 2 * 3600 * 1000 }, produk: contohProduk };
+          await reply(tokoTeksNotifFlash(katalogTes || { products: [], items: [], flash_sales: [] }, itemTes, Date.now(), true));
+          return true;
+        }
+        if (sub === 'on') {
+          if (cmd === 'notifpromo') {
+            // flash yang sudah jalan sekarang ditandai dilihat: yang
+            // diumumkan cuma flash BARU sesudah dinyalakan
+            try { tokoFlashSeedGrup(jid, (await tokoAmbil({ paksa: true })).data); } catch { tokoFlashSeedGrup(jid, { products: [], flash_sales: [] }); }
+            peta[jid].on = true;
+          } else peta[jid] = { on: true };
+          tokoSimpan();
+          await reply('✅ *.' + cmd + '* aktif di grup ini (' + namaCmd + ').' +
+            (cmd === 'notifpromo'
+              ? '\nFlash sale BARU di web akan diumumkan di grup ini saja. Yang sudah jalan sekarang tidak diumumkan ulang.'
+              : '\nMember baru akan disapa + dikasih petunjuk .list/.order.' +
+                (guardCfg(jid, 'welcome').on ? '\n⚠️ Welcome lama juga aktif di grup ini: biar tidak dobel, sambutan order dilewati selama welcome lama nyala. Matikan salah satu ya.' : '')));
+          return true;
+        }
+        if (sub === 'off') {
+          if (peta[jid]) peta[jid].on = false;
+          tokoSimpan();
+          await reply('○ *.' + cmd + '* nonaktif di grup ini.');
+          return true;
+        }
+        const aktif = !!peta[jid]?.on;
+        await reply((aktif ? '✅' : '○') + ' *.' + cmd + '* ' + (aktif ? 'aktif' : 'nonaktif') + ' di grup ini (' + namaCmd + ').\n' +
+          'Nyalakan: *.' + cmd + ' on* • Matikan: *.' + cmd + ' off*' +
+          (cmd === 'notifpromo' ? '\nLihat contoh pengumuman: *.notifpromo tes*' : '') +
+          (cmd === 'sambutanorder' && guardCfg(jid, 'welcome').on
+            ? '\n⚠️ Welcome lama aktif: sambutan order dilewati biar tidak dobel.' : ''));
         return true;
       }
       if (cmd === 'proses' || cmd === 'done') {
@@ -1241,7 +1678,12 @@ function createAntiSwgc(options = {}) {
               ' • sisa belum terkirim: *' + r.sisa + '* order';
           }
         } catch (e) { log('toko: catat antrian gagal:', e?.message); }
-        const teks = tokoTeksStatus(cmd, { target, catatan }) + infoAntrian;
+        let linkTestimoni = '';
+        if (cmd === 'done') {
+          try { linkTestimoni = tokoLinkTestimoni((await tokoAmbil()).data); }
+          catch { linkTestimoni = tokoLinkTestimoni(tokoState.data); }
+        }
+        const teks = tokoTeksStatus(cmd, { target, catatan, testimoni: linkTestimoni }) + infoAntrian;
         // kutip pesan order pelanggan kalau admin reply; selain itu kutip perintah admin
         const kutip = (ci.stanzaId && ci.quotedMessage)
           ? { key: { remoteJid: jid, id: ci.stanzaId, participant: ci.participant }, message: ci.quotedMessage }
@@ -1277,8 +1719,11 @@ function createAntiSwgc(options = {}) {
         await reply(s);
         return true;
       }
-      if (['produk', 'order', 'harga', 'kategori'].includes(cmd) && /^(help|cara|\?)$/i.test(arg.trim())) {
+      if (['produk', 'harga', 'kategori'].includes(cmd) && /^(help|cara|\?)$/i.test(arg.trim())) {
         await reply(tokoCaraProduk()); return true;
+      }
+      if (cmd === 'order' && (!arg.trim() || /^(help|cara|\?)$/i.test(arg.trim()))) {
+        await reply(tokoCaraOrder()); return true;
       }
       // cooldown anti-spam toko per pengirim (owner bebas)
       if (!isOwner) {
@@ -1309,7 +1754,10 @@ function createAntiSwgc(options = {}) {
         s += '\n' + TOKO_GARIS + '\n*Perintah:*\n' +
           '▸ *.produk* — nama semua produk\n' +
           '▸ *.produk <nama/singkatan>* — contoh .produk ff, atau langsung *.ff*\n' +
+          '▸ *.order <produk>* — format order siap isi (contoh .order ff)\n' +
           '▸ *.promo* — diskon & flash sale yang lagi jalan\n' +
+          '▸ *.bayar* — cara pembayaran\n' +
+          '▸ *.caraorder* — langkah order\n' +
           '▸ *.admin* — chat admin\n' +
           '▸ *.proses* / *.done* / *.cekproses* — status & antrian order (khusus admin)\n\n' +
           (adaFlash ? '🔥 Lagi ada FLASH SALE, ketik *.promo* ya!\n' : '') +
@@ -1359,7 +1807,54 @@ function createAntiSwgc(options = {}) {
         await reply(s);
         return true;
       }
-      // .produk / .order / .harga / .kategori / shortcut (.ff .ml dst)
+      if (cmd === 'order') {
+        const parsed = tokoParseOrder(data, arg);
+        if (parsed.banyak) {
+          await reply('🔎 Ketemu beberapa produk mirip *' + arg + '*:\n' +
+            parsed.banyak.map(tokoBarisNama).join('\n') +
+            '\n\nKetik *.order <nama lengkapnya>* ya.' + tokoCatatanStale(hasil));
+          return true;
+        }
+        if (!parsed.produk) {
+          await reply('🔎 Produk *' + arg + '* tidak ketemu di katalog web.\n' +
+            'Ketik *.produk* buat lihat semua nama produk, contoh: *.order ff*\n🌐 ' + TOKO_URL + tokoCatatanStale(hasil));
+          return true;
+        }
+        await tokoKirim(sock, jid, msg, { text: tokoTeksOrder(data, parsed.produk, parsed.sisa, sekarang) + tokoCatatanStale(hasil) });
+        return true;
+      }
+      if (cmd === 'bayar') {
+        const stBayar = tokoSettingStore();
+        const teksBayar = tokoTeksBayar(data) + tokoCatatanStale(hasil);
+        if (stBayar.bayarGambarData) {
+          try {
+            await sock.sendMessage(jid, {
+              image: Buffer.from(stBayar.bayarGambarData, 'base64'),
+              caption: teksBayar.length <= 1000 ? teksBayar : '💳 *CARA BAYAR ' + TOKO_NAMA.toUpperCase() + '*',
+            }, { quoted: msg });
+            if (teksBayar.length > 1000) await reply(teksBayar);
+            return true;
+          } catch (e) { log('toko: kirim QRIS tersimpan gagal:', e?.message); }
+        }
+        if (stBayar.bayarGambar) {
+          await tokoKirim(sock, jid, msg, { image: stBayar.bayarGambar, caption: teksBayar.length <= 1000 ? teksBayar : '💳 *CARA BAYAR ' + TOKO_NAMA.toUpperCase() + '*', text: teksBayar });
+          return true;
+        }
+        await reply(teksBayar);
+        return true;
+      }
+      if (cmd === 'testimoni') { await reply(tokoTeksTestimoni(data) + tokoCatatanStale(hasil)); return true; }
+      if (cmd === 'caraorder') { await reply(tokoTeksCaraOrder(data) + tokoCatatanStale(hasil)); return true; }
+      if (cmd === 'garansi') {
+        let produkGaransi = null;
+        if (arg.trim() && !/^(help|cara|\?)$/i.test(arg.trim())) {
+          const rG = tokoCari(data, arg);
+          if (rG.jenis === 'produk') produkGaransi = rG.produk;
+        }
+        await reply(tokoTeksGaransi(data, produkGaransi) + tokoCatatanStale(hasil));
+        return true;
+      }
+      // .produk / .harga / .kategori / shortcut (.ff .ml dst)
       const kataCari = TOKO_SHORTCUT.includes(cmd) ? cmd : arg;
       if (cmd === 'kategori' || kataCari) {
         const r = tokoCari(data, kataCari);
@@ -3145,7 +3640,7 @@ function createAntiSwgc(options = {}) {
       }
       // perintah toko bot sendiri (.promo/.produk dll) bukan promosi member:
       // jangan sampai dihapus guard antipromo/antilink sebelum handler jalan
-      if (/^[.!#/](list|produk|promo|flashsale|admin|ceksinkron|kategori|toko|harga|order|proses|done|cekproses|antrian|cekorder|ff|ml|mlbb|pubg|mcgg|fc|bs|netflix|capcut|canva|am)\b/i.test(text.trim())) return false;
+      if (/^[.!#/](list|produk|promo|flashsale|admin|ceksinkron|kategori|toko|harga|order|cekorder|rekap|bayar|setbayar|testimoni|settestimoni|caraorder|garansi|setgaransi|notifpromo|sambutanorder|proses|done|cekproses|antrian|ff|ml|mlbb|pubg|mcgg|fc|bs|netflix|capcut|canva|am)\b/i.test(text.trim())) return false;
       // mute
       if (e.mutes.includes(sid)) {
         try { await sock.sendMessage(groupJid, { delete: msg.key }); } catch {}
@@ -3315,6 +3810,7 @@ function createAntiSwgc(options = {}) {
       const e = g.extra;
       const author = ev.author || '';
       const authorIsOwner = owners.includes(jidId(author));
+      const sambutanCalon = []; // member baru grup order, disapa sekali gabungan
       for (const p of ev.participants || []) {
         const jid = typeof p === 'string' ? p : (p.id || p.phoneNumber || p.lid);
         if (!jid) continue;
@@ -3359,6 +3855,12 @@ function createAntiSwgc(options = {}) {
             const tpl = e.welcomeText || 'Selamat datang @user di grup ini! Baca aturan dengan .rules ya.';
             await kirimAutoClear(sock, groupJid, { text: '👋 ' + tpl.replace(/@user/g, '@' + num), mentions: [jid] });
           }
+          // sambutan grup order: hanya bila dinyalakan owner/admin di grup
+          // ini, dan dilewati kalau welcome lama/captcha aktif (anti dobel)
+          if (tokoSettingStore().sambutanOrderGrup[groupJid]?.on &&
+              !guardCfg(groupJid, 'welcome').on && !guardCfg(groupJid, 'captcha').on) {
+            sambutanCalon.push(jid);
+          }
           if (guardCfg(groupJid, 'intro').on) {
             const tpl = e.introText || 'Perkenalan dulu ya:\nNama:\nUmur:\nAsal:\nHobi:';
             await sock.sendMessage(groupJid, { text: `📝 @${num}\n${tpl}`, mentions: [jid] }).catch(() => {});
@@ -3381,10 +3883,21 @@ function createAntiSwgc(options = {}) {
           }
         }
       }
+      // satu pesan gabungan buat semua member baru di event ini (anti spam join massal)
+      if (sambutanCalon.length) {
+        await sock.sendMessage(groupJid, {
+          text: tokoTeksSambutanOrder(sambutanCalon),
+          mentions: sambutanCalon.slice(0, 10),
+        }).catch(() => {});
+      }
     } catch (err) {
       console.error('[antiswgc] participants error:', err);
     }
   }
+
+  // notif flash sale baru: cek web tiap 3 menit, hanya grup yang
+  // owner nyalakan .notifpromo on (default semua OFF, anti dobel per grup)
+  setInterval(() => { if (lastSock) tokoCekNotifPromo(lastSock); }, 3 * 60 * 1000).unref?.();
 
   // jadwal grup + ultah: dicek tiap 30 detik
   setInterval(async () => {
@@ -3493,7 +4006,7 @@ function createAntiSwgc(options = {}) {
     const g = groupData(groupJid);
     const e = g.extra;
     // menu/ping tidak butuh metadata grup, jangan sampai nyangkut di situ
-    const skipMeta = !inGroup || ['menu', 'help', 'ping', 'menulist', 'fitur', ...TOKO_CMDS.filter((c) => !['proses', 'done', 'cekproses', 'antrian', 'cekorder'].includes(c))].includes(cmd);
+    const skipMeta = !inGroup || ['menu', 'help', 'ping', 'menulist', 'fitur', ...TOKO_CMDS.filter((c) => !['proses', 'done', 'cekproses', 'antrian', 'rekap', 'notifpromo', 'sambutanorder'].includes(c))].includes(cmd);
     const { isAdmin, botAdmin, metadata, participants } = skipMeta
       ? { isAdmin: false, botAdmin: false, metadata: null, participants: [] }
       : await senderIsAdmin(sock, groupJid, sender, msg.key.participantAlt);
@@ -3910,7 +4423,55 @@ function createAntiSwgc(options = {}) {
           tCekDone.includes('Netflix 1 bulan') && !tCekDone.includes('86 Diamond')) ? '✅' : '❌') +
           ' toko .cekproses hitungan + filter proses/done (dicek beneran)');
       } catch (e) { hasil.push('❌ toko .cekproses GAGAL: ' + String(e?.message || e)); }
+      try {
+        const kat3 = await tokoAmbil();
+        const parsedFf = tokoParseOrder(kat3.data, 'ff');
+        const tOrder = parsedFf.produk ? tokoTeksOrder(kat3.data, parsedFf.produk, parsedFf.sisa) : '';
+        hasil.push(((parsedFf.produk && /free fire/i.test(parsedFf.produk.name) &&
+          tOrder.includes('FORMAT ORDER') && tOrder.includes('Pembayaran')) ? '✅' : '❌') +
+          ' toko .order format + alias ff (dicek beneran)');
+        const tBayar = tokoTeksBayar(kat3.data);
+        hasil.push(((tokoPembayaranWeb(kat3.data).length > 0 && tBayar.includes('CARA BAYAR')) ? '✅' : '❌') +
+          ' toko .bayar metode dari web (dicek beneran) ' + tokoPembayaranWeb(kat3.data).map((p) => p.name).join('/'));
+        const linkTes = tokoLinkTestimoni(kat3.data);
+        hasil.push(((linkTes ? tokoTeksTestimoni(kat3.data).includes(linkTes) : true) ? '✅' : '❌') +
+          ' toko .testimoni link ' + (linkTes ? 'dari web/setting (dicek beneran)' : 'belum diatur, arah admin (dicek beneran)'));
+        hasil.push(((tokoTeksCaraOrder(kat3.data).includes('.order') &&
+          tokoTeksGaransi(kat3.data).includes('GARANSI')) ? '✅' : '❌') +
+          ' toko .caraorder/.garansi (dicek beneran)');
+      } catch (e) { hasil.push('❌ toko .order/.bayar/.testimoni GAGAL: ' + String(e?.message || e)); }
+      try {
+        const skrg2 = Date.now();
+        const contoh2 = [
+          { id: 911, pelanggan: '6280000000001@s.whatsapp.net', catatan: '86 Diamond ML', status: 'proses', prosesPada: skrg2 - 20 * 60000, donePada: 0 },
+          { id: 912, pelanggan: '6280000000002@s.whatsapp.net', catatan: '86 Diamond ML', status: 'done', prosesPada: skrg2 - 3600000, donePada: skrg2 - 600000 },
+          { id: 913, pelanggan: '6280000000001@s.whatsapp.net', catatan: 'Netflix', status: 'done', prosesPada: skrg2 - 7200000, donePada: skrg2 - 3600000 },
+        ];
+        const tCekSendiri = tokoTeksCekOrder(['6280000000001@s.whatsapp.net'], skrg2, contoh2);
+        const tRekap = tokoTeksRekap(1, skrg2, contoh2);
+        hasil.push(((tCekSendiri.includes('#911') && !tCekSendiri.includes('#912') &&
+          tRekap.includes('Done hari ini: *2*') && tRekap.includes('86 Diamond ML — 1x')) ? '✅' : '❌') +
+          ' toko .cekorder milik sendiri + .rekap hitungan (dicek beneran)');
+        const grupTes = '120363999999999999@g.us';
+        const stTes = tokoSettingStore();
+        const simpanNotif = stTes.notifPromoGrup[grupTes];
+        const katalogFlash = { products: [{ id: 'pf', name: 'Free Fire', is_closed: false }], items: [{ id: 'i1', product_id: 'pf', name: '140 Diamonds', price: 20000, enabled: true }],
+          flash_sales: [{ product_id: 'pf', discount_percent: 20, starts_at: skrg2 - 60000, ends_at: skrg2 + 3600000 }] };
+        stTes.notifPromoGrup[grupTes] = { on: true, seen: {} };
+        const baru1 = tokoFlashBaruGrup(grupTes, katalogFlash, skrg2);
+        const baru2 = tokoFlashBaruGrup(grupTes, katalogFlash, skrg2);
+        stTes.notifPromoGrup[grupTes] = { on: false, seen: {} };
+        const baruOff = tokoFlashBaruGrup(grupTes, katalogFlash, skrg2);
+        if (simpanNotif) stTes.notifPromoGrup[grupTes] = simpanNotif; else delete stTes.notifPromoGrup[grupTes];
+        saveData(data);
+        hasil.push(((baru1.length === 1 && baru2.length === 0 && baruOff.length === 0 &&
+          tokoTeksNotifFlash(katalogFlash, baru1[0], skrg2).includes('FLASH SALE')) ? '✅' : '❌') +
+          ' toko notif flash sale baru sekali, anti dobel, grup off diam (dicek beneran)');
+        hasil.push((tokoTeksSambutanOrder(['6280000000001@s.whatsapp.net']).includes('.order') ? '✅' : '❌') +
+          ' toko sambutan grup order teks (dicek beneran)');
+      } catch (e) { hasil.push('❌ toko .cekorder/.rekap/notifpromo GAGAL: ' + String(e?.message || e)); }
       hasil.push('📋 toko tombol/gambar produk + reply/mention .proses/.done + antrian .cekproses di WA asli terdaftar, bukti sesudah .update + tes manual');
+      hasil.push('📋 toko gambar QRIS .bayar + pengumuman .notifpromo ke grup + sambutan member baru di WA asli terdaftar, bukti sesudah .update + tes manual');
       hasil.push('Catatan: admin dan owner bebas guard, tes pakai nomor member biasa.');
       await reply('*Hasil Cek Otomatis*\n' + hasil.join('\n'));
       return true;
@@ -4825,7 +5386,16 @@ function createAntiSwgc(options = {}) {
     return false;
   }
 
-  return { handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, SHORTCUT: TOKO_SHORTCUT, ALIAS: TOKO_ALIAS, MENU_CATS, TOKO_CMDS } };
+  return { handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
+    teksOrder: tokoTeksOrder, parseOrder: tokoParseOrder, caraOrder: tokoCaraOrder,
+    teksCekOrder: tokoTeksCekOrder, orderMilik: tokoOrderMilik, teksRekap: tokoTeksRekap,
+    teksBayar: tokoTeksBayar, linkTestimoni: tokoLinkTestimoni, teksTestimoni: tokoTeksTestimoni,
+    teksCaraOrder: tokoTeksCaraOrder, teksGaransi: tokoTeksGaransi,
+    teksSambutanOrder: tokoTeksSambutanOrder,
+    flashAktifList: tokoFlashAktifList, flashSeedGrup: tokoFlashSeedGrup,
+    flashBaruGrup: tokoFlashBaruGrup, teksNotifFlash: tokoTeksNotifFlash,
+    cekNotifPromo: tokoCekNotifPromo,
+    SHORTCUT: TOKO_SHORTCUT, ALIAS: TOKO_ALIAS, MENU_CATS, TOKO_CMDS } };
 }
 
 module.exports = { createAntiSwgc, isGroupStatusMessage, bugReason };
