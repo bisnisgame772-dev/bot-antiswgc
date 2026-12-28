@@ -1384,16 +1384,45 @@ function createAntiSwgc(options = {}) {
       '● *.list*\n● *.produk*\n● *.order*\n● *.cekorder*\n● *.promo*\n● *.bayar*\n● *.proses*\n● *.done*\n● *.cekproses*\n● *.rekap*\n● *.testimoni*\n● *.caraorder*\n● *.garansi*\n● *.notifpromo*\n● *.sambutanorder*\n● *.ceksinkron*\n\n' +
       TOKO_GARIS + '\n➜ *Langkah berikutnya:* mulai dari *.list* atau *.produk*. Kembali ke kategori: *.menu*.\n🌐 ' + TOKO_URL;
   }
+  // Unduh gambar produk sendiri (UA browser + timeout + retry sekali),
+  // jangan serahkan URL mentah ke Baileys: unduhannya tanpa UA browser
+  // dan host gambar (mis. ibb.co) bisa menolak/lambat dari panel,
+  // akibatnya foto diam-diam hilang dan tinggal teks (kasus .am).
+  async function tokoUnduhGambar(url) {
+    let errorTerakhir = null;
+    for (let coba = 0; coba < 2; coba++) {
+      try {
+        const res = await fetch(url, {
+          signal: AbortSignal.timeout(15000),
+          headers: {
+            'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+            accept: 'image/*,*/*;q=0.8',
+          },
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (!buf.length) throw new Error('gambar kosong');
+        if (buf.length > 8 * 1024 * 1024) throw new Error('gambar terlalu besar (' + Math.round(buf.length / 1024) + ' KB)');
+        const tipe = String(res.headers.get('content-type') || '');
+        const magicGambar = (buf[0] === 0xff && buf[1] === 0xd8) || (buf[0] === 0x89 && buf[1] === 0x50) ||
+          buf.toString('ascii', 0, 4) === 'GIF8' || buf.toString('ascii', 8, 12) === 'WEBP';
+        if (!/^image\//i.test(tipe) && !magicGambar) throw new Error('isi link bukan gambar (' + (tipe || 'tanpa content-type') + ')');
+        return buf;
+      } catch (e) { errorTerakhir = e; }
+    }
+    throw errorTerakhir || new Error('unduh gambar gagal');
+  }
   async function tokoKirim(sock, jid, msg, balasan) {
     try {
       if (balasan?.image) {
         try {
-          await sock.sendMessage(jid, { image: { url: balasan.image }, caption: balasan.caption || '' }, { quoted: msg });
+          const gambar = Buffer.isBuffer(balasan.image) ? balasan.image : await tokoUnduhGambar(String(balasan.image));
+          await sock.sendMessage(jid, { image: gambar, caption: balasan.caption || '' }, { quoted: msg });
           if (balasan.text && balasan.text !== balasan.caption) {
             for (const t of tokoPotong(balasan.text)) await sock.sendMessage(jid, { text: t }, { quoted: msg });
           }
           return;
-        } catch (e) { log('toko: kirim gambar gagal, pakai teks:', e?.message); }
+        } catch (e) { logWarn('[toko] foto produk gagal dikirim, pakai teks saja. Alasan:', e?.message, '| url:', String(balasan.image).slice(0, 120)); }
       }
       const teksList = balasan?.texts || [balasan?.text || ''];
       for (const t of teksList) {
@@ -7079,7 +7108,7 @@ function createAntiSwgc(options = {}) {
     teksCekOrder: tokoTeksCekOrder, orderMilik: tokoOrderMilik, teksRekap: tokoTeksRekap,
     teksBayar: tokoTeksBayar, linkTestimoni: tokoLinkTestimoni, teksTestimoni: tokoTeksTestimoni,
     teksCaraOrder: tokoTeksCaraOrder, teksGaransi: tokoTeksGaransi,
-    teksSambutanOrder: tokoTeksSambutanOrder,
+    teksSambutanOrder: tokoTeksSambutanOrder, kirim: tokoKirim, unduhGambar: tokoUnduhGambar, detailBalasan: tokoDetailBalasan,
     flashAktifList: tokoFlashAktifList, flashSeedGrup: tokoFlashSeedGrup,
     flashBaruGrup: tokoFlashBaruGrup, teksNotifFlash: tokoTeksNotifFlash,
     cekNotifPromo: tokoCekNotifPromo,
