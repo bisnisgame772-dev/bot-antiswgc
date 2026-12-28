@@ -234,6 +234,8 @@ function createAntiSwgc(options = {}) {
     }, { quoted: msg }).catch(() => {});
   }
   const handled = new Map(); // messageId -> timestamp, anti proses dobel
+  const swgcNotifTerakhir = new Map(); // grup+pengirim -> timestamp notif terakhir
+  const swgcKickTerakhir = new Map(); // grup+pengirim -> timestamp kick terakhir
 
   function groupSetting(groupJid) {
     const raw = data[groupJid];
@@ -385,9 +387,10 @@ function createAntiSwgc(options = {}) {
 
       const sender = msg.key.participant || msg.key.participantAlt;
       if (!sender) return false;
-      if (owners.includes(jidId(sender)) || owners.includes(jidId(msg.key.participantAlt))) {
-        return false; // owner bebas
-      }
+      // Owner bebas, dicek lewat cekOwner biar owner yang pesannya
+      // beralamat LID saja (tanpa participantAlt) tetap dikenali
+      // lewat mapping peserta grup, tidak ikut terhapus/terkick.
+      if (await cekOwner(sock, groupJid, msg)) return false;
 
       const metadata = await sock.groupMetadata(groupJid);
       const participants = (metadata && metadata.participants) || [];
@@ -423,19 +426,31 @@ function createAntiSwgc(options = {}) {
       const mode = getMode(groupJid);
       let kicked = false;
       if (mode === 'kick') {
-        try {
-          await sock.groupParticipantsUpdate(groupJid, [sender], 'remove');
-          kicked = true;
-          log('pengirim berhasil dikick:', sender);
-        } catch (e) {
-          console.error('[antiswgc] gagal kick pengirim SWGC:', e.message);
+        // Burst SWGC orang yang sama: kick cukup sekali, percobaan
+        // berikutnya pasti error karena orangnya sudah keluar.
+        const kunciKick = groupJid + '|' + jidId(sender);
+        if (Date.now() - (swgcKickTerakhir.get(kunciKick) || 0) < 60000) {
+          log('pengirim baru saja dikick, kick dobel dilewati:', sender);
+        } else {
+          swgcKickTerakhir.set(kunciKick, Date.now());
+          try {
+            await sock.groupParticipantsUpdate(groupJid, [sender], 'remove');
+            kicked = true;
+            log('pengirim berhasil dikick:', sender);
+          } catch (e) {
+            console.error('[antiswgc] gagal kick pengirim SWGC:', e.message);
+          }
         }
       } else {
         log('mode hapus saja, pengirim tidak dikick:', sender);
       }
 
-      // 3) Kabari grup
-      if (notify && (deleted || kicked)) {
+      // 3) Kabari grup. Burst SWGC orang yang sama notifnya digabung:
+      // cukup satu peringatan per 15 detik, statusnya tetap dihapus semua.
+      const kunciNotif = groupJid + '|' + jidId(sender);
+      const notifBaruSaja = Date.now() - (swgcNotifTerakhir.get(kunciNotif) || 0) < 15000;
+      if (notify && (deleted || kicked) && !notifBaruSaja) {
+        swgcNotifTerakhir.set(kunciNotif, Date.now());
         const number = jidId(msg.key.participantAlt) || jidId(sender);
         const text = kicked
           ? `🚫 @${number} dikeluarkan karena mengirim status grup (SWGC). Status grup dilarang di sini.`
@@ -470,9 +485,7 @@ function createAntiSwgc(options = {}) {
 
       const sender = msg.key.participant || msg.key.participantAlt;
       if (!sender) return false;
-      if (owners.includes(jidId(sender)) || owners.includes(jidId(msg.key.participantAlt))) {
-        return false; // owner bebas
-      }
+      if (await cekOwner(sock, groupJid, msg)) return false; // owner bebas (termasuk alamat LID)
       if (alreadyHandled(msg)) return true;
 
       const metadata = await sock.groupMetadata(groupJid).catch(() => null);
