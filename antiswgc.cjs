@@ -219,152 +219,126 @@ function createAntiSwgc(options = {}) {
   const sc = (t) => String(t).toLowerCase().replace(/[a-z]/g, (c) => SC[c]);
 
   // ============================================================
-  // SATU GAYA TEKS BOT (semua balasan WhatsApp tanpa terkecuali)
-  // Alurnya selalu sama: judul -> status/isi -> akibat -> langkah
-  // berikutnya. Template penting memakai kartuTeks() langsung;
-  // balasan pendek/game/download/maker/sticker yang tersebar di
-  // banyak handler dirapikan rapikanTeksKeluar() di batas kirim,
-  // jadi tidak ada sisa teks datar satu baris. Inti format order
-  // siap salin dan papan/soal game tidak diubah isinya.
+  // TEKS BOT SIMPEL (aturan user 28 Des 2026): cara pakai saja,
+  // penjelasan dikit asal paham. Tanpa kartu judul-garis-label
+  // small caps, tanpa status/mode/berlaku/akibat/bebas/syarat.
+  // Balasan 2-4 baris; daftar fungsional (produk/item/fitur/
+  // papan game/format order/ID) tetap lengkap apa adanya.
   // ============================================================
   const GARIS_TEKS = '━━━━━━━━━━━━━━━';
   const labelTeks = (label) => sc(String(label || '').padEnd(9, ' ')) + ':';
-  function kartuTeks({ ikon = '🤖', judul = 'BOT ANTISWGC', baris = [], isi = '', langkah = [], syarat = '' } = {}) {
-    const bagian = [ikon + ' *' + String(judul || 'BOT ANTISWGC').toUpperCase() + '*', GARIS_TEKS];
-    for (const item of baris || []) {
-      if (!item) continue;
-      if (Array.isArray(item)) bagian.push(labelTeks(item[0]) + ' ' + item[1]);
-      else bagian.push(String(item));
+  const SINGKATAN_JUDUL = { SWGC:'SWGC', WA:'WA', API:'API', QRIS:'QRIS', PM:'PM', AI:'AI', RAM:'RAM', ID:'ID', FF:'FF', ML:'ML', MLBB:'MLBB', WDP:'WDP', GC:'GC', URL:'URL', DANA:'DANA' };
+  function judulSimpel(judul) {
+    let j = String(judul || 'Bot').trim().replace(/^[^\p{L}\p{N}.]+/u, '');
+    let akhir = '';
+    j = j.replace(/\s+—\s+(AKTIF|NONAKTIF)\s*$/i, (m, k) => { akhir = k.toUpperCase() === 'AKTIF' ? ' aktif ✓' : ' mati'; return ''; });
+    j = j.replace(/^(\.\w+)\s+—\s+.*$/, '$1');
+    if (/^\.\w+$/.test(j)) return j.toLowerCase() + akhir;
+    if (j === j.toUpperCase()) {
+      j = j.toLowerCase().replace(/\b[a-z]+\b/g, (w) => SINGKATAN_JUDUL[w.toUpperCase()] || w);
+      j = j.charAt(0).toUpperCase() + j.slice(1);
     }
-    if (isi) bagian.push(String(isi).trim());
-    const langkahList = (Array.isArray(langkah) ? langkah : [langkah]).filter(Boolean);
-    if (langkahList.length || syarat) {
-      bagian.push(GARIS_TEKS);
-      for (const l of langkahList) bagian.push('➜ ' + l);
-      if (syarat) bagian.push(labelTeks('Syarat') + ' ' + syarat);
+    return j + akhir;
+  }
+  const LABEL_BUANG = /^(status|berlaku|akibat|bebas|syarat|cara|dicek|biaya|aman|ai lokal|isi|catatan|vn|daftar|mungkin)$/i;
+  function barisSimpel(item) {
+    if (!item) return null;
+    if (!Array.isArray(item)) return String(item);
+    const [label, nilai] = [String(item[0] || ''), String(item[1] ?? '')];
+    if (LABEL_BUANG.test(label)) return null;
+    if (/^mode$/i.test(label)) return nilai && !/belum|tidak jalan/i.test(nilai) ? nilai + '.' : null;
+    if (/^member$/i.test(label)) return nilai;
+    if (/^sebab$/i.test(label)) return nilai;
+    if (/^halo$/i.test(label)) return null;
+    return label + ': ' + nilai;
+  }
+  function langkahSimpel(langkah) {
+    const list = (Array.isArray(langkah) ? langkah : [langkah]).filter(Boolean)
+      .map((l) => String(l).replace(/^\*?Langkah berikutnya:\*?\s*/i, '').trim())
+      .filter((l) => /\.\w+|https?:\/\/|ketuk|klik|reply|salin|isi|kirim|bayar|tunggu|jawab/i.test(l));
+    return [...new Set(list)].slice(0, 2);
+  }
+  function kartuTeks({ judul = 'Bot', baris = [], isi = '', langkah = [] } = {}) {
+    const bagian = ['*' + judulSimpel(judul) + '*'];
+    for (const item of baris || []) {
+      const b = barisSimpel(item);
+      if (b) bagian.push(b);
+    }
+    const isiBaris = String(isi || '').split('\n').map((l) => l.trimEnd())
+      .filter((l) => l.trim() && !/^cara pakai:?$/i.test(l.trim()));
+    const caraPakai = isiBaris.filter((l) => /^\*\.\w+/.test(l.trim())).length >= 4;
+    const daftar = !caraPakai && isiBaris.filter((l) => /^[●•✅❌○\-]|^\.\w+/.test(l.trim())).length >= 4;
+    if (caraPakai) {
+      const pilih = isiBaris.slice(0, 2);
+      for (const l of isiBaris.slice(2)) if (/tandai| off\*|whitelist|sekarang|restore/i.test(l) && pilih.length < 4 && !pilih.includes(l)) pilih.push(l);
+      bagian.push(...pilih);
+    }
+    else if (daftar) bagian.push(...isiBaris);
+    else bagian.push(...isiBaris.slice(0, Math.max(0, 4 - bagian.length)));
+    for (const l of langkahSimpel(langkah)) {
+      if (!bagian.some((b) => b.includes(l.slice(0, 24)))) bagian.push(l);
+      if (!daftar && bagian.length >= 5) break;
     }
     return bagian.join('\n');
   }
   const teksDitolak = (judul, sebab, langkah) => kartuTeks({
-    ikon: '🔒', judul: judul || 'AKSES DIBATASI',
-    baris: [['Status', 'perintah belum dijalankan'], ['Sebab', sebab]],
-    langkah: langkah || 'minta admin grup/owner yang menjalankan perintah ini.',
+    judul: judul || 'Khusus admin/owner',
+    isi: sebab || '',
+    langkah: langkah && /\.\w+/.test(langkah) ? langkah : '',
   });
   const teksFormatSalah = (judul, contoh, catatan) => kartuTeks({
-    ikon: '✍️', judul: judul || 'FORMAT BELUM PAS',
-    baris: [['Status', 'belum diproses'], ['Contoh', contoh]],
-    isi: catatan || '',
-    langkah: 'salin contoh di atas, ganti isinya, lalu kirim lagi.',
+    judul: 'Formatnya salah',
+    isi: 'Contoh: ' + contoh + (catatan && /\.\w+/.test(catatan) ? '\n' + catatan : ''),
   });
-  const teksProses = (judul, status, langkah) => kartuTeks({
-    ikon: '⏳', judul: judul || 'SEDANG DIPROSES',
-    baris: [['Status', status || 'bot lagi bekerja']],
-    langkah: langkah || 'tunggu sebentar, hasilnya dikirim di chat ini.',
-  });
+  const teksProses = (judul) => '*' + judulSimpel(judul || 'Tunggu sebentar') + '*\nTunggu sebentar…';
   const teksSelesai = (judul, status, akibat, langkah) => kartuTeks({
-    ikon: '✅', judul: judul || 'BERHASIL',
-    baris: [['Status', status], ...(akibat ? [['Akibat', akibat]] : [])],
-    langkah: langkah || 'ketik *.menu* buat lihat pilihan lain.',
+    judul: judul || 'Selesai ✓',
+    isi: status || '',
+    langkah: langkah && /\.\w+/.test(langkah) ? langkah : '',
   });
   const teksError = (judul, sebab, langkah) => kartuTeks({
-    ikon: '⚠️', judul: judul || 'ADA KENDALA',
-    baris: [['Status', 'belum berhasil'], ['Sebab', sebab]],
-    langkah: langkah || 'cek formatnya lalu coba lagi sebentar lagi.',
+    judul: judul || 'Gagal',
+    isi: sebab || '',
+    langkah: langkah && /\.\w+/.test(langkah) ? langkah : '',
   });
 
-  // Penjaga terakhir di batas kirim: teks apa pun yang belum berbentuk
-  // kartu dibungkus judul + isi asli + langkah berikutnya. Isi asli tidak
-  // dibuang/diubah urutannya, jadi mention, link, papan game, soal, dan
-  // format order tetap persis; yang ditambah hanya kerangka bacanya.
-  function langkahBerikutnyaDariTeks(t) {
-    const s = String(t || '').toLowerCase();
-    if (/format order|🛒 order/.test(s)) return 'salin format di atas, isi datanya, lalu kirim di grup ini.';
-    if (/khusus (admin|owner)|hanya (admin|owner|host|pembuat)/.test(s)) return 'minta admin grup/owner yang menjalankan perintah ini.';
-    if (/^format:|format: \*?\./m.test(s)) return 'salin contoh format di atas, ganti isinya, lalu kirim lagi.';
-    if (/mengunduh|menyiapkan|mengecek|tunggu sebentar|sedang|lagi diproses/.test(s)) return 'tunggu sebentar, hasilnya dikirim di chat ini.';
-    if (/warning \d\/3|dihapus|dikeluarkan|kick/.test(s)) return 'jangan ulangi pelanggaran yang sama; admin/owner bebas dari guard ini.';
-    if (/tidak ditemukan|tidak ketemu|belum ada|tidak ada|kosong/.test(s)) return 'cek lagi nama/formatnya, atau ketik *.menu* buat lihat pilihan yang ada.';
-    if (/gagal|error|tidak bisa|belum bisa/.test(s)) return 'cek syarat/formatnya, lalu coba lagi sebentar lagi.';
-    if (/jawab|soal|giliran|kotak|koordinat|petunjuk|hint/.test(s)) return 'lanjut jawab sesuai petunjuk di atas, atau ketik *.nyerah* buat berhenti.';
-    if (/\.order|\.produk|\.list|order di grup|format order/.test(s)) return 'order cukup di grup ini pakai *.order <produk>*, atau di web Diamondku.';
-    if (/aktif|nonaktif|mode/.test(s)) return 'cek statusnya kapan pun pakai perintah fitur yang sama + *status*, atau ketik *.guard*.';
-    if (/selamat datang|welcome|sambutan/.test(s)) return 'baca aturan grup pakai *.rules*, lalu perkenalan bila diminta admin.';
-    if (/verifikasi|captcha/.test(s)) return 'jawab angkanya saja di grup; pesan lain dihapus sampai jawabannya benar.';
-    return 'ketik *.menu* buat lihat pilihan lain.';
-  }
-  function judulDariTeks(t) {
-    const s = String(t || '').toLowerCase();
-    if (/format order|🛒 order/.test(s)) return ['🛒', 'FORMAT ORDER'];
-    if (/khusus (admin|owner)|hanya (admin|owner|host|pembuat)|akses/.test(s)) return ['🔒', 'AKSES DIBATASI'];
-    if (/^format:|format: \*?\./m.test(s)) return ['✍️', 'FORMAT BELUM PAS'];
-    if (/warning \d\/3|peringatan/.test(s)) return ['⚠️', 'PERINGATAN GRUP'];
-    if (/dikeluarkan|langsung kick|sudah lewat warning/.test(s)) return ['🚫', 'MEMBER DIKELUARKAN'];
-    if (/pesan .*dihapus|status grup .*dihapus|dilarang di grup/.test(s)) return ['🛡️', 'GUARD GRUP'];
-    if (/mengunduh|unduhan|download|yt-dlp/.test(s)) return ['⬇️', 'DOWNLOAD'];
-    if (/stiker|sticker|smusik|brat|toimg|tovideo/.test(s)) return ['🎨', 'STICKER'];
-    if (/gambar|maker|fake|iqc|temagc|tema grup/.test(s)) return ['🖼️', 'MAKER'];
-    if (/adu otak|akinator|bomb|minesweeper|suit|judi bola|gacha|pet|patroli|dadu|slot|tictactoe|tic tac toe|soal|jawaban|giliran|lobi|poin|menang|seri|game|petunjuk/.test(s)) return ['🎮', 'GAME'];
-    if (/order|produk|diamondku|bayar|qris|promo|flash sale|testimoni|garansi|antrian|cekproses|rekap/.test(s)) return ['🛍️', 'TOKO DIAMONDKU'];
-    if (/backup|restore/.test(s)) return ['💾', 'BACKUP BOT'];
-    if (/blokir|whitelist|autoblock/.test(s)) return ['🚫', 'AUTO BLOCK PM'];
-    if (/owner/.test(s)) return ['👑', 'OWNER BOT'];
-    if (/selamat datang|welcome/.test(s)) return ['👋', 'SELAMAT DATANG'];
-    if (/keluar dari grup|sampai jumpa|goodbye/.test(s)) return ['👋', 'SAMPAI JUMPA'];
-    if (/verifikasi|captcha/.test(s)) return ['🔐', 'VERIFIKASI MEMBER'];
-    if (/perkenalan|intro/.test(s)) return ['📝', 'INTRO MEMBER'];
-    if (/aturan grup|rules/.test(s)) return ['📜', 'ATURAN GRUP'];
-    if (/mengunduh|menyiapkan|mengecek|tunggu sebentar|sedang diproses/.test(s)) return ['⏳', 'SEDANG DIPROSES'];
-    if (/gagal|error|tidak ditemukan|tidak ketemu|tidak bisa|belum bisa/.test(s)) return ['⚠️', 'ADA KENDALA'];
-    if (/berhasil|selesai|tersimpan|tercatat|ditambahkan|dibuka|diubah|dihapus\.|dicabut|masuk whitelist/.test(s)) return ['✅', 'BERHASIL'];
-    if (/aktif|nonaktif|mode bot|slowmode|antilink|antibot|antidesah|antiporno|antivirtex|antiswgc|guard/.test(s)) return ['🛡️', 'STATUS FITUR'];
-    if (/ulang tahun/.test(s)) return ['🎂', 'ULANG TAHUN'];
-    if (/jadwal|grup dibuka|grup ditutup/.test(s)) return ['⏰', 'JADWAL GRUP'];
-    if (/afk/.test(s)) return ['💤', 'STATUS AFK'];
-    if (/link grup|chat\.whatsapp\.com/.test(s)) return ['🔗', 'LINK GRUP'];
-    if (/absen|hadir/.test(s)) return ['📋', 'ABSENSI GRUP'];
-    if (/catatan|note/.test(s)) return ['📝', 'CATATAN GRUP'];
-    if (/polling|vote|votekick/.test(s)) return ['🗳️', 'VOTING GRUP'];
-    return ['🤖', 'INFO BOT'];
-  }
+  // Penjaga batas kirim: TIDAK membungkus jadi kartu lagi. Cuma
+  // membuang sisa kerangka lama (garis, label small caps
+  // status/akibat/bebas/syarat, "Langkah berikutnya") dan
+  // memendekkan penjelasan panjang non-daftar.
+  const LABEL_SC_BUANG = new RegExp('^(' + ['status','berlaku','akibat','bebas','syarat','cara','dicek','biaya','halo'].map(sc).join('|') + ')\\s*:\\s*', 'i');
+  const LABEL_SC_KEEP = new RegExp('^(' + ['mode','sebab','member','contoh','hasil','info','peringatan','soal','jam','total','uptime','ram','grup','mungkin'].map(sc).join('|') + ')\\s*:\\s*', 'i');
   function rapikanTeksKeluar(teks, jenis = 'text') {
     let t = String(teks ?? '').trim();
-    if (!t) {
-      return kartuTeks({
-        ikon: '🤖', judul: 'BOT ANTISWGC',
-        baris: [['Status', 'hasilnya terkirim di chat ini']],
-        langkah: 'ketik *.menu* buat lihat pilihan lain.',
-      });
-    }
-    // .list toko sengaja simpel atas permintaan user: kategori lalu nama
-    // produk saja, dipisah garis, tanpa tutorial/langkah berikutnya.
-    // Jangan ditambahi kaki apa pun di batas kirim.
+    if (!t) return 'Selesai ✓';
+    // Daftar produk .list/.produk acc user: apa adanya.
     if (t.startsWith('💎 *DIAMONDKU STORE*') || t.startsWith('🛍️ *PRODUK DIAMONDKU STORE*')) return t;
-    // .proses/.done/.cekproses sengaja simpel atas permintaan user
-    // (preview 63/64): balasan pendek, jangan dibungkus kartu.
-    if (/^\*(Diproses ya|Selesai|Belum terkirim|Sudah done hari ini|Nomor \d+ (tidak ada|sudah selesai)|Cara \.(proses|done|cekproses))/.test(t)) return t;
-    // Detail produk: caption foto + teks lanjutan daftar varian lengkap,
-    // jangan dibungkus kartu/ditambahi kaki di tengah daftar.
-    if (t.startsWith('🛍️ *') && t.includes('─────────────')) return t;
-    if (t.startsWith('• ') && /varian\)\*/.test(t.slice(0, 200))) return t;
-    if (t.startsWith('• ') && t.includes('— *Rp')) return t;
-    const sudahKartu = t.includes(GARIS_TEKS) || t.startsWith('╭');
-    if (sudahKartu) {
-      // Caption panjang jangan ditambah kaki sampai lewat batas caption WA.
-      if (jenis === 'caption' && t.length > 900) return t;
-      if (/langkah berikutnya|➜/i.test(t)) return t;
-      return t + '\n' + GARIS_TEKS + '\n➜ *Langkah berikutnya:* ' + langkahBerikutnyaDariTeks(t);
-    }
-    const [ikon, judul] = judulDariTeks(t);
-    const satuBaris = !t.includes('\n');
-    const labelIsi = /warning|peringatan/i.test(t) ? 'Peringatan'
-      : /gagal|error|tidak/i.test(t) ? 'Sebab'
-      : /berhasil|selesai|menang|seri|benar|salah|dadu|slot/i.test(t) ? 'Hasil'
-      : /aktif|nonaktif|mode/i.test(t) ? 'Status' : 'Info';
-    const isi = satuBaris ? labelTeks(labelIsi) + ' ' + t : t;
-    return kartuTeks({
-      ikon, judul, isi,
-      langkah: '*Langkah berikutnya:* ' + langkahBerikutnyaDariTeks(t),
-    });
+    // Detail produk + lanjutan item: daftar lengkap, cuma buang
+    // baris label status/akibat dan panah langkah.
+    const detailProduk = (t.startsWith('🛍️ *') && t.includes('─────────────')) ||
+      (t.startsWith('• ') && /— \*?Rp/.test(t));
+    let baris = t.split('\n').map((l) => l.trimEnd());
+    baris = baris.filter((l) => {
+      const x = l.trim();
+      if (/^[━─═]{5,}$/.test(x) || /^╭|^╰/.test(x)) return false;
+      if (LABEL_SC_BUANG.test(x)) return false;
+      return true;
+    }).map((l) => {
+      let x = l.replace(/^│\s?/, '');
+      x = x.replace(LABEL_SC_KEEP, '');
+      x = x.replace(/^➜\s*/, '').replace(/^\*?Langkah berikutnya:\*?\s*/i, '');
+      return x;
+    }).filter((l, i, a) => l.trim() || (i > 0 && a[i - 1].trim()));
+    t = baris.join('\n').trim();
+    if (detailProduk) return t;
+    const isiBaris = t.split('\n').filter((l) => l.trim());
+    const daftar = isiBaris.filter((l) => /^[●•✅❌○\-]|\*\.\w+|^\.\w+|^[⬜⬛🟥🟦🟩🟨]/.test(l.trim())).length >= 4;
+    const formatOrder = /🛒 ORDER|FORMAT ORDER/.test(t);
+    if (daftar || formatOrder || isiBaris.length <= 6) return t;
+    // Penjelasan panjang: ambil awalnya + baris perintahnya.
+    const awal = isiBaris.slice(0, 4);
+    const perintah = isiBaris.slice(4).filter((l) => /\*\.\w+|^\.\w+/.test(l.trim())).slice(0, 2);
+    return [...awal, ...perintah].join('\n');
   }
   // Semua sock yang masuk handler dibungkus sekali: text/caption apa pun
   // yang dikirim modul ini lewat sendMessage pasti gaya kartu di atas.
@@ -383,10 +357,7 @@ function createAntiSwgc(options = {}) {
               if (typeof isi.text === 'string') isi.text = rapikanTeksKeluar(isi.text, 'text');
               if (typeof isi.caption === 'string') isi.caption = rapikanTeksKeluar(isi.caption, 'caption');
               else if ((isi.image || isi.video || isi.document) && isi.caption === undefined) {
-                isi.caption = rapikanTeksKeluar(
-                  isi.document ? 'File ' + (isi.fileName || 'unduhan') + ' siap dibuka.'
-                    : isi.video ? 'Video hasil permintaanmu siap ditonton.'
-                    : 'Gambar hasil permintaanmu siap dilihat.', 'caption');
+                isi.caption = 'Selesai ✓';
               }
             }
             return target.sendMessage(jid, isi, opts);
@@ -1487,11 +1458,9 @@ function createAntiSwgc(options = {}) {
   }
   // Daftar fitur kategori Toko (menu step 2: nama fitur saja, satu per baris)
   function tokoDaftarFitur() {
-    return '🛍️ *TOKO — ' + TOKO_NAMA.toUpperCase() + '*\n' + TOKO_GARIS + '\n' +
-      labelTeks('Status') + ' list produk & harga sinkron otomatis dari web.\n' +
-      labelTeks('Cara') + ' ketik nama fiturnya, contoh *.produk ff* atau langsung *.ff*.\n\n' +
+    return '*Toko*\n' +
       '● *.list*\n● *.produk*\n● *.order*\n● *.cekorder*\n● *.promo*\n● *.bayar*\n● *.proses*\n● *.done*\n● *.cekproses*\n● *.rekap*\n● *.testimoni*\n● *.caraorder*\n● *.garansi*\n● *.notifpromo*\n● *.sambutanorder*\n● *.ceksinkron*\n\n' +
-      TOKO_GARIS + '\n➜ *Langkah berikutnya:* mulai dari *.list* atau *.produk*. Kembali ke kategori: *.menu*.\n🌐 ' + TOKO_URL;
+      'Mulai: *.list*';
   }
   // Unduh gambar produk sendiri (UA browser + timeout + retry sekali),
   // jangan serahkan URL mentah ke Baileys: unduhannya tanpa UA browser
@@ -2002,7 +1971,7 @@ function createAntiSwgc(options = {}) {
   }
   function tokoTeksOrder(data, produk, sisa = '', sekarang = Date.now(), varianPaksa = null) {
     if (produk?.is_closed) {
-      return kartuTeks({ ikon: '⛔', judul: produk.name.toUpperCase() + ' — TUTUP SEMENTARA', baris: [['Status', 'belum bisa diorder'], ['Akibat', 'format order tidak dibuat dulu']], langkah: '*Langkah berikutnya:* cek lagi nanti ya kak, atau lihat produk lain pakai *.produk*.' });
+      return kartuTeks({ ikon: '⛔', judul: produk.name + ' tutup sementara', langkah: 'Lihat produk lain: *.produk*' });
     }
     const varian = varianPaksa || tokoCariVarian(data, produk, sisa);
     const flash = tokoFlash(data, produk.id, sekarang);
@@ -2030,7 +1999,7 @@ function createAntiSwgc(options = {}) {
     }
     const bayar = tokoPembayaranWeb(data).map((p) => p.name).join(' / ');
     if (bayar) s += '\n💳 Pembayaran: ' + bayar + ' (detail: *.bayar*)';
-    s += '\n' + TOKO_GARIS + '\n➜ *Langkah berikutnya:* kirim format terisi di grup ini, lalu bayar dan kirim bukti transfernya.';
+    s += '\nKirim format terisi + bukti bayar di grup ini.';
     return s;
   }
   // 2) .cekorder — pelanggan cek order miliknya sendiri saja
@@ -2046,27 +2015,13 @@ function createAntiSwgc(options = {}) {
   }
   function tokoTeksCekOrder(ids, sekarang = Date.now(), orders = null) {
     const milik = tokoOrderMilik(ids, orders);
-    if (!milik.length) {
-      return '🧾 *CEK ORDER*\n' + TOKO_GARIS + '\n' +
-        labelTeks('Status') + ' belum ada order atas namamu yang tercatat di bot.\n' +
-        '➜ *Langkah berikutnya:* kalau baru mau order, ketik *.produk* lalu *.order <produk>*.\n' +
-        'Kalau sudah order tapi belum tercatat, tanya admin di grup ini ya kak.';
-    }
-    let s = '🧾 *ORDER KAMU*\n' + TOKO_GARIS + '\n';
-    s += milik.slice(0, 3).map((o) => {
+    if (!milik.length) return '*Cek order*\nBelum ada order atas namamu. Order: *.order <produk>*';
+    return milik.slice(0, 3).map((o) => {
       const catatan = o.catatanDone || o.catatan;
-      if (o.status === 'proses') {
-        return '⏳ *#' + o.id + ' LAGI DIPROSES*' + (catatan ? '\n📦 ' + catatan : '') +
-          '\nMasuk ' + tokoJamSaja(o.prosesPada) + ' • sudah ' + tokoLama(sekarang - (Number(o.prosesPada) || sekarang)) +
-          '\n' + labelTeks('Akibat') + ' mohon ditunggu ya, jangan spam chat.' +
-          '\n➜ *Langkah berikutnya:* admin kabari di grup ini kalau sudah selesai.';
-      }
-      return '✅ *#' + o.id + ' SUDAH DONE*' + (catatan ? '\n📦 ' + catatan : '') +
-        '\nSelesai ' + tokoJamSaja(o.donePada) + '. Terima kasih sudah order 💎' +
-        '\n➜ *Langkah berikutnya:* cek hasil ordermu; kalau ada kendala, tanya admin di grup ini.';
-    }).join('\n\n');
-    if (milik.length > 3) s += '\n\n…dan ' + (milik.length - 3) + ' order sebelumnya.';
-    return s;
+      return o.status === 'proses'
+        ? '⏳ *#' + o.id + ' lagi diproses*' + (catatan ? ' — ' + catatan : '')
+        : '✅ *#' + o.id + ' sudah done*' + (catatan ? ' — ' + catatan : '');
+    }).join('\n');
   }
   // 3) .rekap — ringkasan owner/admin sekali lihat
   function tokoTeksRekap(hari = 1, sekarang = Date.now(), orders = null) {
@@ -2084,40 +2039,21 @@ function createAntiSwgc(options = {}) {
       if (k) hitung[k] = (hitung[k] || 0) + 1;
     }
     const terlaris = Object.entries(hitung).sort((a, b) => b[1] - a[1]).slice(0, 3);
-    let s = '📊 *REKAP ORDER ' + (nHari === 1 ? 'HARI INI' : nHari + ' HARI TERAKHIR') + '*\n' + TOKO_GARIS + '\n' +
-      '✅ Done ' + (nHari === 1 ? 'hari ini' : nHari + ' hari ini') + ': *' + donePeriode.length + '* order\n' +
-      '⏳ Belum terkirim (proses): *' + proses.length + '* order\n' +
-      '🗓️ Done 7 hari terakhir: *' + done7.length + '* order\n';
-    if (proses.length) {
-      s += '\n⏳ Paling lama nunggu: *#' + proses[0].id + ' ' + tokoNamaPelanggan(proses[0]) + '*' +
-        (proses[0].catatan ? ' — ' + proses[0].catatan : '') +
-        ' (sudah ' + tokoLama(sekarang - (Number(proses[0].prosesPada) || sekarang)) + ')' +
-        '\nDetail antrian: *.cekproses*\n';
-    } else s += '\n🎉 Antrian bersih, tidak ada yang nyangkut.\n';
-    s += '\n🏆 *Paling laris* ' + (nHari === 1 ? 'hari ini' : nHari + ' hari ini') + ':\n' +
-      (terlaris.length
-        ? terlaris.map(([k, n], i) => (i + 1) + '. ' + k + ' — ' + n + 'x done').join('\n')
-        : 'Belum ada order done di periode ini.');
-    s += '\n' + TOKO_GARIS + '\n➜ *Langkah berikutnya:* selesaikan antrian proses yang paling lama. Filter lain: *.rekap 7* • *.cekproses* • *.cekproses done*';
+    let s = '*Rekap ' + (nHari === 1 ? 'hari ini' : nHari + ' hari') + '*\n' +
+      'Done: ' + donePeriode.length + ' • Belum terkirim: ' + proses.length + ' • Done 7 hari: ' + done7.length;
+    if (proses.length) s += '\nPaling lama: #' + proses[0].id + ' ' + tokoNamaPelanggan(proses[0]) + (proses[0].catatan ? ' — ' + proses[0].catatan : '');
+    if (terlaris.length) s += '\nTerlaris: ' + terlaris.map(([k, n]) => k + ' (' + n + 'x)').join(', ');
+    s += '\n*.cekproses* lihat antrian';
     return s;
   }
   // 4) .bayar — metode dari web + teks/gambar QRIS yang owner atur
   function tokoTeksBayar(data) {
     const st = tokoSettingStore();
-    let s = '💳 *CARA BAYAR ' + TOKO_NAMA.toUpperCase() + '*\n' + TOKO_GARIS + '\n' +
-      labelTeks('Status') + ' bayar sesuai metode di bawah, lalu kirim buktinya di grup ini.\n';
     const metode = tokoPembayaranWeb(data);
-    if (metode.length) {
-      s += '*Metode pembayaran:*\n' + metode.map((p) =>
-        '▸ *' + p.name + '*' + (p.description && tokoNormal(p.description) !== tokoNormal(p.name)
-          ? ' — ' + String(p.description).trim() : '')).join('\n') + '\n';
-    }
-    if (st.bayarTeks) s += '\n' + String(st.bayarTeks).trim() + '\n';
-    if (!metode.length && !st.bayarTeks && !st.bayarGambar && !st.bayarGambarData) {
-      s += 'Detail pembayaran dikasih pas order di grup ini ya kak.\n';
-    }
-    s += '\n' + TOKO_GARIS + '\n➜ *Langkah berikutnya:* sesudah bayar, kirim bukti transfernya di grup ini biar order langsung diproses.\n' +
-      '🌐 Web: ' + TOKO_URL;
+    let s = '*Bayar*';
+    if (metode.length) s += '\n' + metode.map((p) => p.name).join(' / ');
+    if (st.bayarTeks) s += '\n' + String(st.bayarTeks).trim();
+    s += '\nBukti bayar kirim di grup ini.';
     return s;
   }
   function tokoCaraSetBayar() {
@@ -2164,12 +2100,9 @@ function createAntiSwgc(options = {}) {
   function tokoTeksNotifFlash(data, item, sekarang = Date.now(), contoh = false) {
     const { flash, produk } = item;
     const mulai = tokoHargaMulai(data, produk, sekarang);
-    return '🔥 *FLASH SALE ' + TOKO_NAMA.toUpperCase() + '*' + (contoh ? ' (contoh)' : '') + '\n' + TOKO_GARIS + '\n' +
-      '*' + produk.name + '* lagi diskon *-' + Number(flash.discount_percent) + '%*' +
-      (mulai != null ? '\nHarga mulai *' + tokoRupiah(mulai) + '*' : '') +
-      '\n⏰ Berakhir ' + tokoSisa(Number(flash.ends_at) - sekarang) +
-      '\n' + TOKO_GARIS + '\n➜ *Langkah berikutnya:* ketik *.produk ' + produk.name.toLowerCase() + '* buat lihat variannya, ' +
-      'atau *.order ' + produk.name.toLowerCase() + '* buat format order.\n🛒 ' + tokoLinkProduk(produk);
+    return '🔥 *Flash sale -' + Number(flash.discount_percent) + '%*\n*' + produk.name + '*' +
+      (mulai != null ? ' mulai ' + tokoRupiah(mulai) : '') + ', berakhir ' + tokoSisa(Number(flash.ends_at) - sekarang) +
+      '\nOrder: *.order ' + produk.name.toLowerCase() + '*';
   }
   async function tokoCekNotifPromo(sock) {
     sock = bungkusSock(sock);
@@ -2191,14 +2124,7 @@ function createAntiSwgc(options = {}) {
   // 6) .testimoni — link dari web (socials) atau setting owner
   function tokoTeksTestimoni(data) {
     const link = tokoLinkTestimoni(data);
-    if (!link) {
-      return '⭐ *TESTIMONI ' + TOKO_NAMA.toUpperCase() + '*\n' + TOKO_GARIS + '\n' +
-        labelTeks('Status') + ' link testimoni belum diatur di bot.\n➜ *Langkah berikutnya:* order cukup di grup ini pakai *.order <produk>*, atau di web ya kak.\n' +
-        '🌐 Web: ' + TOKO_URL;
-    }
-    return '⭐ *TESTIMONI ' + TOKO_NAMA.toUpperCase() + '*\n' + TOKO_GARIS + '\n' +
-      labelTeks('Status') + ' bukti order pelanggan yang sudah done ada di sini:\n' + link +
-      '\n' + TOKO_GARIS + '\n➜ *Langkah berikutnya:* sudah order dan selesai? Bantu testimoni di sana ya kak, terima kasih 💎';
+    return link ? '*Testimoni*\n' + link : '*Testimoni*\nBelum ada link. Order: *.order <produk>*';
   }
   // 7) Sambutan member baru grup order (per grup, default OFF)
   function tokoTeksSambutanOrder(jids) {
@@ -2206,42 +2132,20 @@ function createAntiSwgc(options = {}) {
     const tampil = daftar.slice(0, 10);
     const sapaan = tampil.map((j) => '@' + jidId(j)).join(' ') +
       (daftar.length > 10 ? ' dan ' + (daftar.length - 10) + ' member baru lainnya' : '');
-    return '👋 Halo ' + sapaan + ', selamat datang di grup order *' + TOKO_NAMA + '* 💎\n' + TOKO_GARIS + '\n' +
-      '▸ *.list* — kategori produk\n' +
-      '▸ *.produk* — nama semua produk (contoh: *.ff* / *.ml*)\n' +
-      '▸ *.order <produk>* — format order siap isi\n' +
-      '▸ *.bayar* — cara pembayaran\n' + TOKO_GARIS +
-      '\n➜ *Langkah berikutnya:* ketik *.list* buat mulai lihat produk. Harga sinkron langsung dari web: ' + TOKO_URL;
+    return 'Halo ' + sapaan + ' 👋\n*.list* lihat produk, *.order <produk>* buat order, *.bayar* cara bayar.';
   }
   // 8) .caraorder + .garansi
   function tokoTeksCaraOrder(data) {
     const tutorial = tokoLinkSosial(data, 'tutorial');
-    let s = '🧭 *CARA ORDER DI ' + TOKO_NAMA.toUpperCase() + '*\n' + TOKO_GARIS + '\n' +
-      '1️⃣ Ketik *.list* atau *.produk* buat lihat produknya\n' +
-      '2️⃣ Ketik nama/singkatannya, contoh *.ff* atau *.produk ml*, buat lihat varian + harga\n' +
-      '3️⃣ Ketik *.order <produk>* — bot kasih format order, salin & isi ID/nickname kamu\n' +
-      '4️⃣ Kirim format terisi di grup ini, lalu bayar (detail: *.bayar*)\n' +
-      '5️⃣ Kirim bukti bayar — admin tandai *.proses*, kamu bisa cek pakai *.cekorder*\n' +
-      '6️⃣ Selesai admin tandai *.done*. Jangan lupa testimoni ya ⭐\n';
-    if (tutorial) s += '\n🎬 Video tutorial order: ' + tutorial + '\n';
-    s += TOKO_GARIS + '\n➜ *Langkah berikutnya:* mulai dari *.produk*, lalu *.order <produk>*.\n🌐 Order langsung di web juga bisa: ' + TOKO_URL;
+    let s = '*Cara order*\n1. *.list* pilih produk\n2. *.order ff 140 dm* (contoh), isi formatnya\n3. Kirim format + bukti bayar di grup ini';
+    if (tutorial) s += '\nVideo: ' + tutorial;
     return s;
   }
   function tokoTeksGaransi(data, produk = null) {
     const st = tokoSettingStore();
-    let s = '🛡️ *GARANSI ' + TOKO_NAMA.toUpperCase() + '*\n' + TOKO_GARIS + '\n';
-    if (st.garansi) s += String(st.garansi).trim() + '\n';
-    else {
-      s += 'Simpan bukti order + bukti pembayaran kamu ya kak.\n' +
-        'Kalau ada kendala sesudah order selesai, langsung tanya admin di grup ini dengan bukti itu, ' +
-        'nanti dibantu cek. Ketentuan garansi/refund mengikuti produk yang dibeli.\n';
-    }
-    if (produk?.note) {
-      const note = String(produk.note).trim();
-      s += '\n📌 *Catatan ' + produk.name + ' dari web:*\n' +
-        (note.length > 800 ? note.slice(0, 800).trim() + '…' : note) + '\n';
-    }
-    s += '\n' + TOKO_GARIS + '\n➜ *Langkah berikutnya:* kalau ada kendala, kirim bukti order + bukti bayar ke admin di grup ini. Order baru: *.order <produk>*\n🌐 Atau di web: ' + TOKO_URL;
+    let s = '*Garansi*\n' + (st.garansi ? String(st.garansi).trim()
+      : 'Ada kendala? Kirim bukti order + bukti bayar ke admin di grup ini.');
+    if (produk?.note) s += '\nCatatan ' + produk.name + ': ' + String(produk.note).trim().slice(0, 300);
     return s;
   }
   async function tokoTangani(sock, msg, cmd, arg, isOwner, opsi = {}) {
@@ -2451,20 +2355,9 @@ function createAntiSwgc(options = {}) {
         const contoh = prods.find((p) => !p.is_closed && tokoHargaMulai(data, p, sekarang) != null) || prods[0];
         const flashJalan = (data.flash_sales || []).filter(
           (f) => Number(f.starts_at) <= sekarang && Number(f.ends_at) > sekarang).length;
-        let s = '🔄 *CEK SINKRON WEB*\n' + TOKO_GARIS + '\n' +
-          labelTeks('Sumber') + ' ' + TOKO_URL + '/api/store\n' +
-          labelTeks('Status') + ' ' + (hasil.stale ? '⚠️ web tidak terjangkau, pakai data terakhir' : '✅ tersambung, data segar') + '\n' +
-          labelTeks('Diambil') + ' ' + tokoJam(hasil.diambilPada) + '\n' +
-          labelTeks('Kategori') + ' ' + tokoKategori(data).length + '\n' +
-          labelTeks('Produk') + ' ' + prods.length + ' terbaca\n' +
-          labelTeks('Varian') + ' ' + (data.items || []).length + ' terbaca\n' +
-          labelTeks('Tutup') + ' ' + prods.filter((p) => p?.is_closed).length + ' produk tutup sementara\n' +
-          labelTeks('Promo') + ' flash sale jalan: ' + flashJalan + '\n';
-        if (contoh) {
-          const mulai = tokoHargaMulai(data, contoh, sekarang);
-          s += labelTeks('Contoh') + ' *' + contoh.name + '*' + (mulai != null ? ' mulai ' + tokoRupiah(mulai) : '') + '\n';
-        }
-        s += '\n' + TOKO_GARIS + '\n➜ *Langkah berikutnya:* produk/diskon baru di web tampil di bot maksimal 60 detik kemudian, tidak perlu *.update*.';
+        let s = '*Sinkron web ' + (hasil.stale ? '⚠️ pakai data terakhir' : '✓') + '*\n' +
+          prods.length + ' produk • ' + (data.items || []).length + ' varian • flash sale jalan: ' + flashJalan +
+          (contoh ? '\nContoh: *' + contoh.name + '*' + (tokoHargaMulai(data, contoh, sekarang) != null ? ' mulai ' + tokoRupiah(tokoHargaMulai(data, contoh, sekarang)) : '') : '');
         await reply(s);
         return true;
       }
@@ -5883,33 +5776,9 @@ function createAntiSwgc(options = {}) {
           ]).catch(() => null);
           if (cek && cek.isAdmin) statusUser = 'Admin Grup';
         }
-        judul = '☰ Menu';
-        const jam = Number(new Date().toLocaleString('en-US', { timeZone: 'Asia/Jakarta', hour: 'numeric', hour12: false }));
-        const sapa = jam < 11 ? 'Selamat Pagi ☀️' : jam < 15 ? 'Selamat Siang ☀️' : jam < 19 ? 'Selamat Sore 🌤️' : 'Selamat Malam 🌙';
         judul = 'Pilih';
-        isi =
-          '*BOT ANTISWGC*\n\n' +
-          '╭───────⬡「 INFO BOT 」\n' +
-          '│ ✦ NAMA    : *AntiSWGC*\n' +
-          '│ ✦ VERSI   : 1.0\n' +
-          '│ ✦ FITUR   : 65+\n' +
-          '│ ✦ MODE    : GRUP\n' +
-          '│ ✦ PREFIX  : ```[.]```\n' +
-          '│ ✦ RUNTIME : ' + uptime + '\n' +
-          '╰───────────⬡\n\n' +
-          '╭───────⬡「 INFO USER 」\n' +
-          '│ ✦ NAMA    : ```' + namaUser + '```\n' +
-          '│ ✦ STATUS  : ' + statusUser.toUpperCase() + '\n' +
-          '╰───────────⬡\n\n' +
-          '╭───────⬡「 CMD CATEGORY 」\n' +
-          MENU_CATS.map((c) => '│ ✎ ' + c.title.replace(/^\S+\s/, '').toUpperCase() + (c.features.length ? ' (' + c.features.length + ')' : '')).join('\n') + '\n' +
-          '╰───────────⬡\n\n' +
-          'Tekan *Pilih* di bawah untuk membuka kategori 👇';
-        footerMenu = isi.split('\n')
-          .filter((baris) => baris && !baris.startsWith('Tekan') && !baris.startsWith('*BOT'))
-          .map((baris) => sc(baris.replace(/─/g, '-')))
-          .join('\n');
-        isi = kartuTeks({ ikon:'🤖', judul:'BOT ANTISWGC', baris:[['Halo','@'+(jidId(sender)||namaUser)+', selamat datang'],['Status','siap menjaga grup ini secara otomatis'],['Cara','pilih kategori dulu, lalu pilih fiturnya']], langkah:'ketuk tombol *Pilih* di bawah buat mulai.' });
+        isi = '*Menu*\nPilih kategori di bawah.';
+        footerMenu = '';
         sections = [{ title: '📋 PILIH KATEGORI', rows: MENU_CATS.map((c) =>
           row(c.title, (c.features.length ? c.features.length + ' fitur tersedia' : c.desc), '.menu ' + c.id)) }];
       }
@@ -5938,7 +5807,7 @@ function createAntiSwgc(options = {}) {
       }
       return true;
     }
-    if (cmd === 'ping') { await reply(kartuTeks({ ikon:'🏓', judul:'PING — BOT AKTIF', baris:[['Status','Pong! Bot aktif dan siap menerima perintah'],['Akibat','tidak ada setting yang berubah']], langkah:'ketik *.menu* buat pilih kategori, atau *.guard* buat cek penjaga grup.' })); return true; }
+    if (cmd === 'ping') { await reply('*Pong ✓*'); return true; }
     if (TOKO_CMDS.includes(cmd)) { return tokoTangani(sock, msg, cmd, arg, isOwner, { isAdmin, inGroup: !!inGroup }); }
 
     if (cmd === 'guard' || cmd === 'fitur') {
@@ -6669,7 +6538,7 @@ function createAntiSwgc(options = {}) {
             ...(yamnetState.error&&!yamnetStatus().siap?[['Kendala','AI lokal error: '+yamnetState.error.slice(0,120)+' (lapisan cepat tetap jalan, tidak ada yang dikick karena error ini)']]:[]),
             ['Daftar',e2.desahBl.length+' media ditandai, '+e2.desahPackBl.length+' pack stiker diblokir, '+(e2.desahSamples||[]).length+' sample suara'+(e2.blstik.length?', '+e2.blstik.length+' stiker antiranjau':'')],
             ['Bebas','admin grup + owner'],
-          ], isi:'Cara pakai:\n*.antidesah on* — nyalakan (warning 3x)\n*.antidesah kick* — mode langsung kick\n*.antidesah warning* — mode warning 3x dulu\n*.antidesah vn on/off* — voice note member ikut dihapus / aman (bawaan off)\n*.antidesah off* — matikan\n*.antidesah tandai* — reply stiker/media desah: hash + seluruh pack + fingerprint suaranya diblokir\n*.antidesah hapustanda* — reply stiker, cabut tanda stiker + pack-nya\n*.antidesah list* — jumlah daftar hitam\n*.antidesah model* — unduh/cek model AI lokal sekarang (owner)', langkah:e2.antidesah?'tes pakai nomor member biasa; admin/owner memang bebas.':'nyalakan mode aman dulu: *.antidesah on*.', syarat:'bot harus admin grup' });
+          ], isi:'Cara pakai:\n*.antidesah on* — nyalakan (warning 3x)\n*.antidesah kick* — mode langsung kick\n*.antidesah warning* — mode warning 3x dulu\n*.antidesah vn on/off* — voice note member ikut dihapus / aman (bawaan off)\n*.antidesah off* — matikan\n*.antidesah tandai* — reply stiker/media desah: hash + seluruh pack + fingerprint suaranya diblokir\n*.antidesah hapustanda* — reply stiker, cabut tanda stiker + pack-nya\n*.antidesah list* — jumlah daftar hitam\n*.antidesah model* — unduh/cek model sekarang (owner)', langkah:e2.antidesah?'tes pakai nomor member biasa; admin/owner memang bebas.':'nyalakan mode aman dulu: *.antidesah on*.', syarat:'bot harus admin grup' });
         };
         // pack dari media yang di-reply: metadata, atau unduh stikernya
         // baca EXIF pack. Gagal = null, tanda hash tetap jalan.
@@ -6787,7 +6656,7 @@ function createAntiSwgc(options = {}) {
             ['AI lokal',ai+(nsfwState.cekTerakhir?' — cek terakhir '+nsfwState.msTerakhir+'ms'+(nsfwState.skorTerakhir?', skor nsfw '+Math.round(nsfwState.skorTerakhir.nsfw*100)+'%':''):'')],
             ...(nsfwState.error&&!nsfwStatus().siap?[['Kendala','AI lokal error: '+nsfwState.error.slice(0,120)+' (media lolos dulu, tidak ada yang dikick karena error ini)']]:[]),
             ['Bebas','admin grup + owner'],
-          ], isi:'Cara pakai:\n*.antiporno on* — nyalakan (warning 3x)\n*.antiporno kick* — mode langsung kick\n*.antiporno warning* — mode warning 3x dulu\n*.antiporno off* — matikan\n*.antiporno model* — unduh/cek model AI lokal sekarang (owner)', langkah:e2.antiporno?'tes pakai nomor member biasa; admin/owner memang bebas.':'nyalakan mode aman dulu: *.antiporno on*.', syarat:'bot harus admin grup' });
+          ], isi:'Cara pakai:\n*.antiporno on* — nyalakan (warning 3x)\n*.antiporno kick* — mode langsung kick\n*.antiporno warning* — mode warning 3x dulu\n*.antiporno off* — matikan\n*.antiporno model* — unduh/cek model sekarang (owner)', langkah:e2.antiporno?'tes pakai nomor member biasa; admin/owner memang bebas.':'nyalakan mode aman dulu: *.antiporno on*.', syarat:'bot harus admin grup' });
         };
         if (sub === 'on') { e2.antiporno = true; e2.antipornoMode = 'warning'; saveData(data); pastikanNsfw().catch(() => {}); await reply(teksStatusPorno()); }
         else if (sub === 'off') { e2.antiporno = false; saveData(data); await reply(teksStatusPorno()); }
