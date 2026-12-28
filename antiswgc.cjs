@@ -2755,41 +2755,188 @@ function createAntiSwgc(options = {}) {
   // ---- unduh media: pakai sock.downloadMediaMessage bila ada,
   // kalau tidak, dekripsi media WhatsApp sendiri (HKDF+AES-CBC)
   // dari url/directPath + mediaKey pada node pesan.
+  // Koneksi panel bisa putus sesaat (kode 408) tepat saat stiker
+  // masuk: fetch failed sekali BUKAN berarti media tidak bisa
+  // dicek. Jadi unduh diulang beberapa putaran dengan jeda naik
+  // (memberi waktu bot nyambung lagi), tiap percobaan ada timeout,
+  // dekripsi manual mencoba host media alternatif dari
+  // refreshMediaConn Baileys + host cadangan, dan url kedaluwarsa
+  // (HTTP 403/404/410) diminta reupload lewat updateMediaMessage.
+  // Pesan baru dinyatakan tidak terunduh sesudah semua putaran
+  // habis — tidak langsung lolos gara-gara satu fetch failed.
   const MEDIA_INFO = { image: 'WhatsApp Image Keys', sticker: 'WhatsApp Image Keys', video: 'WhatsApp Video Keys', audio: 'WhatsApp Audio Keys', ptt: 'WhatsApp Audio Keys', document: 'WhatsApp Document Keys' };
-  async function unduhMediaNode(sock, groupJid, quotedMsg, stanzaId, participant) {
-    const q = quotedMsg || {};
-    const jenisNode = q.stickerMessage ? ['sticker', q.stickerMessage]
+  const HOST_MEDIA_CADANGAN = ['mmg.whatsapp.net', 'mmg-fna.whatsapp.net'];
+  const tidurMs = (ms) => new Promise((r) => setTimeout(r, ms));
+  function denganTimeoutMedia(janji, ms, label) {
+    let timer;
+    return Promise.race([
+      Promise.resolve(janji),
+      new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(label + ' timeout ' + ms + 'ms')), ms); }),
+    ]).finally(() => clearTimeout(timer));
+  }
+  // Hasil unduh sukses di-cache sebentar per pesan: guard bisa
+  // meminta media yang sama dua kali (fingerprint lalu AI) dan
+  // tidak perlu mengunduh ulang / kena fetch failed kedua kali.
+  const cacheUnduhMedia = new Map();
+  function nodeDariPesanMedia(q) {
+    return q.stickerMessage ? ['sticker', q.stickerMessage]
       : q.imageMessage ? ['image', q.imageMessage]
       : q.videoMessage ? ['video', q.videoMessage]
       : q.audioMessage ? ['audio', q.audioMessage]
       : q.documentMessage ? ['document', q.documentMessage] : null;
-    if (!jenisNode) throw new Error('reply gambar/video/stiker/audio dulu');
-    const [jenis, node] = jenisNode;
-    if (typeof sock.downloadMediaMessage === 'function' && stanzaId) {
+  }
+  async function hostMediaAlternatif(sock, paksa) {
+    const hosts = [];
+    if (sock && typeof sock.refreshMediaConn === 'function') {
       try {
-        const buf = await sock.downloadMediaMessage(
-          { key: { remoteJid: groupJid, id: stanzaId, participant }, message: q }, 'buffer', {});
-        if (buf && buf.length) return { buf: Buffer.from(buf), jenis, node };
-      } catch (e) {
-        // downloadMediaMessage Baileys melempar error untuk stiker
-        // bersuara; jatuh ke dekripsi manual di bawah.
-        log('[antidesah] downloadMediaMessage gagal, coba dekripsi manual:', String(e && e.message || e));
-      }
+        const mc = await denganTimeoutMedia(sock.refreshMediaConn(!!paksa), 8000, 'refreshMediaConn');
+        for (const h of (mc && mc.hosts) || []) {
+          const nama = typeof h === 'string' ? h : h && h.hostname;
+          if (nama && !hosts.includes(nama)) hosts.push(nama);
+        }
+      } catch {}
     }
-    if (!node.mediaKey || !(node.url || node.directPath)) throw new Error('media tidak bisa diunduh (tidak ada mediaKey/url)');
-    const url = node.url || ('https://mmg.whatsapp.net' + node.directPath);
-    const res = await fetch(url);
-    if (!res.ok) throw new Error('unduh media gagal (HTTP ' + res.status + ')');
-    const enc = Buffer.from(await res.arrayBuffer());
+    for (const h of HOST_MEDIA_CADANGAN) if (!hosts.includes(h)) hosts.push(h);
+    return hosts;
+  }
+  function urlKandidatMedia(node, hosts) {
+    const urls = [];
+    const tambah = (u) => { if (u && !urls.includes(u)) urls.push(u); };
+    tambah(node.url);
+    const pathMedia = node.directPath
+      || (node.url ? (() => { try { const u = new URL(node.url); return u.pathname + u.search; } catch { return ''; } })() : '');
+    if (pathMedia) {
+      const p = pathMedia.startsWith('/') ? pathMedia : '/' + pathMedia;
+      for (const h of hosts) tambah('https://' + h + p);
+    }
+    return urls;
+  }
+  async function dekripsiMediaManual(node, jenis, url, timeoutMs) {
+    const sinyal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+      ? AbortSignal.timeout(timeoutMs) : undefined;
+    const res = await fetch(url, sinyal ? { signal: sinyal } : undefined);
+    if (!res.ok) {
+      const e = new Error('unduh media gagal (HTTP ' + res.status + ')');
+      e.statusHttp = res.status;
+      throw e;
+    }
+    const enc = Buffer.from(await denganTimeoutMedia(res.arrayBuffer(), timeoutMs, 'baca media'));
     if (enc.length < 11) throw new Error('media kosong');
     const crypto = require('crypto');
-    const mediaKey = Buffer.isBuffer(node.mediaKey) ? node.mediaKey : Buffer.from(node.mediaKey, 'base64');
+    const mediaKey = Buffer.isBuffer(node.mediaKey) ? node.mediaKey
+      : Buffer.from(node.mediaKey && node.mediaKey.data ? node.mediaKey.data : node.mediaKey, 'base64');
     const info = MEDIA_INFO[jenis] || MEDIA_INFO.document;
     const keys = Buffer.from(crypto.hkdfSync('sha256', mediaKey, Buffer.alloc(32), info, 112));
     const decipher = crypto.createDecipheriv('aes-256-cbc', keys.subarray(16, 48), keys.subarray(0, 16));
     const buf = Buffer.concat([decipher.update(enc.subarray(0, enc.length - 10)), decipher.final()]);
     if (!buf.length) throw new Error('hasil dekripsi media kosong');
-    return { buf, jenis, node };
+    return buf;
+  }
+  async function unduhMediaNode(sock, groupJid, quotedMsg, stanzaId, participant) {
+    let q = quotedMsg || {};
+    let jenisNode = nodeDariPesanMedia(q);
+    if (!jenisNode) throw new Error('reply gambar/video/stiker/audio dulu');
+    let [jenis, node] = jenisNode;
+    const idMedia = node.directPath || node.url ||
+      (node.fileSha256 ? Buffer.from(node.fileSha256).toString('base64') : '');
+    const kunciCache = stanzaId && idMedia ? [groupJid, stanzaId, jenis, idMedia].join('|') : '';
+    if (kunciCache) {
+      const kena = cacheUnduhMedia.get(kunciCache);
+      if (kena && Date.now() - kena.at < 120000) return { buf: kena.buf, jenis, node };
+      if (kena) cacheUnduhMedia.delete(kunciCache);
+    }
+    const putaran = Math.min(6, envMs('ANTISWGC_MEDIA_PUTARAN', 4));
+    const timeoutMs = envMs('ANTISWGC_MEDIA_TIMEOUT_MS', 12000);
+    const jedaDasar = envMs('ANTISWGC_MEDIA_RETRY_JEDA_MS', 1500);
+    let errorTerakhir = null;
+    let percobaan = 0;
+    let mintaReupload = false;
+    for (let putar = 1; putar <= putaran; putar++) {
+      if (putar > 1) {
+        // Jeda naik: 1,5 -> 3 -> 6 dtk (408 butuh waktu reconnect).
+        const jeda = jedaDasar * Math.pow(2, putar - 2);
+        log('[antidesah] unduh media belum berhasil, coba lagi putaran ' + putar + '/' + putaran +
+          ' sesudah ' + Math.round(jeda / 100) / 10 + ' dtk:', String(errorTerakhir && errorTerakhir.message || errorTerakhir));
+        await tidurMs(jeda);
+        // Url lama mungkin kedaluwarsa: minta pengirim upload ulang
+        // lewat Baileys, node baru membawa url/directPath segar.
+        if (mintaReupload && stanzaId && sock && typeof sock.updateMediaMessage === 'function') {
+          try {
+            const segar = await denganTimeoutMedia(sock.updateMediaMessage(
+              { key: { remoteJid: groupJid, id: stanzaId, participant }, message: q }), timeoutMs, 'updateMediaMessage');
+            const pesanSegar = segar && (segar.message || segar);
+            const nodeSegar = pesanSegar && nodeDariPesanMedia(pesanSegar);
+            if (nodeSegar && (nodeSegar[1].url || nodeSegar[1].directPath)) {
+              q = pesanSegar; [jenis, node] = nodeSegar;
+              log('[antidesah] url media diperbarui lewat reupload, unduh lagi');
+            }
+          } catch (e) {
+            log('[antidesah] minta reupload media gagal:', String(e && e.message || e));
+          }
+          mintaReupload = false;
+        }
+      }
+      if (sock && typeof sock.downloadMediaMessage === 'function' && stanzaId) {
+        percobaan++;
+        try {
+          const buf = await denganTimeoutMedia(sock.downloadMediaMessage(
+            { key: { remoteJid: groupJid, id: stanzaId, participant }, message: q }, 'buffer', {}),
+            timeoutMs, 'downloadMediaMessage');
+          if (buf && buf.length) {
+            const hasil = Buffer.from(buf);
+            if (kunciCache) {
+              cacheUnduhMedia.set(kunciCache, { buf: hasil, at: Date.now() });
+              while (cacheUnduhMedia.size > 20) cacheUnduhMedia.delete(cacheUnduhMedia.keys().next().value);
+            }
+            return { buf: hasil, jenis, node };
+          }
+          errorTerakhir = new Error('downloadMediaMessage hasil kosong');
+        } catch (e) {
+          // downloadMediaMessage Baileys melempar error untuk stiker
+          // bersuara / fetch failed saat koneksi putus; dekripsi
+          // manual di bawah, lalu putaran berikutnya mengulang.
+          errorTerakhir = e;
+          log('[antidesah] downloadMediaMessage gagal (putaran ' + putar + '/' + putaran + '), coba dekripsi manual:',
+            String(e && e.message || e));
+        }
+      }
+      if (node.mediaKey && (node.url || node.directPath)) {
+        const hosts = await hostMediaAlternatif(sock, putar > 1);
+        for (const url of urlKandidatMedia(node, hosts)) {
+          percobaan++;
+          try {
+            const buf = await dekripsiMediaManual(node, jenis, url, timeoutMs);
+            if (kunciCache) {
+              cacheUnduhMedia.set(kunciCache, { buf, at: Date.now() });
+              while (cacheUnduhMedia.size > 20) cacheUnduhMedia.delete(cacheUnduhMedia.keys().next().value);
+            }
+            return { buf, jenis, node };
+          } catch (e) {
+            errorTerakhir = e;
+            if ([403, 404, 410].includes(e && e.statusHttp)) mintaReupload = true;
+            log('[antidesah] dekripsi manual gagal (putaran ' + putar + '/' + putaran + ', host ' +
+              (() => { try { return new URL(url).hostname; } catch { return '?'; } })() + '):',
+              String(e && e.message || e));
+          }
+        }
+        if (mintaReupload && !(sock && typeof sock.updateMediaMessage === 'function')) {
+          // Url kedaluwarsa dan tidak ada jalur reupload: putaran
+          // berikutnya mengunduh url mati yang sama.
+          break;
+        }
+      } else if (!errorTerakhir) {
+        errorTerakhir = new Error('media tidak bisa diunduh (tidak ada mediaKey/url)');
+        break;
+      } else if (!/fetch failed|timeout|socket|408|network|econn|etimedout|closed|terminated|aborted/i
+        .test(String(errorTerakhir.message || errorTerakhir))) {
+        // Tanpa jalur manual dan error-nya bukan gangguan jaringan
+        // (mis. format pesan tidak dikenal Baileys), mengulang
+        // putaran berikutnya hasilnya sama — jangan tahan guard.
+        break;
+      }
+    }
+    throw new Error('media gagal diunduh sesudah ' + percobaan + ' percobaan: ' +
+      String(errorTerakhir && errorTerakhir.message || errorTerakhir || 'tidak dikenal'));
   }
 
   // ---- ffmpeg: konversi buffer -> buffer, error jelas bila tidak ada
@@ -8080,7 +8227,7 @@ function createAntiSwgc(options = {}) {
     return false;
   }
 
-  return { _porno: { skorPorno, nsfwStatus, pastikanNsfw, cekPornoBuffer, nodeMediaPorno }, _backup: { buatBackup, parseBackup, terapkanBackup, ringkasanBackup, backupAutoStore, backupAutoJatuhTempo, cekBackupAuto, kirimBackupKe }, _autoblock: { autoblockPmStore, tanganiPmMasuk, handleCall }, handleCall, _desah: { muatOrt, errorAiSingkat, pastikanOrt, packStikerDariWebp, nodeMediaDesah, fingerprintPcm, kemiripanSuara, audioDariAudioSticker, skorDesahYamnet, skorDesahEffat, gabungSkorDesah, pastikanEffat, pastikanNssKecil, pastikanNssBesar, cekDesahNssPcm, melJendelaNss, yamnetStatus, pastikanYamnet, cekDesahYamnetPcm, cekDesahAi, muatKeyDesah, statusKeyDesah, cekDesahApi, parseJawabanDesahApi, daftarKeyDesah }, handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksList: tokoTeksList, kategoriUrut: tokoKategoriUrut, sectionsKategori: tokoSectionsKategori, sectionsProduk: tokoSectionsProduk, sectionsCampur: tokoSectionsCampur, grupVarian: tokoGrupVarian, sectionsGrup: tokoSectionsGrup, sectionsVarian: tokoSectionsVarian, teksDetail: tokoTeksDetail, teksOrder: tokoTeksOrder, varian: tokoVarian, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
+  return { _porno: { skorPorno, nsfwStatus, pastikanNsfw, cekPornoBuffer, nodeMediaPorno }, _backup: { buatBackup, parseBackup, terapkanBackup, ringkasanBackup, backupAutoStore, backupAutoJatuhTempo, cekBackupAuto, kirimBackupKe }, _autoblock: { autoblockPmStore, tanganiPmMasuk, handleCall }, handleCall, _desah: { muatOrt, errorAiSingkat, pastikanOrt, packStikerDariWebp, nodeMediaDesah, fingerprintPcm, kemiripanSuara, audioDariAudioSticker, skorDesahYamnet, skorDesahEffat, gabungSkorDesah, pastikanEffat, pastikanNssKecil, pastikanNssBesar, cekDesahNssPcm, melJendelaNss, yamnetStatus, pastikanYamnet, cekDesahYamnetPcm, cekDesahAi, muatKeyDesah, statusKeyDesah, cekDesahApi, parseJawabanDesahApi, daftarKeyDesah, unduhMediaNode, unduhAudioDesah }, handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksList: tokoTeksList, kategoriUrut: tokoKategoriUrut, sectionsKategori: tokoSectionsKategori, sectionsProduk: tokoSectionsProduk, sectionsCampur: tokoSectionsCampur, grupVarian: tokoGrupVarian, sectionsGrup: tokoSectionsGrup, sectionsVarian: tokoSectionsVarian, teksDetail: tokoTeksDetail, teksOrder: tokoTeksOrder, varian: tokoVarian, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
     teksOrder: tokoTeksOrder, parseOrder: tokoParseOrder, caraOrder: tokoCaraOrder,
     teksCekOrder: tokoTeksCekOrder, orderMilik: tokoOrderMilik, teksRekap: tokoTeksRekap,
     teksBayar: tokoTeksBayar, linkTestimoni: tokoLinkTestimoni, teksTestimoni: tokoTeksTestimoni,
