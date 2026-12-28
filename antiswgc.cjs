@@ -339,6 +339,9 @@ function createAntiSwgc(options = {}) {
     // produk saja, dipisah garis, tanpa tutorial/langkah berikutnya.
     // Jangan ditambahi kaki apa pun di batas kirim.
     if (t.startsWith('💎 *DIAMONDKU STORE*') || t.startsWith('🛍️ *PRODUK DIAMONDKU STORE*')) return t;
+    // .proses/.done/.cekproses sengaja simpel atas permintaan user
+    // (preview 63/64): balasan pendek, jangan dibungkus kartu.
+    if (/^\*(Diproses ya|Selesai|Belum terkirim|Sudah done hari ini|Nomor \d+ (tidak ada|sudah selesai)|Cara \.(proses|done|cekproses))/.test(t)) return t;
     // Detail produk: caption foto + teks lanjutan daftar varian lengkap,
     // jangan dibungkus kartu/ditambahi kaki di tengah daftar.
     if (t.startsWith('🛍️ *') && t.includes('─────────────')) return t;
@@ -1735,33 +1738,44 @@ function createAntiSwgc(options = {}) {
   }
   // Teks status order .proses/.done (khusus admin grup/owner).
   // target = JID pelanggan (dari reply/@tag) buat mention, boleh kosong.
-  function tokoTeksStatus(jenis, { target = '', catatan = '', sekarang = Date.now(), testimoni = '' } = {}) {
-    const sapaan = target && jidId(target) ? 'Halo @' + jidId(target) + ', ' : 'Halo kak, ';
-    const barisCatatan = catatan ? '\n📦 Catatan: ' + catatan : '';
-    const kaki = '\n🕐 ' + tokoJam(sekarang) + ' • ' + TOKO_NAMA;
+  function tokoTeksStatus(jenis, { target = '', catatan = '', antrian = null, sisa = null, testimoni = '' } = {}) {
+    const siapa = target && jidId(target) ? '@' + jidId(target) : 'kak';
+    const cat = String(catatan || '').trim();
     if (jenis === 'proses') {
-      return '⏳ *PESANAN DIPROSES*\n' + TOKO_GARIS + '\n' +
-        sapaan + 'pesananmu lagi *diproses* ya.' + barisCatatan +
-        '\n' + labelTeks('Status') + ' admin lagi mengerjakan ordermu.' +
-        '\n' + labelTeks('Akibat') + ' mohon ditunggu, jangan spam chat dulu.' +
-        '\n➜ *Langkah berikutnya:* admin kabari lagi di grup ini kalau sudah selesai; cek sendiri pakai *.cekorder*.' + kaki;
+      const baris2 = antrian != null
+        ? 'Antrian ' + antrian + (cat ? ' • ' + cat : '')
+        : (cat || 'Ordermu lagi dikerjakan.');
+      return '*Diproses ya, ' + siapa + '*\n' + baris2 + '\nDitunggu, jangan spam ya.';
     }
-    return '✅ *PESANAN SELESAI*\n' + TOKO_GARIS + '\n' +
-      sapaan + 'pesananmu sudah *selesai*.' + barisCatatan +
-      '\n' + labelTeks('Status') + ' order selesai dan sudah terkirim.' +
-      '\nTerima kasih sudah order di *' + TOKO_NAMA + '* 💎' +
-      '\n➜ *Langkah berikutnya:* cek hasil ordermu; ditunggu order berikutnya ya!' +
-      (testimoni ? '\n⭐ Bantu testimoni di sini ya: ' + testimoni : '') +
-      '\n🌐 ' + TOKO_URL + kaki;
+    let t = '*Selesai, ' + siapa + ' ✓*\n' +
+      (cat ? cat + ' sudah terkirim.' : 'Pesanan sudah terkirim.');
+    if (sisa != null) t += '\nSisa belum terkirim: ' + sisa;
+    else t += '\nMakasih sudah order!';
+    if (testimoni) t += '\n⭐ Testimoni: ' + testimoni;
+    return t;
+  }
+  // Catatan otomatis dari pesan order yang di-reply admin, biar .proses
+  // polos tetap menyebut ordernya (preview 63: "86 Diamond ML").
+  function tokoCatatanDariKutip(ci) {
+    const q = ci?.quotedMessage || {};
+    const teks = String(q.conversation || q.extendedTextMessage?.text || q.imageMessage?.caption || '').trim();
+    if (!teks) return '';
+    const singkat = (nama) => String(nama || '').trim()
+      .replace(/^mobile legends$/i, 'ML').replace(/^free fire$/i, 'FF');
+    const produk = (teks.match(/Produk:\s*([^\n]+)/i) || [])[1];
+    const varian = (teks.match(/Varian:\s*([^\n]+)/i) || [])[1];
+    if (varian && varian.trim()) return (varian.trim() + (produk ? ' ' + singkat(produk) : '')).slice(0, 200);
+    const nominal = teks.match(/(\d+\s*(?:diamonds?|dm|uc|gold|points?)\b[^,\n]*)/i);
+    if (nominal) return nominal[1].trim().slice(0, 200);
+    const garis = teks.split('\n').map((x) => x.trim()).filter(Boolean)
+      .find((x) => !/^(🛒\s*)?order\b/i.test(x) && !/^(id|server|pembayaran|catatan)\s*:/i.test(x) && !/\border\b/i.test(x));
+    return garis ? garis.replace(/^📦\s*/, '').slice(0, 200) : '';
   }
   function tokoCaraStatus(jenis) {
-    const judul = jenis === 'proses' ? '⏳ *.proses* — tandai order lagi diproses' : '✅ *.done* — tandai order sudah selesai';
-    return kartuTeks({ ikon: jenis === 'proses' ? '⏳' : '✅', judul: '.' + jenis.toUpperCase() + ' — ' + (jenis === 'proses' ? 'TANDAI ORDER DIPROSES' : 'TANDAI ORDER SELESAI'), baris: [['Status', 'khusus admin grup/owner']], isi:
-      '• Reply pesan order pelanggan, ketik *.' + jenis + '*\n' +
-      '• *.' + jenis + ' <catatan>* — contoh: .' + jenis + ' 86 Diamond ML\n' +
-      '• *.' + jenis + ' @pelanggan* — tanpa reply\n\n' +
-      'Bot balas mengutip pesan pelanggan + mention dia, jadi dia langsung tahu status ordernya.\n' +
-      'Ordernya tercatat di antrian: cek yang belum terkirim / sudah done pakai *.cekproses*.', langkah: '*Langkah berikutnya:* reply pesan order pelanggan, lalu ketik *.' + jenis + '*.' });
+    if (jenis === 'proses') {
+      return '*Cara .proses*\nReply pesan order pelanggan, ketik *.proses*\nKelar, reply lagi ketik *.done*. Chat ketimbun? *.cekproses* lalu *.done <nomor>*.';
+    }
+    return '*Cara .done*\nReply pesan order pelanggan, ketik *.done*\nChat ketimbun? Ketik *.cekproses*, lalu *.done <nomor>* — contoh: *.done 1*';
   }
   // --- Antrian order toko: setiap .proses tercatat, .done menandai selesai.
   // Tersimpan di antiswgc.json (data.__tokoOrder, pola sama dengan __owners):
@@ -1804,7 +1818,7 @@ function createAntiSwgc(options = {}) {
     saveData(data);
     return { order, dobel: false, sisa: tokoOrderSisaProses() };
   }
-  function tokoOrderTandaiDone({ pelanggan = '', nama = '', catatan = '', chat = '', admin = '', stanzaId = '', sekarang = Date.now() } = {}) {
+  function tokoOrderTandaiDone({ id = null, pelanggan = '', nama = '', catatan = '', chat = '', admin = '', stanzaId = '', sekarang = Date.now() } = {}) {
     const st = tokoOrderStore();
     tokoOrderBersihkan(sekarang);
     const pid = jidId(pelanggan);
@@ -1813,10 +1827,15 @@ function createAntiSwgc(options = {}) {
       .slice().sort((a, b) => (Number(a.prosesPada) || 0) - (Number(b.prosesPada) || 0));
     // cocokkan: pesan order yang sama -> pelanggan (paling lama aktif dulu)
     // -> catatan yang sama persis
-    let order = (stanzaId && aktif.find((o) => o.stanzaId === stanzaId)) ||
+    let order = (id != null && aktif.find((o) => Number(o.id) === Number(id))) ||
+      (stanzaId && aktif.find((o) => o.stanzaId === stanzaId)) ||
       (pid && aktif.find((o) => jidId(o.pelanggan) === pid)) ||
       (catNorm && aktif.find((o) => tokoNormal(o.catatan) === catNorm)) || null;
     let langsung = false;
+    if (!order && id != null) {
+      const lama = st.orders.find((o) => Number(o.id) === Number(id));
+      return { order: lama || null, langsung: false, tidakAda: !lama, sudahDone: !!lama, sisa: tokoOrderSisaProses() };
+    }
     if (!order) {
       // tidak ada antrian aktifnya: tetap catat done langsung biar hitungan benar
       st.seq += 1;
@@ -1871,14 +1890,10 @@ function createAntiSwgc(options = {}) {
       '\n   done ' + tokoJamSaja(o.donePada);
   }
   function tokoCaraCekProses() {
-    return kartuTeks({ ikon: '🧾', judul: '.CEKPROSES — ANTRIAN ORDER', baris: [['Status', 'khusus admin grup/owner']], isi:
-      '• *.cekproses* — ringkasan: belum terkirim berapa, done hari ini berapa, siapa saja\n' +
-      '• *.cekproses proses* — hanya yang belum terkirim, urut terlama dulu\n' +
-      '• *.cekproses done* — hanya yang sudah done hari ini\n' +
-      '• Alias: *.antrian*\n• Pelanggan cek ordernya sendiri: *.cekorder*\n\n' +
-      'Antrian tercatat otomatis tiap admin pakai *.proses*, dan pindah ke done tiap *.done*.', langkah: '*Langkah berikutnya:* ketik *.cekproses proses* buat yang belum terkirim.' });
+    return '*Cara .cekproses*\nKetik *.cekproses* buat lihat yang belum terkirim.\nNomornya selesai? Ketik *.done <nomor>* — contoh: *.done 1*';
   }
   // filter: '' ringkasan | 'proses' belum terkirim saja | 'done' done hari ini saja
+  // Simpel persis preview 64: daftar bernomor antrian, .done <nomor>.
   function tokoTeksCekProses(filter = '', sekarang = Date.now(), orders = null) {
     const semua = Array.isArray(orders) ? orders : tokoOrderStore().orders;
     const proses = semua.filter((o) => o?.status === 'proses')
@@ -1886,28 +1901,26 @@ function createAntiSwgc(options = {}) {
     const hariIni = tokoTanggalWIB(sekarang);
     const doneHariIni = semua.filter((o) => o?.status === 'done' && tokoTanggalWIB(Number(o.donePada) || 0) === hariIni)
       .slice().sort((a, b) => (Number(b.donePada) || 0) - (Number(a.donePada) || 0));
-    let s = '🧾 *CEK PROSES ORDER*\n' + TOKO_GARIS + '\n' +
-      labelTeks('Status') + ' ⏳ belum terkirim (proses): *' + proses.length + '*\n' +
-      labelTeks('Hasil') + ' ✅ sudah done hari ini: *' + doneHariIni.length + '*\n';
-    const daftarProses = (maks) => {
-      if (!proses.length) return '\n⏳ *BELUM TERKIRIM*\nTidak ada, antrian bersih 🎉';
-      let t = '\n⏳ *BELUM TERKIRIM* (terlama dulu)\n' +
-        proses.slice(0, maks).map((o) => tokoBarisOrderProses(o, sekarang)).join('\n');
-      if (proses.length > maks) t += '\n…dan ' + (proses.length - maks) + ' lagi, ketik *.cekproses proses*';
+    const baris = (o) => o.id + '. ' + tokoNamaPelanggan(o) +
+      ((o.catatanDone || o.catatan) ? ' — ' + (o.catatanDone || o.catatan) : '');
+    const bagianProses = () => {
+      let t = '*Belum terkirim: ' + proses.length + '*';
+      if (!proses.length) return t + '\nTidak ada, antrian bersih 🎉';
+      t += '\n' + proses.slice(0, 20).map(baris).join('\n');
+      if (proses.length > 20) t += '\n…dan ' + (proses.length - 20) + ' lagi';
+      t += '\nNomor ' + proses[0].id + ' selesai? Ketik *.done ' + proses[0].id + '*';
       return t;
     };
-    const daftarDone = (maks) => {
-      if (!doneHariIni.length) return '\n✅ *SUDAH DONE HARI INI*\nBelum ada yang done hari ini.';
-      let t = '\n✅ *SUDAH DONE HARI INI* (terbaru dulu)\n' +
-        doneHariIni.slice(0, maks).map(tokoBarisOrderDone).join('\n');
-      if (doneHariIni.length > maks) t += '\n…dan ' + (doneHariIni.length - maks) + ' lagi, ketik *.cekproses done*';
+    const bagianDone = () => {
+      let t = '*Sudah done hari ini: ' + doneHariIni.length + '*';
+      if (!doneHariIni.length) return t + '\nBelum ada.';
+      t += '\n' + doneHariIni.slice(0, 10).map(baris).join('\n');
+      if (doneHariIni.length > 10) t += '\n…dan ' + (doneHariIni.length - 10) + ' lagi';
       return t;
     };
-    if (filter === 'proses') s += daftarProses(15);
-    else if (filter === 'done') s += daftarDone(15);
-    else s += daftarProses(15) + '\n' + daftarDone(10);
-    s += '\n' + TOKO_GARIS + '\n➜ *Langkah berikutnya:* kerjakan yang paling lama dulu, lalu tandai *.done*. Filter: *.cekproses proses* • *.cekproses done*';
-    return s;
+    if (filter === 'proses') return bagianProses();
+    if (filter === 'done') return bagianDone();
+    return bagianProses() + '\n\n' + bagianDone();
   }
   // --- Setting toko persisten (data.__tokoSetting, pola __tokoOrder):
   // teks/gambar pembayaran owner, link testimoni, teks garansi,
@@ -2387,33 +2400,40 @@ function createAntiSwgc(options = {}) {
         const ci = ctxInfo(msg);
         const disebut = (ci.mentionedJid || []).filter(Boolean);
         let target = disebut[0] || (ci.quotedMessage || ci.stanzaId ? ci.participant : '') || '';
-        // jangan mention bot sendiri
         if (target && jidId(target) && jidId(target) === jidId(sock.user && sock.user.id)) target = '';
-        // catatan = argumen tanpa token @tag di depan
-        const catatan = arg.replace(/^@\S+\s*/, '').replace(/@\d{5,}/g, '').trim().slice(0, 200);
-        // catat ke antrian order biar bisa dicek di .cekproses
+        // .done <nomor antrian> dari daftar .cekproses: tanpa reply/tag
+        const nomorArg = cmd === 'done' && !disebut.length && !ci.stanzaId
+          ? (arg.trim().match(/^#?(\d+)$/) || [])[1] : null;
+        let catatan = arg.replace(/^@\S+\s*/, '').replace(/@\d{5,}/g, '').trim().slice(0, 200);
+        if (nomorArg) catatan = '';
+        else if (!catatan) catatan = tokoCatatanDariKutip(ci);
         const adminJid = msg.key.participant || msg.key.remoteJid || '';
-        let infoAntrian = '';
+        let hasil = null;
         try {
-          if (cmd === 'proses') {
-            const r = tokoOrderCatatProses({ pelanggan: target, catatan, chat: jid, admin: adminJid, stanzaId: ci.stanzaId || '' });
-            infoAntrian = '\n🧾 Antrian *#' + r.order.id + '*' +
-              (r.dobel ? ' (sudah tercatat, tidak dobel)' : '') +
-              ' • belum terkirim: *' + r.sisa + '* order';
-          } else {
-            const r = tokoOrderTandaiDone({ pelanggan: target, catatan, chat: jid, admin: adminJid, stanzaId: ci.stanzaId || '' });
-            infoAntrian = '\n🧾 Antrian *#' + r.order.id + '*' +
-              (r.langsung ? ' (done langsung)' : '') +
-              ' • sisa belum terkirim: *' + r.sisa + '* order';
-          }
+          hasil = cmd === 'proses'
+            ? tokoOrderCatatProses({ pelanggan: target, catatan, chat: jid, admin: adminJid, stanzaId: ci.stanzaId || '' })
+            : tokoOrderTandaiDone({ id: nomorArg ? Number(nomorArg) : null, pelanggan: target, catatan, chat: jid, admin: adminJid, stanzaId: ci.stanzaId || '' });
         } catch (e) { log('toko: catat antrian gagal:', e?.message); }
+        if (nomorArg && hasil && (hasil.tidakAda || hasil.sudahDone)) {
+          await reply(hasil.sudahDone
+            ? '*Nomor ' + nomorArg + ' sudah selesai ✓*\nLihat antrian: *.cekproses*'
+            : '*Nomor ' + nomorArg + ' tidak ada di antrian.*\nLihat nomornya: *.cekproses*');
+          return true;
+        }
+        const order = hasil?.order || null;
+        if (order?.pelanggan && !target) target = order.pelanggan;
+        if (order && !catatan) catatan = order.catatanDone || order.catatan || '';
         let linkTestimoni = '';
         if (cmd === 'done') {
           try { linkTestimoni = tokoLinkTestimoni((await tokoAmbil()).data); }
           catch { linkTestimoni = tokoLinkTestimoni(tokoState.data); }
         }
-        const teks = tokoTeksStatus(cmd, { target, catatan, testimoni: linkTestimoni }) + infoAntrian;
-        // kutip pesan order pelanggan kalau admin reply; selain itu kutip perintah admin
+        const teks = tokoTeksStatus(cmd, {
+          target, catatan,
+          antrian: cmd === 'proses' && order ? order.id : null,
+          sisa: cmd === 'done' && nomorArg && hasil ? hasil.sisa : null,
+          testimoni: linkTestimoni,
+        });
         const kutip = (ci.stanzaId && ci.quotedMessage)
           ? { key: { remoteJid: jid, id: ci.stanzaId, participant: ci.participant }, message: ci.quotedMessage }
           : msg;
@@ -6259,7 +6279,7 @@ function createAntiSwgc(options = {}) {
       }
       const tProses = tokoTeksStatus('proses', { target: '6280000000001@s.whatsapp.net', catatan: '86 Diamond ML' });
       const tDone = tokoTeksStatus('done', { target: '6280000000001@s.whatsapp.net' });
-      hasil.push(((tProses.includes('DIPROSES') && tProses.includes('@6280000000001') && tDone.includes('SELESAI') && tDone.includes(TOKO_URL)) ? '✅' : '❌') + ' toko .proses/.done teks status (dicek beneran)');
+      hasil.push(((tProses.includes('Diproses ya') && tProses.includes('@6280000000001') && tDone.includes('Selesai,') && tDone.includes('sudah terkirim')) ? '✅' : '❌') + ' toko .proses/.done teks status (dicek beneran)');
       try {
         const kat2 = await tokoAmbil();
         const ff = tokoCari(kat2.data, 'ff');
@@ -6278,7 +6298,7 @@ function createAntiSwgc(options = {}) {
         const tCek = tokoTeksCekProses('', skrg, contohOrder);
         const tCekProses = tokoTeksCekProses('proses', skrg, contohOrder);
         const tCekDone = tokoTeksCekProses('done', skrg, contohOrder);
-        hasil.push(((/belum terkirim \(proses\): \*1\*/i.test(tCek) && /sudah done hari ini: \*1\*/i.test(tCek) &&
+        hasil.push(((/Belum terkirim: 1/.test(tCek) && /Sudah done hari ini: 1/.test(tCek) && tCek.includes('.done 901') &&
           tCekProses.includes('86 Diamond ML') && !tCekProses.includes('Netflix') &&
           tCekDone.includes('Netflix 1 bulan') && !tCekDone.includes('86 Diamond')) ? '✅' : '❌') +
           ' toko .cekproses hitungan + filter proses/done (dicek beneran)');
