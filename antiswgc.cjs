@@ -1100,134 +1100,49 @@ function createAntiSwgc(options = {}) {
       .filter((f) => f?.product_id === productId && Number(f.starts_at) <= sekarang && Number(f.ends_at) > sekarang)
       .sort((a, b) => Number(b.discount_percent) - Number(a.discount_percent))[0] || null;
   }
-  function tokoUrutWeb(a, b) {
-    const sa = Number(a?.sort_order), sb = Number(b?.sort_order);
-    const va = Number.isFinite(sa) ? sa : Number.MAX_SAFE_INTEGER;
-    const vb = Number.isFinite(sb) ? sb : Number.MAX_SAFE_INTEGER;
-    return va - vb;
-  }
-  // Varian urutan persis web (sort_order), TIDAK urut termurah/campur
-  // (acc user 28 Des 2026). Harga mulai tetap dihitung dari semua varian.
+  // Urutan item persis render web (item-sort.js + store-live.js):
+  // featured dulu, lalu harga akhir terkecil (diskon varian masuk,
+  // flash sale tidak ikut urutan), sort_order, lalu nama. Item grup
+  // yang dimatikan di web tidak ditampilkan sama sekali.
   function tokoVarian(data, productId) {
     const items = Array.isArray(data?.items) ? data.items : [];
-    return items.filter((i) => i?.product_id === productId && i?.enabled !== false)
-      .slice().sort(tokoUrutWeb);
+    const grupMati = new Set((Array.isArray(data?.item_groups) ? data.item_groups : [])
+      .filter((g) => g?.product_id === productId && !g?.enabled)
+      .map((g) => g.id));
+    return items
+      .filter((i) => i?.product_id === productId && i?.enabled !== false &&
+        (!i?.group_id || !grupMati.has(i.group_id)))
+      .slice()
+      .sort((a, b) =>
+        Number(!!b?.featured) - Number(!!a?.featured) ||
+        tokoHargaVarian(a, null).total - tokoHargaVarian(b, null).total ||
+        (Number(a?.sort_order) || 0) - (Number(b?.sort_order) || 0) ||
+        String(a?.name || '').localeCompare(String(b?.name || ''), 'id'));
   }
-  // Nominal dari teks varian: pemisah ribuan Indonesia (2.010) dibaca
-  // 2010. Dipakai mengurutkan kelompok mata uang kecil -> besar.
-  function tokoNominalTeks(teks) {
-    let s = String(teks || '').trim();
-    if (/^\d{1,3}(?:\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
-    else if (/^\d+,\d+$/.test(s)) s = s.replace(',', '.');
-    const n = Number(s);
-    return Number.isFinite(n) ? n : null;
-  }
-  const TOKO_MATA_UANG = [
-    [/diamonds?/i, 'Diamond'], [/\buc\b/i, 'UC'], [/gold/i, 'Gold'],
-    [/points?/i, 'Points'], [/silver/i, 'Silver'], [/coins?/i, 'Coin'],
-    [/tokens?/i, 'Token'], [/crystals?/i, 'Crystal'], [/gems?/i, 'Gem'],
-    [/rub(?:y|ies)/i, 'Ruby'], [/\bcp\b/i, 'CP'], [/\bvp\b/i, 'VP'],
-  ];
-  // Kenali pola "86 Diamond", "3 (3 + 0) Diamonds", "Diamond 50",
-  // "a210 Diamond", "60 UC (ID)", "35 Diamonds (Russia)".
-  function tokoPolaMataUang(nama) {
-    const s = String(nama || '');
-    for (const [pola, judul] of TOKO_MATA_UANG) {
-      const sumber = pola.source.replace(/\\b/g, '');
-      let m = s.match(new RegExp('(?:^|[^\\d])(\\d[\\d.,]*)\\s*(?:\\([^)]*\\)\\s*)?(?:' + sumber + ')\\b', 'i'));
-      if (!m) m = s.match(new RegExp('(?:^|[^a-z])(?:' + sumber + ')\\s*[-:]?\\s*(\\d[\\d.,]*)', 'i'));
-      if (!m) continue;
-      const nominal = tokoNominalTeks(m[1]);
-      if (nominal === null) continue;
-      const region = s.match(/\(([A-Za-z][A-Za-z ]{1,20})\)\s*$/);
-      return { judul, nominal, region: region ? region[1].trim() : '' };
-    }
-    return null;
-  }
-  // Urutan isi grup web dirapikan: pengali x2/x3 sesudah varian dasar
-  // (WDP: ⚡, x2, x3, x4, x5), nominal mata uang kecil -> besar
-  // (FC Points 40 sebelum 100 walau sort_order web-nya paling akhir).
-  // Selain itu urutan web apa adanya.
-  function tokoUrutIsiGrup(isi) {
-    const adaPengali = isi.some((v) => /\bx\s*\d+\b/i.test(String(v?.name || '')));
-    const kunci = (v) => {
-      const nama = String(v?.name || '');
-      if (adaPengali) {
-        const m = nama.match(/\bx\s*(\d+)\b/i);
-        return m ? Number(m[1]) : 1;
-      }
-      const pola = tokoPolaMataUang(nama);
-      if (pola) return pola.nominal;
-      const angka = nama.match(/\d[\d.,]*/);
-      return angka ? tokoNominalTeks(angka[0]) : null;
-    };
-    const berkunci = isi.filter((v) => kunci(v) !== null).length;
-    if (!adaPengali && berkunci < Math.ceil(isi.length / 2)) return isi;
-    return isi.slice().sort((a, b) => {
-      const ka = kunci(a), kb = kunci(b);
-      if (ka === null && kb === null) return tokoUrutWeb(a, b);
-      if (ka === null) return 1;
-      if (kb === null) return -1;
-      return ka - kb || tokoUrutWeb(a, b);
-    });
-  }
-  // Kelompok varian detail produk (acc preview 53, 28 Des 2026):
-  // 1) grup web apa adanya dulu, urutan grup persis web (ML: WDP
-  //    paling atas lengkap), isi grup dirapikan tokoUrutIsiGrup;
-  // 2) varian tanpa grup dikelompokkan pola nama: nominal + mata uang
-  //    judul mata uangnya urut nominal kecil -> besar, akhiran region
-  //    (Russia) kelompok sendiri, pass/bundle/membership/weekly/
-  //    monthly/twilight kelompok PASS & BUNDLE urutan web;
-  // 3) sisanya VARIAN LAINNYA urutan web paling bawah.
+  // Section detail produk persis web (acc user 28 Des 2026, preview
+  // 54/55): PILIHAN SPESIAL (featured tanpa grup) -> grup web
+  // item_groups urutan array web -> ITEM NORMAL (sisa tanpa grup,
+  // bukan featured). Item featured yang masuk grup tetap di grupnya,
+  // sama seperti web. Tidak ada kelompok buatan bot
+  // (Diamond/Russia/Pass & Bundle/Varian Lainnya).
   function tokoGrupVarian(data, produk) {
     const varian = tokoVarian(data, produk?.id);
-    const grupWeb = (Array.isArray(data?.item_groups) ? data.item_groups : [])
-      .filter((g) => g?.product_id === produk?.id && g?.enabled !== false)
-      .slice().sort(tokoUrutWeb);
+    const semuaGrup = (Array.isArray(data?.item_groups) ? data.item_groups : [])
+      .filter((g) => g?.product_id === produk?.id);
+    const grupWeb = semuaGrup.filter((g) => g?.enabled);
+    const idGrupDikenal = new Set(semuaGrup.map((g) => g.id));
+    const tanpaGrup = varian.filter((v) => !idGrupDikenal.has(v?.group_id));
     const hasil = [];
-    const terpakai = new Set();
+    const spesial = tanpaGrup.filter((v) => v?.featured);
+    if (spesial.length) {
+      hasil.push({ id: 'pilihan-spesial', nama: 'Pilihan Spesial', varian: spesial });
+    }
     for (const g of grupWeb) {
-      const isi = varian.filter((v) => String(v?.group_id ?? '') === String(g.id));
-      if (!isi.length) continue;
-      isi.forEach((v) => terpakai.add(v));
-      hasil.push({ id: String(g.id), nama: String(g.name || 'Grup'), varian: tokoUrutIsiGrup(isi) });
+      const isi = varian.filter((v) => v?.group_id === g.id);
+      if (isi.length) hasil.push({ id: String(g.id), nama: String(g.name || 'Grup'), varian: isi });
     }
-    const tanpaGrup = varian.filter((v) => !terpakai.has(v));
-    const kelompokUang = new Map();
-    const passBundle = [];
-    const lainnya = [];
-    for (const v of tanpaGrup) {
-      const nama = String(v?.name || '');
-      if (/\b(?:pass|bundle|membership|weekly|monthly|twilight)\b/i.test(nama)) { passBundle.push(v); continue; }
-      const pola = tokoPolaMataUang(nama);
-      if (!pola) { lainnya.push(v); continue; }
-      const judul = pola.region ? pola.judul + ' ' + pola.region : pola.judul;
-      if (!kelompokUang.has(judul)) {
-        kelompokUang.set(judul, {
-          id: 'pola-' + judul.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-          nama: judul, varian: [], urutMuncul: kelompokUang.size,
-          region: !!pola.region, mataUang: pola.judul,
-        });
-      }
-      kelompokUang.get(judul).varian.push({ v, nominal: pola.nominal });
-    }
-    const urutUang = [...kelompokUang.values()].sort((a, b) => {
-      const pertamaA = Math.min(...[...kelompokUang.values()]
-        .filter((g) => g.mataUang === a.mataUang).map((g) => g.urutMuncul));
-      const pertamaB = Math.min(...[...kelompokUang.values()]
-        .filter((g) => g.mataUang === b.mataUang).map((g) => g.urutMuncul));
-      return pertamaA - pertamaB || Number(a.region) - Number(b.region) || a.urutMuncul - b.urutMuncul;
-    });
-    for (const g of urutUang) {
-      hasil.push({
-        id: g.id, nama: g.nama,
-        varian: g.varian.slice()
-          .sort((a, b) => a.nominal - b.nominal || tokoUrutWeb(a.v, b.v))
-          .map((x) => x.v),
-      });
-    }
-    if (passBundle.length) hasil.push({ id: 'pola-pass-bundle', nama: 'Pass & Bundle', varian: passBundle });
-    if (lainnya.length) hasil.push({ id: 'lainnya', nama: 'Varian Lainnya', varian: lainnya });
+    const normal = tanpaGrup.filter((v) => !v?.featured);
+    if (normal.length) hasil.push({ id: 'item-normal', nama: 'Item Normal', varian: normal });
     return hasil;
   }
   function tokoBarisVarian(v, flash) {
@@ -1548,8 +1463,8 @@ function createAntiSwgc(options = {}) {
       s += '\n' + labelTeks('Akibat') + ' varian belum tersedia di web, produk ini belum bisa diorder.\n➜ *Langkah berikutnya:* order produk lain di grup ini pakai *.order <produk>*, atau di web: ' + TOKO_URL;
       return s;
     }
-    // Varian berkelompok judul jelas (preview 53): grup web dulu,
-    // tanpa grup pola nama mata uang urut nominal/region/pass-bundle.
+    // Section persis web (preview 54/55): Pilihan Spesial -> grup
+    // web -> Item Normal, urutan item featured lalu harga akhir.
     // TANPA filter, daftar LENGKAP semua varian, tidak diringkas.
     // Caption foto tidak muat -> sisa dikirim teks lanjutan lengkap.
     const grupVarian = tokoGrupVarian(data, p);
