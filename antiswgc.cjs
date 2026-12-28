@@ -196,7 +196,9 @@ function createAntiSwgc(options = {}) {
   async function cekOwner(sock, groupJid, msg) {
     if (!msg || !msg.key) return false;
     if (msg.key.fromMe) return true;
-    const ids = [msg.key.participant, msg.key.participantAlt].filter(Boolean).map(jidId);
+    // di chat pribadi pengirim ada di remoteJid (participant kosong)
+    const dmJid = /@(s\.whatsapp\.net|lid)$/.test(msg.key.remoteJid || '') ? msg.key.remoteJid : null;
+    const ids = [msg.key.participant, msg.key.participantAlt, dmJid].filter(Boolean).map(jidId);
     if (ids.some((id) => owners.includes(id))) return true;
     if (!sock || !groupJid || !groupJid.endsWith('@g.us')) return false;
     const md = await sock.groupMetadata(groupJid).catch(() => null);
@@ -646,7 +648,7 @@ function createAntiSwgc(options = {}) {
     'jadwalbuka', 'jadwaltutup', 'tesfitur', 'cekapi', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro',
     'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat',
     'antibangrup', 'antiswgc', 'antibug', 'swgc', 'update',
-    'toko', 'list', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'harga', 'order',
+    'toko', 'list', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'harga', 'order', 'proses', 'done',
     'tiktokdl', 'ytmp4', 'ytmp3', 'instagramdl', 'facebookdl', 'spotifydl', 'capcutdl', 'pindl',
     'mediafiredl', 'githubdl', 'terabox', 'snackvideodl', 'douyindl', 'threaddl', 'aio', 'dl',
     'brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme', 'temagc',
@@ -669,7 +671,7 @@ function createAntiSwgc(options = {}) {
   }
 
   const MENU_CATS = [
-    { id: 'toko', title: 'Toko', desc: 'List produk & harga sinkron web Diamondku', features: ['list', 'produk', 'promo', 'admin', 'ceksinkron'] },
+    { id: 'toko', title: 'Toko', desc: 'List produk & harga sinkron web Diamondku', features: ['list', 'produk', 'promo', 'admin', 'proses', 'done', 'ceksinkron'] },
     { id: 'download', title: 'Download', desc: 'Unduh video dan musik dari link', features: [] },
     { id: 'maker', title: 'Maker', desc: 'Buat gambar teks dan fake', features: [] },
     { id: 'game', title: 'Game', desc: 'Permainan grup', features: [] },
@@ -689,7 +691,7 @@ function createAntiSwgc(options = {}) {
   const TOKO_URL = 'https://diamondku-store.my.id';
   const TOKO_NAMA = 'Diamondku Store';
   const TOKO_CACHE_MS = 60000;
-  const TOKO_CMDS = ['list', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'toko', 'harga', 'order'];
+  const TOKO_CMDS = ['list', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'toko', 'harga', 'order', 'proses', 'done'];
   const tokoState = { data: null, diambilPada: 0, terakhirGagal: '', sedangAmbil: null };
   const tokoCooldown = new Map(); // pengirim -> waktu perintah toko terakhir
 
@@ -918,7 +920,7 @@ function createAntiSwgc(options = {}) {
   // Daftar fitur kategori Toko (menu step 2: nama fitur saja, satu per baris)
   function tokoDaftarFitur() {
     return '*Toko — ' + TOKO_NAMA + '*\n\n' +
-      '● *.list*\n● *.produk*\n● *.promo*\n● *.admin*\n● *.ceksinkron*\n\n' +
+      '● *.list*\n● *.produk*\n● *.promo*\n● *.admin*\n● *.proses*\n● *.done*\n● *.ceksinkron*\n\n' +
       'List produk & harga sinkron otomatis dari web ' + TOKO_URL + '\n' +
       'Contoh: *.produk mobile legends*\n\nKetik .menu untuk kembali ke kategori.';
   }
@@ -947,11 +949,58 @@ function createAntiSwgc(options = {}) {
     }
     return { texts: tokoPotong(teks) };
   }
-  async function tokoTangani(sock, msg, cmd, arg, isOwner) {
+  // Teks status order .proses/.done (khusus admin grup/owner).
+  // target = JID pelanggan (dari reply/@tag) buat mention, boleh kosong.
+  function tokoTeksStatus(jenis, { target = '', catatan = '', sekarang = Date.now() } = {}) {
+    const sapaan = target && jidId(target) ? 'Halo @' + jidId(target) + ', ' : 'Halo kak, ';
+    const barisCatatan = catatan ? '\n📦 Catatan: ' + catatan : '';
+    const kaki = '\n🕐 ' + tokoJam(sekarang) + ' • ' + TOKO_NAMA;
+    if (jenis === 'proses') {
+      return '⏳ *PESANAN DIPROSES*\n' + TOKO_GARIS + '\n' +
+        sapaan + 'pesananmu lagi *diproses* ya.' + barisCatatan +
+        '\nMohon ditunggu, jangan spam chat dulu — admin kabari lagi kalau sudah selesai.' + kaki;
+    }
+    return '✅ *PESANAN SELESAI*\n' + TOKO_GARIS + '\n' +
+      sapaan + 'pesananmu sudah *selesai*.' + barisCatatan +
+      '\nTerima kasih sudah order di *' + TOKO_NAMA + '* 💎' +
+      '\nDitunggu order berikutnya ya!' +
+      '\n🌐 ' + TOKO_URL + kaki;
+  }
+  function tokoCaraStatus(jenis) {
+    const judul = jenis === 'proses' ? '⏳ *.proses* — tandai order lagi diproses' : '✅ *.done* — tandai order sudah selesai';
+    return judul + ' (khusus admin grup/owner)\n\nCara pakai:\n' +
+      '• Reply pesan order pelanggan, ketik *.' + jenis + '*\n' +
+      '• *.' + jenis + ' <catatan>* — contoh: .' + jenis + ' 86 Diamond ML\n' +
+      '• *.' + jenis + ' @pelanggan* — tanpa reply\n\n' +
+      'Bot balas mengutip pesan pelanggan + mention dia, jadi dia langsung tahu status ordernya.';
+  }
+  async function tokoTangani(sock, msg, cmd, arg, isOwner, opsi = {}) {
     const jid = msg.key && msg.key.remoteJid;
     const reply = (t) => sock.sendMessage(jid, { text: t }, { quoted: msg }).catch(() => {});
     try {
       if (cmd === 'toko') { await reply(tokoDaftarFitur()); return true; }
+      if (cmd === 'proses' || cmd === 'done') {
+        const inGroup = !!opsi.inGroup;
+        if (!isOwner && !(inGroup && opsi.isAdmin)) {
+          await reply('Perintah *.' + cmd + '* khusus admin grup/owner bot ya kak. Buat lihat produk ketik *.list* atau *.produk*.');
+          return true;
+        }
+        if (/^(help|cara|\?)$/i.test(arg.trim())) { await reply(tokoCaraStatus(cmd)); return true; }
+        const ci = ctxInfo(msg);
+        const disebut = (ci.mentionedJid || []).filter(Boolean);
+        let target = disebut[0] || (ci.quotedMessage || ci.stanzaId ? ci.participant : '') || '';
+        // jangan mention bot sendiri
+        if (target && jidId(target) && jidId(target) === jidId(sock.user && sock.user.id)) target = '';
+        // catatan = argumen tanpa token @tag di depan
+        const catatan = arg.replace(/^@\S+\s*/, '').replace(/@\d{5,}/g, '').trim().slice(0, 200);
+        const teks = tokoTeksStatus(cmd, { target, catatan });
+        // kutip pesan order pelanggan kalau admin reply; selain itu kutip perintah admin
+        const kutip = (ci.stanzaId && ci.quotedMessage)
+          ? { key: { remoteJid: jid, id: ci.stanzaId, participant: ci.participant }, message: ci.quotedMessage }
+          : msg;
+        await sock.sendMessage(jid, { text: teks, ...(target ? { mentions: [target] } : {}) }, { quoted: kutip }).catch(() => {});
+        return true;
+      }
       if (cmd === 'ceksinkron') {
         if (!isOwner) { await reply('Perintah ini khusus owner bot.'); return true; }
         let hasil;
@@ -1010,7 +1059,8 @@ function createAntiSwgc(options = {}) {
           '▸ *.produk* — semua produk + harga mulai\n' +
           '▸ *.produk <nama>* — varian & harga lengkap\n' +
           '▸ *.promo* — diskon & flash sale yang lagi jalan\n' +
-          '▸ *.admin* — chat admin\n\n' +
+          '▸ *.admin* — chat admin\n' +
+          '▸ *.proses* / *.done* — status order (khusus admin)\n\n' +
           (adaFlash ? '🔥 Lagi ada FLASH SALE, ketik *.promo* ya!\n' : '') +
           '🌐 Web: ' + TOKO_URL + tokoCatatanStale(hasil);
         await tokoKirim(sock, jid, msg, { text: s });
@@ -2849,7 +2899,7 @@ function createAntiSwgc(options = {}) {
       }
       // perintah toko bot sendiri (.promo/.produk dll) bukan promosi member:
       // jangan sampai dihapus guard antipromo/antilink sebelum handler jalan
-      if (/^[.!#/](list|produk|promo|flashsale|admin|ceksinkron|kategori|toko|harga|order)\b/i.test(text.trim())) return false;
+      if (/^[.!#/](list|produk|promo|flashsale|admin|ceksinkron|kategori|toko|harga|order|proses|done)\b/i.test(text.trim())) return false;
       // mute
       if (e.mutes.includes(sid)) {
         try { await sock.sendMessage(groupJid, { delete: msg.key }); } catch {}
@@ -3197,7 +3247,7 @@ function createAntiSwgc(options = {}) {
     const g = groupData(groupJid);
     const e = g.extra;
     // menu/ping tidak butuh metadata grup, jangan sampai nyangkut di situ
-    const skipMeta = ['menu', 'help', 'ping', 'menulist', 'fitur', ...TOKO_CMDS].includes(cmd);
+    const skipMeta = !inGroup || ['menu', 'help', 'ping', 'menulist', 'fitur', ...TOKO_CMDS.filter((c) => c !== 'proses' && c !== 'done')].includes(cmd);
     const { isAdmin, botAdmin, metadata, participants } = skipMeta
       ? { isAdmin: false, botAdmin: false, metadata: null, participants: [] }
       : await senderIsAdmin(sock, groupJid, sender, msg.key.participantAlt);
@@ -3367,7 +3417,7 @@ function createAntiSwgc(options = {}) {
       return true;
     }
     if (cmd === 'ping') { await reply('Pong! Bot aktif ✅'); return true; }
-    if (TOKO_CMDS.includes(cmd)) { return tokoTangani(sock, msg, cmd, arg, isOwner); }
+    if (TOKO_CMDS.includes(cmd)) { return tokoTangani(sock, msg, cmd, arg, isOwner, { isAdmin, inGroup: !!inGroup }); }
 
     if (cmd === 'guard' || cmd === 'fitur') {
       const lines = GUARD_FEATURES.map((f) => {
@@ -3588,7 +3638,10 @@ function createAntiSwgc(options = {}) {
       } catch (e) {
         hasil.push('❌ toko sinkron web GAGAL: ' + String(e?.message || e));
       }
-      hasil.push('📋 toko tombol/gambar produk di WA asli terdaftar, bukti sesudah .update + tes manual');
+      const tProses = tokoTeksStatus('proses', { target: '6280000000001@s.whatsapp.net', catatan: '86 Diamond ML' });
+      const tDone = tokoTeksStatus('done', { target: '6280000000001@s.whatsapp.net' });
+      hasil.push(((tProses.includes('DIPROSES') && tProses.includes('@6280000000001') && tDone.includes('SELESAI') && tDone.includes(TOKO_URL)) ? '✅' : '❌') + ' toko .proses/.done teks status (dicek beneran)');
+      hasil.push('📋 toko tombol/gambar produk + reply/mention .proses/.done di WA asli terdaftar, bukti sesudah .update + tes manual');
       hasil.push('Catatan: admin dan owner bebas guard, tes pakai nomor member biasa.');
       await reply('*Hasil Cek Otomatis*\n' + hasil.join('\n'));
       return true;
@@ -4503,7 +4556,7 @@ function createAntiSwgc(options = {}) {
     return false;
   }
 
-  return { handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, MENU_CATS, TOKO_CMDS } };
+  return { handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, MENU_CATS, TOKO_CMDS } };
 }
 
 module.exports = { createAntiSwgc, isGroupStatusMessage, bugReason };
