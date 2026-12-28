@@ -4484,7 +4484,7 @@ function createAntiSwgc(options = {}) {
   // Keputusan gabungan YAMNet + EfficientAT.
   function gabungSkorDesah(yam, eff, nss) {
     if (!yam) return yam;
-    const out = { ...yam, v: 6, effat: eff || null, nss: nss || null };
+    const out = { ...yam, v: 7, effat: eff || null, nss: nss || null };
     // Model khusus desah: kuat sendiri, dua model sepakat, atau
     // sedang + sinyal AudioSet. Ambang 1% FPR resmi small 0,928 /
     // base 0,865; di bawah itu wajib konfirmasi model lain.
@@ -4495,6 +4495,29 @@ function createAntiSwgc(options = {}) {
     if (kecil >= 0.35 && besar >= 0.35) { out.kena = true; return out; }
     if ((kecil >= 0.45 || besar >= 0.45) && sinyalAs) { out.kena = true; return out; }
     if ((kecil >= 0.20 || besar >= 0.20) && (yam.kena || (eff && eff.inti >= 0.30))) { out.kena = true; return out; }
+    // Agresif (user 29 Des: semua stiker/video desah harus
+    // kedetek). Log WA asli: YAMNet desah 18% puncak 40% moan 1%
+    // penjaga 41% whimper 47% groan 5%, EfficientAT inti 20%
+    // moan 10% penjaga 72%, NSS small 11% base 1% -> lolos.
+    // Sekarang kena bila whimper >=30%, puncak jendela >=35%,
+    // atau sinyal lemah tiga model sepakat (YAMNet + EfficientAT
+    // + NSS). Yang membatalkan hanya bicara/nyanyi/ketawa/
+    // nangis yang dominan JELAS (>=80-85%), bukan penjaga sedang.
+    const kA = nss && nss.kecil;
+    const bA = nss && nss.besar;
+    const dominanJelas = (yam.penjaga || 0) >= 0.80 ||
+      (eff && ((eff.bicara || 0) >= 0.85 || (eff.nyanyi || 0) >= 0.85 || eff.penjaga >= 0.85)) ||
+      (kA && kA.moan < 0.05 && ((kA.speech || 0) >= 0.9 || (kA.music || 0) >= 0.7 || (kA.laugh || 0) >= 0.7)) ||
+      (kA && bA && kA.moan < 0.01 && bA.moan < 0.01 &&
+        ((yam.penjaga || 0) >= 0.55 || (eff && eff.penjaga >= 0.55)));
+    if (!dominanJelas) {
+      const whimper = (yam.kelas && yam.kelas.whimper) || 0;
+      if (whimper >= 0.30 || (yam.puncak || 0) >= 0.35) { out.kena = true; return out; }
+      const sinyalYam = yam.desah >= 0.08 || (yam.puncak || 0) >= 0.15 || whimper >= 0.15;
+      const sinyalEff = eff && (eff.inti >= 0.15 || eff.moan >= 0.08);
+      const sinyalNss = kecil >= 0.08 || besar >= 0.08;
+      if (sinyalYam && sinyalEff && sinyalNss) { out.kena = true; return out; }
+    }
     if (yam.kena) return out;
     // Bukti WA asli 29 Des: stiker desah YAMNet desah 2% penjaga
     // 53%, EfficientAT inti 35% moan 26% penjaga 71%, NSS small
@@ -4593,7 +4616,12 @@ function createAntiSwgc(options = {}) {
     const jalurRendah = desahSatu >= 0.10 && puncakSatu >= 0.11 &&
       penjaga <= 0.40 && desahSatu >= penjaga * 0.35 &&
       (berulang >= 2 || bersih.length === 1);
-    const kena = !penjagaDominan && (jalurKuat || jalurRendah);
+    // Agresif: whimper >=30% atau puncak jendela >=35% kena
+    // walau rata-rata desah kecil (log 29 Des whimper 47%
+    // puncak 40% penjaga 41% lolos), kecuali penjaga dominan
+    // jelas >=80% (nangis/nyanyi/bicara asli penjaganya segitu).
+    const jalurAgresif = ((puncakKelas[21] || 0) >= 0.30 || puncak >= 0.35) && penjaga < 0.80;
+    const kena = jalurAgresif || (!penjagaDominan && (jalurKuat || jalurRendah));
     const bulat = (x) => Math.round(x * 1000) / 1000;
     return { kena, desah: bulat(desah), penjaga: bulat(penjaga),
       moan: bulat(maxMoan), puncak: bulat(puncak), jendela: bersih.length, kuat, v: 2,
@@ -6137,7 +6165,7 @@ function createAntiSwgc(options = {}) {
               let ai = hash ? data.__desahAiCache[hash] : undefined;
               // Cache verdict versi lama (ambang lama) tidak dipakai:
               // stiker yang dulu lolos harus dicek ulang sensitivitas baru.
-              if (ai && ai.v !== 6) ai = undefined;
+              if (ai && ai.v !== 7) ai = undefined;
               // Cache lolos tanpa cek API tidak dipakai lagi sesudah
               // owner memasang key: stiker lama dicek ulang AI API.
               if (ai && !ai.kena && !ai.api && statusKeyDesah().total) ai = undefined;
@@ -6159,7 +6187,7 @@ function createAntiSwgc(options = {}) {
                   if ((!ai || !ai.kena) && buf && buf.length <= 15 * 1024 * 1024 && statusKeyDesah().total) {
                     const api = await cekDesahApi(buf, ext).catch(() => null);
                     if (api) ai = { desah: 0, puncak: 0, moan: 0, penjaga: 0, ...(ai || {}),
-                      v: 6, api, kena: !!((ai && ai.kena) || api.kena) };
+                      v: 7, api, kena: !!((ai && ai.kena) || api.kena) };
                   }
                   if (ai && hash) {
                     data.__desahAiCache[hash] = ai;
