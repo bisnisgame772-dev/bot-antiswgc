@@ -648,7 +648,7 @@ function createAntiSwgc(options = {}) {
     'jadwalbuka', 'jadwaltutup', 'tesfitur', 'cekapi', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro',
     'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat',
     'antibangrup', 'antiswgc', 'antibug', 'swgc', 'update',
-    'toko', 'list', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'harga', 'order', 'proses', 'done',
+    'toko', 'list', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'harga', 'order', 'proses', 'done', 'ff', 'ml', 'mlbb', 'pubg', 'mcgg', 'fc', 'bs', 'netflix', 'capcut', 'canva', 'am',
     'tiktokdl', 'ytmp4', 'ytmp3', 'instagramdl', 'facebookdl', 'spotifydl', 'capcutdl', 'pindl',
     'mediafiredl', 'githubdl', 'terabox', 'snackvideodl', 'douyindl', 'threaddl', 'aio', 'dl',
     'brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme', 'temagc',
@@ -691,7 +691,28 @@ function createAntiSwgc(options = {}) {
   const TOKO_URL = 'https://diamondku-store.my.id';
   const TOKO_NAMA = 'Diamondku Store';
   const TOKO_CACHE_MS = 60000;
-  const TOKO_CMDS = ['list', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'toko', 'harga', 'order', 'proses', 'done'];
+  const TOKO_CMDS = ['list', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'toko', 'harga', 'order', 'proses', 'done',
+    'ff', 'ml', 'mlbb', 'pubg', 'mcgg', 'fc', 'bs', 'netflix', 'capcut', 'canva', 'am'];
+  // Shortcut langsung ke detail produk. .tt/.ig/.yt TIDAK diambil alih
+  // (sudah jadi singkatan download), tapi .produk tt / .produk ig tetap nyambung.
+  const TOKO_SHORTCUT = ['ff', 'ml', 'mlbb', 'pubg', 'mcgg', 'fc', 'bs', 'netflix', 'capcut', 'canva', 'am'];
+  // Singkatan -> nama produk persis di web (dinormalisasi). Yang ambigu
+  // (wa, joki, saluran) sengaja tidak dipetakan: tampilkan pilihan.
+  const TOKO_ALIAS = {
+    ff: 'free fire', freefire: 'free fire', likeff: 'suntik like free fire',
+    ml: 'mobile legends', mlbb: 'mobile legends', mole: 'mobile legends',
+    pubg: 'pubg mobile', pubgm: 'pubg mobile', mcgg: 'mcgg',
+    fc: 'fc mobile', fcmobile: 'fc mobile', eafc: 'fc mobile',
+    bs: 'blood strike', bloodstrike: 'blood strike',
+    ig: 'suntik followers ig', instagram: 'suntik followers ig',
+    tt: 'followers tiktok', tiktok: 'followers tiktok',
+    am: 'alight motion', alightmotion: 'alight motion', applemusic: 'apple music',
+    netflix: 'netflix', capcut: 'capcut', canva: 'canva', viu: 'viu',
+    dramabox: 'dramabox', iqiyi: 'iqiyi', vidio: 'vidio', loklok: 'loklok', wink: 'wink',
+    panel: 'panel legal pterodactyl', muridjpm: 'muridjpm', jpm: 'muridjpm',
+    sewabot: 'sewa bot wa khusus jaga grub store', riseller: 'riseller', reseller: 'riseller',
+    villain: 'villain crash', bugwa: 'villain crash', tutor: 'tutor apk premium 0modal',
+  };
   const tokoState = { data: null, diambilPada: 0, terakhirGagal: '', sedangAmbil: null };
   const tokoCooldown = new Map(); // pengirim -> waktu perintah toko terakhir
 
@@ -775,6 +796,33 @@ function createAntiSwgc(options = {}) {
     const q = tokoNormal(kataKunci);
     if (!q) return { jenis: 'kosong', daftar: [] };
     const prods = Array.isArray(data?.products) ? data.products : [];
+    // singkatan terkonek: .produk ff / ml / pubg / am dst
+    const qPadat = q.replace(/ /g, '');
+    const targetAlias = TOKO_ALIAS[qPadat];
+    if (targetAlias) {
+      const cocok = prods.find((p) => tokoNormal(p.name) === targetAlias);
+      if (cocok) return { jenis: 'produk', produk: cocok };
+    }
+    // alias ambigu: wa/whatsapp bisa banyak produk, tampilkan pilihan
+    if (qPadat === 'wa' || qPadat === 'whatsapp') {
+      const namaKat = {};
+      for (const c of (data?.categories || [])) namaKat[c.id] = tokoNormal(c.name);
+      const daftar = prods.filter((p) => {
+        const n = tokoNormal(p.name);
+        return n.split(' ').includes('wa') || n.includes('whatsapp') ||
+          (namaKat[p.category_id] || '').includes('whatsapp');
+      });
+      if (daftar.length > 1) return { jenis: 'banyak', daftar: daftar.slice(0, 10) };
+      if (daftar.length === 1) return { jenis: 'produk', produk: daftar[0] };
+    }
+    // alias otomatis inisial nama produk (mis. fm = FC Mobile), hanya bila unik;
+    // ambigu -> tampilkan pilihan, jangan asal tembak
+    if (!q.includes(' ') && q.length >= 2 && q.length <= 5) {
+      const inisial = prods.filter((p) => tokoNormal(p.name).split(' ').filter(Boolean)
+        .map((k) => k[0]).join('') === q);
+      if (inisial.length === 1) return { jenis: 'produk', produk: inisial[0] };
+      if (inisial.length > 1) return { jenis: 'banyak', daftar: inisial.slice(0, 10) };
+    }
     const cats = tokoKategori(data);
     const katCocok = cats.filter((c) => {
       const n = tokoNormal(c.name);
@@ -870,12 +918,35 @@ function createAntiSwgc(options = {}) {
     if (flash) s += ' 🔥 FLASH SALE -' + Number(flash.discount_percent) + '%';
     return s;
   }
-  function tokoTeksKategori(data, kat, sekarang) {
+  function tokoBarisNama(p) {
+    return '▸ ' + p.name + (p?.is_closed ? ' ⛔ tutup sementara' : '');
+  }
+  function tokoTeksKategori(data, kat) {
     let s = '🗂️ *' + String(kat.name || '').toUpperCase() + '*\n' + TOKO_GARIS + '\n';
-    s += kat.produk.map((p) => tokoBarisProduk(data, p, sekarang)).join('\n');
-    s += '\n\nKetik *.produk <nama>* buat lihat varian & harga lengkap.\nContoh: *.produk ' +
-      String(kat.produk.find((p) => !p.is_closed)?.name || kat.produk[0]?.name || 'netflix').toLowerCase() + '*';
+    s += kat.produk.map(tokoBarisNama).join('\n');
+    s += '\n\nKetik nama/singkatannya buat lihat harga.\nContoh: *.produk ff* atau langsung *.ff*';
     return s;
+  }
+  // .produk tanpa nama: NAMA PRODUK DOANG per kategori, ringkas.
+  // Harga/varian hanya muncul di detail produknya.
+  function tokoTeksSemuaProduk(data) {
+    let s = '🛍️ *PRODUK ' + TOKO_NAMA.toUpperCase() + '*\n' +
+      'Ketik nama/singkatannya buat lihat harga:\n';
+    for (const kat of tokoKategori(data)) {
+      s += '\n🗂️ *' + String(kat.name || '').toUpperCase() + '*\n';
+      s += kat.produk.map(tokoBarisNama).join('\n') + '\n';
+    }
+    s += '\nContoh: *.produk ff* • *.produk ml* • *.produk netflix*\n' +
+      'Atau langsung: *.ff* • *.ml* • *.pubg*\n🌐 ' + TOKO_URL;
+    return s;
+  }
+  function tokoCaraProduk() {
+    return '🛍️ *.produk* — lihat produk & harga sinkron web\n\nCara pakai:\n' +
+      '• *.produk* — nama semua produk (ringkas)\n' +
+      '• *.produk <nama>* — contoh: .produk mobile legends\n' +
+      '• *.produk <singkatan>* — contoh: .produk ff, .produk ml, .produk pubg, .produk am\n' +
+      '• Shortcut langsung: *.ff* *.ml* *.pubg* *.mcgg* *.fc* *.bs* *.netflix* *.capcut* *.canva* *.am*\n\n' +
+      'Harga di detail sama persis dengan web, berubah otomatis kalau ada diskon/flash sale.';
   }
   function tokoTeksDetail(data, p, sekarang) {
     const flash = tokoFlash(data, p.id, sekarang);
@@ -922,7 +993,7 @@ function createAntiSwgc(options = {}) {
     return '*Toko — ' + TOKO_NAMA + '*\n\n' +
       '● *.list*\n● *.produk*\n● *.promo*\n● *.admin*\n● *.proses*\n● *.done*\n● *.ceksinkron*\n\n' +
       'List produk & harga sinkron otomatis dari web ' + TOKO_URL + '\n' +
-      'Contoh: *.produk mobile legends*\n\nKetik .menu untuk kembali ke kategori.';
+      'Contoh: *.produk ff* atau langsung *.ff*\n\nKetik .menu untuk kembali ke kategori.';
   }
   async function tokoKirim(sock, jid, msg, balasan) {
     try {
@@ -1029,6 +1100,9 @@ function createAntiSwgc(options = {}) {
         await reply(s);
         return true;
       }
+      if (['produk', 'order', 'harga', 'kategori'].includes(cmd) && /^(help|cara|\?)$/i.test(arg.trim())) {
+        await reply(tokoCaraProduk()); return true;
+      }
       // cooldown anti-spam toko per pengirim (owner bebas)
       if (!isOwner) {
         const kunci = (jidId(msg.key.participantAlt) || jidId(msg.key.participant) || jidId(jid)) + '|' + cmd;
@@ -1057,7 +1131,7 @@ function createAntiSwgc(options = {}) {
         s += kats.map((k, i) => (i + 1) + '. *' + k.name + '* (' + k.produk.length + ' produk)').join('\n');
         s += '\n' + TOKO_GARIS + '\n*Perintah:*\n' +
           '▸ *.produk* — semua produk + harga mulai\n' +
-          '▸ *.produk <nama>* — varian & harga lengkap\n' +
+          '▸ *.produk <nama/singkatan>* — contoh .produk ff, atau langsung *.ff*\n' +
           '▸ *.promo* — diskon & flash sale yang lagi jalan\n' +
           '▸ *.admin* — chat admin\n' +
           '▸ *.proses* / *.done* — status order (khusus admin)\n\n' +
@@ -1108,31 +1182,26 @@ function createAntiSwgc(options = {}) {
         await reply(s);
         return true;
       }
-      // .produk / .order / .harga / .kategori
-      if (cmd === 'kategori' || arg) {
-        const r = tokoCari(data, arg);
+      // .produk / .order / .harga / .kategori / shortcut (.ff .ml dst)
+      const kataCari = TOKO_SHORTCUT.includes(cmd) ? cmd : arg;
+      if (cmd === 'kategori' || kataCari) {
+        const r = tokoCari(data, kataCari);
         if (r.jenis === 'produk') { await tokoKirim(sock, jid, msg, tokoDetailBalasan(data, r.produk, sekarang, hasil)); return true; }
         if (r.jenis === 'kategori') { await tokoKirim(sock, jid, msg, { text: tokoTeksKategori(data, r.kategori, sekarang) + tokoCatatanStale(hasil) }); return true; }
         if (r.jenis === 'banyak') {
-          await reply('🔎 Ketemu beberapa produk mirip *' + arg + '*:\n' +
-            r.daftar.map((p) => tokoBarisProduk(data, p, sekarang)).join('\n') +
+          await reply('🔎 Ketemu beberapa produk mirip *' + kataCari + '*:\n' +
+            r.daftar.map(tokoBarisNama).join('\n') +
             '\n\nKetik *.produk <nama lengkapnya>* ya.' + tokoCatatanStale(hasil));
           return true;
         }
         const kats = tokoKategori(data).map((k) => k.name).join(', ');
-        await reply('🔎 Produk *' + arg + '* tidak ketemu di katalog web.\n' +
+        await reply('🔎 Produk *' + kataCari + '* tidak ketemu di katalog web.\n' +
           'Coba ketik *.produk* buat lihat semua, atau *.list*.\nKategori yang ada: ' + kats +
           '\n🌐 ' + TOKO_URL + tokoCatatanStale(hasil));
         return true;
       }
-      // .produk tanpa nama: semua produk per kategori
-      let s = '🛍️ *SEMUA PRODUK ' + TOKO_NAMA.toUpperCase() + '*\nHarga sinkron dari web ' + TOKO_URL + '\n';
-      for (const kat of tokoKategori(data)) {
-        s += '\n🗂️ *' + String(kat.name || '').toUpperCase() + '*\n';
-        s += kat.produk.map((p) => tokoBarisProduk(data, p, sekarang)).join('\n') + '\n';
-      }
-      s += '\nKetik *.produk <nama>* buat varian & harga lengkap.' + tokoCatatanStale(hasil);
-      await tokoKirim(sock, jid, msg, { texts: tokoPotong(s) });
+      // .produk tanpa nama: nama produk doang, ringkas per kategori
+      await tokoKirim(sock, jid, msg, { texts: tokoPotong(tokoTeksSemuaProduk(data) + tokoCatatanStale(hasil)) });
       return true;
     } catch (e) {
       log('toko: error perintah .' + cmd + ':', e?.message);
@@ -2899,7 +2968,7 @@ function createAntiSwgc(options = {}) {
       }
       // perintah toko bot sendiri (.promo/.produk dll) bukan promosi member:
       // jangan sampai dihapus guard antipromo/antilink sebelum handler jalan
-      if (/^[.!#/](list|produk|promo|flashsale|admin|ceksinkron|kategori|toko|harga|order|proses|done)\b/i.test(text.trim())) return false;
+      if (/^[.!#/](list|produk|promo|flashsale|admin|ceksinkron|kategori|toko|harga|order|proses|done|ff|ml|mlbb|pubg|mcgg|fc|bs|netflix|capcut|canva|am)\b/i.test(text.trim())) return false;
       // mute
       if (e.mutes.includes(sid)) {
         try { await sock.sendMessage(groupJid, { delete: msg.key }); } catch {}
@@ -3641,6 +3710,15 @@ function createAntiSwgc(options = {}) {
       const tProses = tokoTeksStatus('proses', { target: '6280000000001@s.whatsapp.net', catatan: '86 Diamond ML' });
       const tDone = tokoTeksStatus('done', { target: '6280000000001@s.whatsapp.net' });
       hasil.push(((tProses.includes('DIPROSES') && tProses.includes('@6280000000001') && tDone.includes('SELESAI') && tDone.includes(TOKO_URL)) ? '✅' : '❌') + ' toko .proses/.done teks status (dicek beneran)');
+      try {
+        const kat2 = await tokoAmbil();
+        const ff = tokoCari(kat2.data, 'ff');
+        const ml = tokoCari(kat2.data, 'ml');
+        const namaDoang = tokoTeksSemuaProduk(kat2.data);
+        hasil.push(((ff.jenis === 'produk' && /free fire/i.test(ff.produk.name) &&
+          ml.jenis === 'produk' && /mobile legends/i.test(ml.produk.name) &&
+          !namaDoang.includes('Rp')) ? '✅' : '❌') + ' toko alias ff/ml + .produk nama doang tanpa harga (dicek beneran)');
+      } catch (e) { hasil.push('❌ toko alias ff/ml GAGAL: ' + String(e?.message || e)); }
       hasil.push('📋 toko tombol/gambar produk + reply/mention .proses/.done di WA asli terdaftar, bukti sesudah .update + tes manual');
       hasil.push('Catatan: admin dan owner bebas guard, tes pakai nomor member biasa.');
       await reply('*Hasil Cek Otomatis*\n' + hasil.join('\n'));
@@ -4556,7 +4634,7 @@ function createAntiSwgc(options = {}) {
     return false;
   }
 
-  return { handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, MENU_CATS, TOKO_CMDS } };
+  return { handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, SHORTCUT: TOKO_SHORTCUT, ALIAS: TOKO_ALIAS, MENU_CATS, TOKO_CMDS } };
 }
 
 module.exports = { createAntiSwgc, isGroupStatusMessage, bugReason };
