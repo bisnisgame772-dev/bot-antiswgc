@@ -4173,16 +4173,19 @@ function createAntiSwgc(options = {}) {
   function skorDesahEffat(frames) {
     const bersih = (frames || []).filter((f) => f && f.length >= 527);
     if (!bersih.length) return null;
-    let inti = 0, penjaga = 0, moan = 0;
+    let inti = 0, penjaga = 0, moan = 0, bicara = 0, nyanyi = 0;
     for (const f of bersih) {
       const sisa = (1 - (f[22] || 0)) * (1 - 0.85 * (f[21] || 0)) *
         (1 - 0.8 * (f[23] || 0)) * (1 - 0.85 * (f[33] || 0));
       inti = Math.max(inti, 1 - sisa);
       penjaga = Math.max(penjaga, ...YAMNET_PENJAGA.map((i) => Number(f[i]) || 0));
       moan = Math.max(moan, Number(f[22]) || 0);
+      bicara = Math.max(bicara, Number(f[0]) || 0);
+      nyanyi = Math.max(nyanyi, Number(f[24]) || 0);
     }
     const bulat = (x) => Math.round(x * 1000) / 1000;
-    return { inti: bulat(inti), penjaga: bulat(penjaga), moan: bulat(moan), jendela: bersih.length };
+    return { inti: bulat(inti), penjaga: bulat(penjaga), moan: bulat(moan),
+      bicara: bulat(bicara), nyanyi: bulat(nyanyi), jendela: bersih.length };
   }
   async function pastikanNssKecil() {
     if (nssKecilSession) return nssKecilSession;
@@ -4334,7 +4337,7 @@ function createAntiSwgc(options = {}) {
   // Keputusan gabungan YAMNet + EfficientAT.
   function gabungSkorDesah(yam, eff, nss) {
     if (!yam) return yam;
-    const out = { ...yam, v: 4, effat: eff || null, nss: nss || null };
+    const out = { ...yam, v: 5, effat: eff || null, nss: nss || null };
     // Model khusus desah: kuat sendiri, dua model sepakat, atau
     // sedang + sinyal AudioSet. Ambang 1% FPR resmi small 0,928 /
     // base 0,865; di bawah itu wajib konfirmasi model lain.
@@ -4346,6 +4349,25 @@ function createAntiSwgc(options = {}) {
     if ((kecil >= 0.45 || besar >= 0.45) && sinyalAs) { out.kena = true; return out; }
     if ((kecil >= 0.20 || besar >= 0.20) && (yam.kena || (eff && eff.inti >= 0.30))) { out.kena = true; return out; }
     if (yam.kena) return out;
+    // Bukti WA asli 29 Des: stiker desah YAMNet desah 2% penjaga
+    // 53%, EfficientAT inti 35% moan 26% penjaga 71%, NSS small
+    // moan 3% -> lolos. Penjaga tinggi saja tidak membatalkan inti
+    // + moan sekuat itu; yang membatalkan hanya bicara/nyanyi
+    // yang terbukti dominan (>=85% di EfficientAT, atau NSS
+    // speech >=90% dengan moan small nyaris nol).
+    const k0 = nss && nss.kecil;
+    const b0 = nss && nss.besar;
+    const bicaraNyanyiDominan = eff && ((eff.bicara || 0) >= 0.85 || (eff.nyanyi || 0) >= 0.85 ||
+      eff.penjaga >= 0.80 ||
+      (k0 && k0.moan < 0.05 && (k0.speech || 0) >= 0.9) ||
+      // Dua model khusus sama-sama yakin aman (moan <1%):
+      // nangis/nyanyi sintetis inti EfficientAT-nya tinggi tapi
+      // NSS small+base moan-nya 0,5% — itu bukan desah. Kasus
+      // log 29 Des small moan 3%, jadi tidak kena pengecualian ini.
+      (k0 && b0 && k0.moan < 0.01 && b0.moan < 0.01));
+    if (eff && eff.inti >= 0.30 && eff.moan >= 0.20 && !bicaraNyanyiDominan) {
+      out.kena = true; return out;
+    }
     // Veto model khusus: moan nyaris nol + konteks aman kuat
     // (musik/bicara/ketawa) mengalahkan EfficientAT sendiri —
     // dengung/nyanyi sintetis pernah inti 87% padahal musik 95%.
@@ -4497,8 +4519,13 @@ function createAntiSwgc(options = {}) {
         const kecil = await cekDesahNssPcm(pcm16, false)
           .catch((e) => { logError('[antidesah] NotSoSafety small gagal:', String(e && e.message || e)); return null; });
         let besar = null;
-        const ragu = kecil && ((kecil.moan >= 0.12 && kecil.moan < 0.85) ||
-          (yam.desah >= 0.04 && kecil.moan >= 0.05));
+        // Base selalu ikut menilai bila EfficientAT melihat sinyal
+        // desah (inti >=20% / moan >=15%), walau small moan-nya
+        // kecil — kasus log 29 Des small cuma 3% jadi base dulu
+        // tidak pernah dicek padahal inti EfficientAT 35%.
+        const ragu = (eff && (eff.inti >= 0.20 || eff.moan >= 0.15)) ||
+          (kecil && ((kecil.moan >= 0.12 && kecil.moan < 0.85) ||
+          (yam.desah >= 0.04 && kecil.moan >= 0.05)));
         if (ragu) {
           besar = await cekDesahNssPcm(pcm16, true)
             .catch((e) => { logError('[antidesah] NotSoSafety base gagal:', String(e && e.message || e)); return null; });
@@ -5782,7 +5809,7 @@ function createAntiSwgc(options = {}) {
               let ai = hash ? data.__desahAiCache[hash] : undefined;
               // Cache verdict versi lama (ambang lama) tidak dipakai:
               // stiker yang dulu lolos harus dicek ulang sensitivitas baru.
-              if (ai && ai.v !== 4) ai = undefined;
+              if (ai && ai.v !== 5) ai = undefined;
               if (ai === undefined) {
                 if (!yamnetSession) {
                   // Dulu pesan pertama selalu lolos selagi model
