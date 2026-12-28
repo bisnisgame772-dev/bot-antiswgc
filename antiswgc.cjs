@@ -1120,8 +1120,8 @@ function createAntiSwgc(options = {}) {
         String(a?.name || '').localeCompare(String(b?.name || ''), 'id'));
   }
   // Section detail produk persis web (acc user 28 Des 2026, preview
-  // 54/55): PILIHAN SPESIAL (featured tanpa grup) -> grup web
-  // item_groups urutan array web -> ITEM NORMAL (sisa tanpa grup,
+  // 54/55): Pilihan Spesial (featured tanpa grup) -> grup web
+  // item_groups urutan array web -> Item Normal (sisa tanpa grup,
   // bukan featured). Item featured yang masuk grup tetap di grupnya,
   // sama seperti web. Tidak ada kelompok buatan bot
   // (Diamond/Russia/Pass & Bundle/Varian Lainnya).
@@ -1139,7 +1139,11 @@ function createAntiSwgc(options = {}) {
     }
     for (const g of grupWeb) {
       const isi = varian.filter((v) => v?.group_id === g.id);
-      if (isi.length) hasil.push({ id: String(g.id), nama: String(g.name || 'Grup'), varian: isi });
+      // Nama kelompok persis tulisan web, tanpa diubah bot:
+      // wdp tetap huruf kecil, Membership tampil apa adanya.
+      const namaWeb = String(g.name || 'Grup');
+      const nama = namaWeb === 'MEMBERSHIP' ? 'Membership' : namaWeb;
+      if (isi.length) hasil.push({ id: String(g.id), nama, varian: isi });
     }
     const normal = tanpaGrup.filter((v) => !v?.featured);
     if (normal.length) hasil.push({ id: 'item-normal', nama: 'Item Normal', varian: normal });
@@ -1375,7 +1379,7 @@ function createAntiSwgc(options = {}) {
     return [{
       title: tokoPotongRow('Grup ' + String(produk?.name || ''), 72),
       rows: tokoGrupVarian(data, produk).map((g) => ({
-        title: tokoPotongRow(String(g.nama).toUpperCase(), 24),
+        title: tokoPotongRow(String(g.nama), 24),
         description: tokoPotongRow(g.varian.length + ' varian' +
           (String(g.nama).length > 24 ? ' • ' + g.nama : ''), 72),
         id: '.listgrup ' + encodeURIComponent(String(produk?.id ?? '')) + ' ' +
@@ -1470,8 +1474,7 @@ function createAntiSwgc(options = {}) {
     const grupVarian = tokoGrupVarian(data, p);
     const pintasDetail = TOKO_SHORTCUT.find((k) => TOKO_ALIAS[k] === tokoNormal(p.name)) || p.name.toLowerCase();
     grupVarian.forEach((g) => {
-      s += '\n' + TOKO_GARIS_TIPIS + '\n*' + String(g.nama).toUpperCase() +
-        ' (' + g.varian.length + ' varian)*\n';
+      s += '\n' + TOKO_GARIS_TIPIS + '\n*' + String(g.nama) + '*\n';
       s += g.varian.map((v) => tokoBarisVarian(v, flash)).join('\n');
     });
     s += '\n' + TOKO_GARIS_TIPIS +
@@ -1573,8 +1576,7 @@ function createAntiSwgc(options = {}) {
     // boleh terpotong di tengah (Item Normal).
     const blokSection = grupVarian.map((g) => ({
       nama: g.nama,
-      judul: '\n' + TOKO_GARIS_TIPIS + '\n*' + String(g.nama).toUpperCase() +
-        ' (' + g.varian.length + ' varian)*',
+      judul: '\n' + TOKO_GARIS_TIPIS + '\n*' + String(g.nama) + '*',
       baris: g.varian.map((v) => tokoBarisVarian(v, flash)),
     }));
     const teksPenuh = kepala + blokSection.map((b) => b.judul + '\n' + b.baris.join('\n')).join('') + penutup;
@@ -1614,7 +1616,7 @@ function createAntiSwgc(options = {}) {
     if (sisa <= 0) return { teks1: teksPenuh, teks2: null, sisa: 0, totalItem };
     teks1 += '\n' + TOKO_GARIS_TIPIS + '\n➜ *Masih ada ' + sisa + ' item lagi* — ketuk *Lihat Lanjutannya* di bawah.';
     const sectionLanjut = sisaBlok[0]?.nama || 'Item Normal';
-    let teks2 = '🛍️ *' + p.name + ' — ' + String(sectionLanjut).toUpperCase() + ' (lanjutan)*\n' + TOKO_GARIS_TIPIS;
+    let teks2 = '🛍️ *' + p.name + ' — ' + String(sectionLanjut) + ' (lanjutan)*\n' + TOKO_GARIS_TIPIS;
     for (const blok of sisaBlok) {
       if (blok.judul) teks2 += blok.judul;
       teks2 += '\n' + blok.baris.join('\n');
@@ -2541,7 +2543,7 @@ function createAntiSwgc(options = {}) {
             return true;
           }
           const halamanGrup = parseInt(bagian[2], 10) || 1;
-          const isiGrup = kartuTeks({ ikon: '🛍️', judul: produkG.name + ' — ' + String(grupPilih.nama).toUpperCase(), baris: [['Status', grupPilih.varian.length + ' varian, urutannya sama persis kayak di web']], langkah: '*Langkah berikutnya:* ketuk *Pilih Varian* di bawah.' });
+          const isiGrup = kartuTeks({ ikon: '🛍️', judul: produkG.name + ' — ' + String(grupPilih.nama), baris: [['Status', grupPilih.varian.length + ' varian, urutannya sama persis kayak di web']], langkah: '*Langkah berikutnya:* ketuk *Pilih Varian* di bawah.' });
           await tokoKirimList(sock, jid, msg,
             tokoSectionsVarian(data, produkG, grupPilih, halamanGrup, sekarang),
             { judul: 'Pilih Varian', isi: isiGrup, footer: TOKO_URL.replace(/^https?:\/\//, '') },
