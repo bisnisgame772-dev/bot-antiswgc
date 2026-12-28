@@ -671,7 +671,7 @@ function createAntiSwgc(options = {}) {
   }
 
   const MENU_CATS = [
-    { id: 'toko', title: 'Toko', desc: 'List produk & harga sinkron web Diamondku', features: ['list', 'produk', 'order', 'cekorder', 'promo', 'bayar', 'admin', 'proses', 'done', 'cekproses', 'rekap', 'testimoni', 'caraorder', 'garansi', 'notifpromo', 'sambutanorder', 'ceksinkron'] },
+    { id: 'toko', title: 'Toko', desc: 'List produk & harga sinkron web Diamondku', features: ['list', 'produk', 'order', 'cekorder', 'promo', 'bayar', 'proses', 'done', 'cekproses', 'rekap', 'testimoni', 'caraorder', 'garansi', 'notifpromo', 'sambutanorder', 'ceksinkron'] },
     { id: 'download', title: 'Download', desc: 'Unduh video dan musik dari link', features: [] },
     { id: 'maker', title: 'Maker', desc: 'Buat gambar teks dan fake', features: [] },
     { id: 'game', title: 'Game', desc: 'Permainan grup', features: [] },
@@ -852,29 +852,6 @@ function createAntiSwgc(options = {}) {
   function tokoLinkProduk(produk) {
     return TOKO_URL + '/?produk=' + encodeURIComponent(produk?.id || '');
   }
-  function tokoLinkOperator(op, pesan) {
-    const kontak = String(op?.phone || '').trim();
-    if (!kontak) return '';
-    if (kontak.startsWith('wagr:')) return kontak.slice(5);
-    if (kontak.startsWith('tg:')) {
-      const target = kontak.slice(3);
-      return /^[A-Za-z0-9_]{5,32}$/.test(target) ? 'https://t.me/' + target + '?text=' + encodeURIComponent(pesan) : '';
-    }
-    let nomor = kontak.replace(/\D/g, '');
-    if (nomor.startsWith('0')) nomor = '62' + nomor.slice(1);
-    return nomor.length >= 8 ? 'https://wa.me/' + nomor + '?text=' + encodeURIComponent(pesan) : '';
-  }
-  function tokoLinkAdmin(data, pesan = 'Halo Admin, saya mau tanya / order. Tolong dibantu ya.') {
-    const custom = String(data?.settings?.support_button_url || '').trim();
-    if (/^https:\/\//i.test(custom)) {
-      if (/^https:\/\/(wa\.me|api\.whatsapp\.com|t\.me)\//i.test(custom) && !/[?&]text=/.test(custom)) {
-        return custom + (custom.includes('?') ? '&' : '?') + 'text=' + encodeURIComponent(pesan);
-      }
-      return custom;
-    }
-    const ops = Array.isArray(data?.operators) ? data.operators : [];
-    return tokoLinkOperator(ops.find((o) => o?.enabled !== false && o?.phone), pesan);
-  }
   function tokoSisa(ms) {
     const detik = Math.max(0, Math.floor(ms / 1000));
     const hari = Math.floor(detik / 86400);
@@ -907,7 +884,7 @@ function createAntiSwgc(options = {}) {
   }
   function tokoCatatanStale(hasil) {
     return hasil?.stale
-      ? '\n\n⚠️ Web lagi tidak bisa dihubungi, ini data terakhir per ' + tokoJam(hasil.diambilPada) + '. Harga final cek di web/admin ya.'
+      ? '\n\n⚠️ Web lagi tidak bisa dihubungi, ini data terakhir per ' + tokoJam(hasil.diambilPada) + '. Harga final cek di web ya.'
       : '';
   }
   function tokoBarisProduk(data, p, sekarang) {
@@ -955,8 +932,7 @@ function createAntiSwgc(options = {}) {
     if (p.description) s += String(p.description).trim() + '\n';
     if (p.is_closed) {
       s += '\n⛔ *TUTUP SEMENTARA*\nProduk ini lagi gangguan/tutup sementara, belum bisa diorder.\n' +
-        'Cek lagi nanti atau tanya admin ya.\n\n👤 Chat admin: ' + (tokoLinkAdmin(data) || TOKO_URL) +
-        '\n🌐 Web: ' + TOKO_URL;
+        'Cek lagi nanti ya kak, atau lihat produk lain: *.produk*\n🌐 Web: ' + TOKO_URL;
       return s;
     }
     if (flash) {
@@ -964,7 +940,7 @@ function createAntiSwgc(options = {}) {
         tokoSisa(Number(flash.ends_at) - sekarang) + '\n';
     }
     if (!varian.length) {
-      s += '\nVarian belum tersedia di web. Tanya admin ya.\n👤 ' + (tokoLinkAdmin(data) || TOKO_URL);
+      s += '\nVarian belum tersedia di web. Order produk lain di grup ini pakai *.order <produk>*, atau di web: ' + TOKO_URL;
       return s;
     }
     const MAKS_VARIAN = 40; // produk top up bisa 100+ varian, jangan banjir pesan
@@ -982,16 +958,16 @@ function createAntiSwgc(options = {}) {
     if (varian.length > MAKS_VARIAN) {
       s += '\n…dan ' + (varian.length - MAKS_VARIAN) + ' varian lain, lengkapnya di link web di bawah.';
     }
-    s += '\n\n🛒 Order di web: ' + tokoLinkProduk(p);
-    const admin = tokoLinkAdmin(data, 'Halo Admin ' + TOKO_NAMA + ', saya mau order ' + p.name + '. Tolong dibantu ya.');
-    if (admin) s += '\n👤 Chat admin: ' + admin;
+    const pintasDetail = TOKO_SHORTCUT.find((k) => TOKO_ALIAS[k] === tokoNormal(p.name));
+    s += '\n\n🛒 Order di grup ini: *.order ' + (pintasDetail || p.name.toLowerCase()) + '*' +
+      '\n🌐 Atau di web: ' + tokoLinkProduk(p);
     s += '\n\nHarga di atas sama persis dengan di web dan berubah otomatis kalau ada promo.';
     return s;
   }
   // Daftar fitur kategori Toko (menu step 2: nama fitur saja, satu per baris)
   function tokoDaftarFitur() {
     return '*Toko — ' + TOKO_NAMA + '*\n\n' +
-      '● *.list*\n● *.produk*\n● *.order*\n● *.cekorder*\n● *.promo*\n● *.bayar*\n● *.admin*\n● *.proses*\n● *.done*\n● *.cekproses*\n● *.rekap*\n● *.testimoni*\n● *.caraorder*\n● *.garansi*\n● *.notifpromo*\n● *.sambutanorder*\n● *.ceksinkron*\n\n' +
+      '● *.list*\n● *.produk*\n● *.order*\n● *.cekorder*\n● *.promo*\n● *.bayar*\n● *.proses*\n● *.done*\n● *.cekproses*\n● *.rekap*\n● *.testimoni*\n● *.caraorder*\n● *.garansi*\n● *.notifpromo*\n● *.sambutanorder*\n● *.ceksinkron*\n\n' +
       'List produk & harga sinkron otomatis dari web ' + TOKO_URL + '\n' +
       'Contoh: *.produk ff* atau langsung *.ff*\n\nKetik .menu untuk kembali ke kategori.';
   }
@@ -1319,7 +1295,7 @@ function createAntiSwgc(options = {}) {
       return '🧾 *CEK ORDER*\n' + TOKO_GARIS + '\n' +
         'Belum ada order atas namamu yang tercatat di bot.\n' +
         'Kalau baru mau order, ketik *.produk* buat lihat produk, lalu *.order <produk>* buat formatnya.\n' +
-        'Kalau sudah order tapi belum tercatat, tanya admin ya: *.admin*';
+        'Kalau sudah order tapi belum tercatat, tanya admin di grup ini ya kak.';
     }
     let s = '🧾 *ORDER KAMU*\n' + TOKO_GARIS + '\n';
     s += milik.slice(0, 3).map((o) => {
@@ -1380,10 +1356,10 @@ function createAntiSwgc(options = {}) {
     }
     if (st.bayarTeks) s += '\n' + String(st.bayarTeks).trim() + '\n';
     if (!metode.length && !st.bayarTeks && !st.bayarGambar && !st.bayarGambarData) {
-      s += 'Detail pembayaran dikasih admin pas order ya kak.\n';
+      s += 'Detail pembayaran dikasih pas order di grup ini ya kak.\n';
     }
-    s += '\nSesudah bayar, kirim bukti transfernya ke admin biar order langsung diproses.\n' +
-      '👤 Chat admin: ' + (tokoLinkAdmin(data) || TOKO_URL) + '\n🌐 Web: ' + TOKO_URL;
+    s += '\nSesudah bayar, kirim bukti transfernya di grup ini biar order langsung diproses.\n' +
+      '🌐 Web: ' + TOKO_URL;
     return s;
   }
   function tokoCaraSetBayar() {
@@ -1458,8 +1434,8 @@ function createAntiSwgc(options = {}) {
     const link = tokoLinkTestimoni(data);
     if (!link) {
       return '⭐ *TESTIMONI ' + TOKO_NAMA.toUpperCase() + '*\n' + TOKO_GARIS + '\n' +
-        'Link testimoni belum diatur di bot. Tanya admin ya kak.\n' +
-        '👤 Chat admin: ' + (tokoLinkAdmin(data) || TOKO_URL) + '\n🌐 Web: ' + TOKO_URL;
+        'Link testimoni belum diatur di bot. Order cukup di grup ini pakai *.order <produk>*, atau di web ya kak.\n' +
+        '🌐 Web: ' + TOKO_URL;
     }
     return '⭐ *TESTIMONI ' + TOKO_NAMA.toUpperCase() + '*\n' + TOKO_GARIS + '\n' +
       'Bukti order pelanggan yang sudah done ada di sini:\n' + link +
@@ -1475,8 +1451,7 @@ function createAntiSwgc(options = {}) {
       '▸ *.list* — kategori produk\n' +
       '▸ *.produk* — nama semua produk (contoh: *.ff* / *.ml*)\n' +
       '▸ *.order <produk>* — format order siap isi\n' +
-      '▸ *.bayar* — cara pembayaran\n' +
-      '▸ *.admin* — chat admin\n\n' +
+      '▸ *.bayar* — cara pembayaran\n\n' +
       'Harga sinkron langsung dari web: ' + TOKO_URL;
   }
   // 8) .caraorder + .garansi
@@ -1490,8 +1465,7 @@ function createAntiSwgc(options = {}) {
       '5️⃣ Kirim bukti bayar — admin tandai *.proses*, kamu bisa cek pakai *.cekorder*\n' +
       '6️⃣ Selesai admin tandai *.done*. Jangan lupa testimoni ya ⭐\n';
     if (tutorial) s += '\n🎬 Video tutorial order: ' + tutorial + '\n';
-    s += '\n🌐 Order langsung di web juga bisa: ' + TOKO_URL +
-      '\n👤 Chat admin: ' + (tokoLinkAdmin(data) || TOKO_URL);
+    s += '\n🌐 Order langsung di web juga bisa: ' + TOKO_URL;
     return s;
   }
   function tokoTeksGaransi(data, produk = null) {
@@ -1500,7 +1474,7 @@ function createAntiSwgc(options = {}) {
     if (st.garansi) s += String(st.garansi).trim() + '\n';
     else {
       s += 'Simpan bukti order + bukti pembayaran kamu ya kak.\n' +
-        'Kalau ada kendala sesudah order selesai, langsung hubungi admin dengan bukti itu, ' +
+        'Kalau ada kendala sesudah order selesai, langsung tanya admin di grup ini dengan bukti itu, ' +
         'nanti dibantu cek. Ketentuan garansi/refund mengikuti produk yang dibeli.\n';
     }
     if (produk?.note) {
@@ -1508,7 +1482,7 @@ function createAntiSwgc(options = {}) {
       s += '\n📌 *Catatan ' + produk.name + ' dari web:*\n' +
         (note.length > 800 ? note.slice(0, 800).trim() + '…' : note) + '\n';
     }
-    s += '\n👤 Chat admin: ' + (tokoLinkAdmin(data) || TOKO_URL) + '\n🌐 Web: ' + TOKO_URL;
+    s += '\n🛒 Order di grup ini pakai *.order <produk>*\n🌐 Atau di web: ' + TOKO_URL;
     return s;
   }
   async function tokoTangani(sock, msg, cmd, arg, isOwner, opsi = {}) {
@@ -1759,7 +1733,6 @@ function createAntiSwgc(options = {}) {
           '▸ *.promo* — diskon & flash sale yang lagi jalan\n' +
           '▸ *.bayar* — cara pembayaran\n' +
           '▸ *.caraorder* — langkah order\n' +
-          '▸ *.admin* — chat admin\n' +
           '▸ *.proses* / *.done* / *.cekproses* — status & antrian order (khusus admin)\n\n' +
           (adaFlash ? '🔥 Lagi ada FLASH SALE, ketik *.promo* ya!\n' : '') +
           '🌐 Web: ' + TOKO_URL + tokoCatatanStale(hasil);
@@ -1791,21 +1764,9 @@ function createAntiSwgc(options = {}) {
         return true;
       }
       if (cmd === 'admin') {
-        const settings = data.settings || {};
-        const status = settings.admin_status === 'istirahat' ? 'Admin lagi istirahat 🟡'
-          : settings.admin_status === 'offline' ? 'Admin lagi offline 🔴' : 'Admin lagi online ⚡';
-        let s = '👤 *CHAT ADMIN ' + TOKO_NAMA.toUpperCase() + '*\n' + status + '\n' + TOKO_GARIS + '\n';
-        const utama = tokoLinkAdmin(data);
-        if (utama) s += 'Chat admin: ' + utama + '\n';
-        const ops = (data.operators || []).filter((o) => o?.enabled !== false && o?.phone);
-        if (ops.length > 1) {
-          s += '\nAdmin yang bisa dipilih:\n' + ops.map((o) => {
-            const link = tokoLinkOperator(o, 'Halo Admin, saya mau tanya / order. Tolong dibantu ya.');
-            return '▸ ' + (o.name || 'Admin') + (link ? ' — ' + link : '');
-          }).join('\n') + '\n';
-        }
-        s += '\n🌐 Order langsung di web: ' + TOKO_URL + tokoCatatanStale(hasil);
-        await reply(s);
+        // .admin bukan lagi chat admin: order cukup di grup ini / di web.
+        await reply('🛒 Order cukup di grup ini ya kak, ketik *.order <produk>* — contoh: *.order ff*\n' +
+          '🌐 Atau order di web: ' + TOKO_URL + tokoCatatanStale(hasil));
         return true;
       }
       if (cmd === 'order') {
@@ -4444,6 +4405,12 @@ function createAntiSwgc(options = {}) {
         hasil.push(((tokoTeksCaraOrder(kat3.data).includes('.order') &&
           tokoTeksGaransi(kat3.data).includes('GARANSI')) ? '✅' : '❌') +
           ' toko .caraorder/.garansi (dicek beneran)');
+        const semuaTeksToko = [tokoDaftarFitur(), tokoTeksBayar(kat3.data), tokoTeksCaraOrder(kat3.data),
+          tokoTeksGaransi(kat3.data), tokoTeksTestimoni(kat3.data),
+          tokoTeksSambutanOrder(['6280000000001@s.whatsapp.net'])].join('\n');
+        hasil.push(((!/chat admin|wa\.me/i.test(semuaTeksToko) &&
+          !tokoDaftarFitur().includes('.admin')) ? '✅' : '❌') +
+          ' toko tanpa chat admin/wa.me, menu tanpa .admin (dicek beneran)');
       } catch (e) { hasil.push('❌ toko .order/.bayar/.testimoni GAGAL: ' + String(e?.message || e)); }
       try {
         const skrg2 = Date.now();
