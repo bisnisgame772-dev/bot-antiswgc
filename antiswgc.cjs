@@ -4469,13 +4469,18 @@ function createAntiSwgc(options = {}) {
       const raw32 = await konversiMedia(buf, ext || 'ogg',
         (i, o) => ['-y', '-i', i, '-vn', '-t', '30', '-ac', '1', '-ar', '32000', '-f', 's16le', o], 'raw');
       const n32 = Math.floor(raw32.length / 2);
-      const raw16 = Buffer.alloc(Math.floor(n32 / 2) * 2);
+      // Sampel genap yang diambil ada ceil(n32/2), bukan floor:
+      // n32 ganjil (log panel 29 Des: 159767 sampel) sampel genap
+      // terakhir ditulis di offset 159766 padahal buffer floor
+      // cuma 159766 byte -> offset out of range, AI tidak ada skor.
+      const n16 = Math.ceil(n32 / 2);
+      const raw16 = Buffer.alloc(n16 * 2);
       const pcm32 = new Float32Array(n32);
       let puncak32 = 0;
       for (let i = 0; i < n32; i++) {
         pcm32[i] = raw32.readInt16LE(i * 2) / 32768;
         puncak32 = Math.max(puncak32, Math.abs(pcm32[i]));
-        if (i % 2 === 0) raw16.writeInt16LE(raw32.readInt16LE(i * 2), i);
+        if (i % 2 === 0 && i < raw16.length) raw16.writeInt16LE(raw32.readInt16LE(i * 2), i);
       }
       const yam = await cekDesahYamnetPcm(raw16);
       let eff = null;
@@ -4487,8 +4492,8 @@ function createAntiSwgc(options = {}) {
       }
       let nss = null;
       if (yam && puncak32 >= 0.01) {
-        const pcm16 = new Float32Array(Math.floor(n32 / 2));
-        for (let i = 0; i < pcm16.length; i++) pcm16[i] = pcm32[i * 2];
+        const pcm16 = new Float32Array(Math.ceil(n32 / 2));
+        for (let i = 0; i < pcm16.length; i++) pcm16[i] = pcm32[Math.min(i * 2, n32 - 1)] || 0;
         const kecil = await cekDesahNssPcm(pcm16, false)
           .catch((e) => { logError('[antidesah] NotSoSafety small gagal:', String(e && e.message || e)); return null; });
         let besar = null;
