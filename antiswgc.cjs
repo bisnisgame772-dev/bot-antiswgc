@@ -4023,6 +4023,16 @@ function createAntiSwgc(options = {}) {
   const YAMNET_PENJAGA = [0, 12, 13, 19, 20, 24, 32, 132];
   const yamnetState = { status: 'belum', error: '', cekTerakhir: 0, msTerakhir: 0, skorTerakhir: null };
   let yamnetSession = null, yamnetOrt = null, yamnetJanji = null, ortJanji = null;
+  // Penilai kedua: EfficientAT mn10_as (MIT, mAP AudioSet 0,471
+  // lawan YAMNet 0,306; AST 0,459 tapi 90MB, PANNs CNN14 327MB,
+  // CLAP ~160MB zero-shot tak terkalibrasi, wav2vec bukan tagger
+  // AudioSet). 20MB, waveform 32kHz -> 527 kelas AudioSet, log-mel
+  // di dalam graph. YAMNet ragu (desah lemah) -> EfficientAT yang
+  // memutuskan; gagal unduh = YAMNet saja tetap jalan.
+  const EFFAT_FILE = { nama: 'efficientat-mn10.onnx',
+    sha256: 'bec20620ab8be5e41297b45845f6fb116fbe42cd4da339ad7d44f27630b7a504',
+    url: 'https://huggingface.co/Chris-Kode/efficientat-mn10-as-onnx/resolve/81f0e383972c52b354de924778fec25b2a4a29d3/efficientat-mn10-as.onnx' };
+  let effatSession = null, effatJanji = null;
   // Runtime ONNX WASM dipakai bersama YAMNet + antiporno.
   // Error AI buat ditampilkan di WA: singkat saja, detailnya di log.
   function errorAiSingkat(e) {
@@ -4108,6 +4118,7 @@ function createAntiSwgc(options = {}) {
         { executionProviders: ['wasm'] });
       yamnetState.status = 'siap'; yamnetState.error = '';
       log('AI lokal antidesah siap: YAMNet jalan di panel ini tanpa API key dan tanpa limit.');
+      await pastikanEffat().catch((e) => logError('[antidesah] EfficientAT gagal, YAMNet saja:', String(e && e.message || e)));
       return yamnetSession;
     })().catch((e) => {
       yamnetState.status = 'gagal'; yamnetState.error = String(e && e.message || e);
@@ -4121,6 +4132,73 @@ function createAntiSwgc(options = {}) {
     const dir = yamnetDir();
     const ada = YAMNET_FILES.every((f) => sha256File(path.join(dir, f.nama)) === f.sha256 || sha256File(path.join(dir, f.nama.replace(/\.cjs$/, '.js'))) === f.sha256);
     return { ...yamnetState, terunduh: ada, siap: !!yamnetSession };
+  }
+  async function pastikanEffat() {
+    if (effatSession) return effatSession;
+    if (effatJanji) return effatJanji;
+    effatJanji = (async () => {
+      const dir = yamnetDir();
+      fs.mkdirSync(dir, { recursive: true });
+      await unduhYamnetFile(dir, EFFAT_FILE);
+      await pastikanOrt();
+      effatSession = await yamnetOrt.InferenceSession.create(
+        new Uint8Array(fs.readFileSync(path.join(dir, EFFAT_FILE.nama))),
+        { executionProviders: ['wasm'] });
+      log('[antidesah] EfficientAT mn10 siap (penilai kedua, mAP 0,471).');
+      return effatSession;
+    })().catch((e) => { effatJanji = null; throw e; });
+    return effatJanji;
+  }
+  // Skor EfficientAT per jendela 3 dtk. Inti desah hanya
+  // moan/whimper/sigh/groan: gasp/pant/breathing gampang naik di
+  // bunyi efek/nada, jadi tidak dihitung inti. Penjaga bicara/
+  // bisik/ketawa/nangis/nyanyi/dengung/musik dominan = lolos.
+  function skorDesahEffat(frames) {
+    const bersih = (frames || []).filter((f) => f && f.length >= 527);
+    if (!bersih.length) return null;
+    let inti = 0, penjaga = 0, moan = 0;
+    for (const f of bersih) {
+      const sisa = (1 - (f[22] || 0)) * (1 - 0.85 * (f[21] || 0)) *
+        (1 - 0.8 * (f[23] || 0)) * (1 - 0.85 * (f[33] || 0));
+      inti = Math.max(inti, 1 - sisa);
+      penjaga = Math.max(penjaga, ...YAMNET_PENJAGA.map((i) => Number(f[i]) || 0));
+      moan = Math.max(moan, Number(f[22]) || 0);
+    }
+    const bulat = (x) => Math.round(x * 1000) / 1000;
+    return { inti: bulat(inti), penjaga: bulat(penjaga), moan: bulat(moan), jendela: bersih.length };
+  }
+  // Keputusan gabungan YAMNet + EfficientAT.
+  function gabungSkorDesah(yam, eff) {
+    if (!yam) return yam;
+    const out = { ...yam, v: 3, effat: eff || null };
+    if (yam.kena) return out;
+    if (!eff) return out;
+    const penjagaDominan = eff.penjaga >= 0.55 && eff.moan < 0.6;
+    // Kuat sendiri: inti desah tinggi, penjaga tidak dominan.
+    const kuat = eff.inti >= 0.55 && !penjagaDominan;
+    // Konfirmasi keraguan YAMNet (kasus log user: desah 11%
+    // penjaga 28%): YAMNet melihat sinyal desah lemah dan
+    // EfficientAT inti desahnya jelas di atas penjaganya.
+    const konfirmasi = yam.desah >= 0.06 && eff.inti >= 0.30 &&
+      eff.inti >= eff.penjaga * 0.8 && !penjagaDominan;
+    out.kena = !!(kuat || konfirmasi);
+    return out;
+  }
+  async function cekDesahEffatPcm32(pcm32) {
+    const session = await pastikanEffat();
+    const WIN = 96000, HOP = 48000, frames = [];
+    const mulai = [];
+    for (let s0 = 0; s0 < pcm32.length; s0 += HOP) mulai.push(s0);
+    const pilih = mulai.length <= 8 ? mulai
+      : Array.from({ length: 8 }, (_, i) => mulai[Math.floor((i * mulai.length) / 8)]);
+    for (const s0 of pilih) {
+      const wav = new Float32Array(WIN);
+      wav.set(pcm32.subarray(s0, Math.min(pcm32.length, s0 + WIN)));
+      const out = await session.run({ [session.inputNames[0]]:
+        new yamnetOrt.Tensor('float32', wav, [1, WIN]) });
+      frames.push(Array.from(out[session.outputNames[0]].data));
+    }
+    return skorDesahEffat(frames);
   }
   // Gabung skor per jendela jadi keputusan.
   // Bukti WA asli 28 Des: stiker desah asli cuma desah 11% moan 0%
@@ -4209,9 +4287,26 @@ function createAntiSwgc(options = {}) {
     yamnetAntri++;
     const jalan = yamnetAntrian.then(async () => {
       const t0 = Date.now();
-      const raw = await konversiMedia(buf, ext || 'ogg',
-        (i, o) => ['-y', '-i', i, '-vn', '-t', '30', '-ac', '1', '-ar', '16000', '-f', 's16le', o], 'raw');
-      const hasil = await cekDesahYamnetPcm(raw);
+      const raw32 = await konversiMedia(buf, ext || 'ogg',
+        (i, o) => ['-y', '-i', i, '-vn', '-t', '30', '-ac', '1', '-ar', '32000', '-f', 's16le', o], 'raw');
+      const n32 = Math.floor(raw32.length / 2);
+      const raw16 = Buffer.alloc(Math.floor(n32 / 2) * 2);
+      const pcm32 = new Float32Array(n32);
+      let puncak32 = 0;
+      for (let i = 0; i < n32; i++) {
+        pcm32[i] = raw32.readInt16LE(i * 2) / 32768;
+        puncak32 = Math.max(puncak32, Math.abs(pcm32[i]));
+        if (i % 2 === 0) raw16.writeInt16LE(raw32.readInt16LE(i * 2), i);
+      }
+      const yam = await cekDesahYamnetPcm(raw16);
+      let eff = null;
+      if (yam && puncak32 >= 0.01) {
+        const gain = Math.min(4, 0.9 / puncak32);
+        if (gain > 1) for (let i = 0; i < n32; i++) pcm32[i] *= gain;
+        eff = await cekDesahEffatPcm32(pcm32)
+          .catch((e) => { logError('[antidesah] EfficientAT gagal:', String(e && e.message || e)); return null; });
+      }
+      const hasil = gabungSkorDesah(yam, eff);
       yamnetState.cekTerakhir = Date.now();
       yamnetState.msTerakhir = Date.now() - t0;
       yamnetState.skorTerakhir = hasil;
@@ -5488,7 +5583,7 @@ function createAntiSwgc(options = {}) {
               let ai = hash ? data.__desahAiCache[hash] : undefined;
               // Cache verdict versi lama (ambang lama) tidak dipakai:
               // stiker yang dulu lolos harus dicek ulang sensitivitas baru.
-              if (ai && ai.v !== 2) ai = undefined;
+              if (ai && ai.v !== 3) ai = undefined;
               if (ai === undefined) {
                 if (!yamnetSession) {
                   // Dulu pesan pertama selalu lolos selagi model
@@ -5510,7 +5605,7 @@ function createAntiSwgc(options = {}) {
                   }
                 }
               }
-              log('[antidesah] hasil AI:', ai ? ('desah ' + Math.round(ai.desah * 100) + '% puncak ' + Math.round((ai.puncak || 0) * 100) + '% moan ' + Math.round(ai.moan * 100) + '% penjaga ' + Math.round(ai.penjaga * 100) + '% kena=' + ai.kena + (ai.kelas ? ' kelas ' + Object.entries(ai.kelas).map(([k, v]) => k + ' ' + Math.round(v * 100) + '%').join(' ') : '')) : 'tidak ada skor (unduh/ffmpeg/model gagal)');
+              log('[antidesah] hasil AI:', ai ? ('desah ' + Math.round(ai.desah * 100) + '% puncak ' + Math.round((ai.puncak || 0) * 100) + '% moan ' + Math.round(ai.moan * 100) + '% penjaga ' + Math.round(ai.penjaga * 100) + '% kena=' + ai.kena + (ai.kelas ? ' kelas ' + Object.entries(ai.kelas).map(([k, v]) => k + ' ' + Math.round(v * 100) + '%').join(' ') : '') + (ai.effat ? ' | EfficientAT inti ' + Math.round(ai.effat.inti * 100) + '% moan ' + Math.round(ai.effat.moan * 100) + '% penjaga ' + Math.round(ai.effat.penjaga * 100) + '%' : ' | EfficientAT tidak ada skor')) : 'tidak ada skor (unduh/ffmpeg/model gagal)');
               if (ai && ai.kena) {
                 kena = true;
                 alasan = 'AI lokal mendeteksi suara desah (skor desah ' + Math.round(ai.desah * 100) + '%, moan ' + Math.round(ai.moan * 100) + '%)';
@@ -7548,7 +7643,7 @@ function createAntiSwgc(options = {}) {
     return false;
   }
 
-  return { _porno: { skorPorno, nsfwStatus, pastikanNsfw, cekPornoBuffer, nodeMediaPorno }, _backup: { buatBackup, parseBackup, terapkanBackup, ringkasanBackup, backupAutoStore, backupAutoJatuhTempo, cekBackupAuto, kirimBackupKe }, _autoblock: { autoblockPmStore, tanganiPmMasuk, handleCall }, handleCall, _desah: { muatOrt, errorAiSingkat, pastikanOrt, packStikerDariWebp, nodeMediaDesah, fingerprintPcm, kemiripanSuara, audioDariAudioSticker, skorDesahYamnet, yamnetStatus, pastikanYamnet, cekDesahYamnetPcm, cekDesahAi }, handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksList: tokoTeksList, kategoriUrut: tokoKategoriUrut, sectionsKategori: tokoSectionsKategori, sectionsProduk: tokoSectionsProduk, sectionsCampur: tokoSectionsCampur, grupVarian: tokoGrupVarian, sectionsGrup: tokoSectionsGrup, sectionsVarian: tokoSectionsVarian, teksDetail: tokoTeksDetail, teksOrder: tokoTeksOrder, varian: tokoVarian, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
+  return { _porno: { skorPorno, nsfwStatus, pastikanNsfw, cekPornoBuffer, nodeMediaPorno }, _backup: { buatBackup, parseBackup, terapkanBackup, ringkasanBackup, backupAutoStore, backupAutoJatuhTempo, cekBackupAuto, kirimBackupKe }, _autoblock: { autoblockPmStore, tanganiPmMasuk, handleCall }, handleCall, _desah: { muatOrt, errorAiSingkat, pastikanOrt, packStikerDariWebp, nodeMediaDesah, fingerprintPcm, kemiripanSuara, audioDariAudioSticker, skorDesahYamnet, skorDesahEffat, gabungSkorDesah, pastikanEffat, yamnetStatus, pastikanYamnet, cekDesahYamnetPcm, cekDesahAi }, handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksList: tokoTeksList, kategoriUrut: tokoKategoriUrut, sectionsKategori: tokoSectionsKategori, sectionsProduk: tokoSectionsProduk, sectionsCampur: tokoSectionsCampur, grupVarian: tokoGrupVarian, sectionsGrup: tokoSectionsGrup, sectionsVarian: tokoSectionsVarian, teksDetail: tokoTeksDetail, teksOrder: tokoTeksOrder, varian: tokoVarian, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
     teksOrder: tokoTeksOrder, parseOrder: tokoParseOrder, caraOrder: tokoCaraOrder,
     teksCekOrder: tokoTeksCekOrder, orderMilik: tokoOrderMilik, teksRekap: tokoTeksRekap,
     teksBayar: tokoTeksBayar, linkTestimoni: tokoLinkTestimoni, teksTestimoni: tokoTeksTestimoni,
