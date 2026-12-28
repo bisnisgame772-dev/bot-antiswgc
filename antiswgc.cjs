@@ -246,6 +246,7 @@ function createAntiSwgc(options = {}) {
   const bugNotifTerakhir = new Map(); // burst virtex: 1 peringatan per 15 detik
   const bugKickTerakhir = new Map();
   const punishNotifTerakhir = new Map(); // burst guard: peringatan digabung
+  const restorePending = new Map(); // grup -> {bk, at} restore menunggu konfirmasi owner
 
   function groupSetting(groupJid) {
     const raw = data[groupJid];
@@ -594,6 +595,10 @@ function createAntiSwgc(options = {}) {
 
     const rest = [];
     for (const msg of messages) {
+      lastSock = sock;
+      // Auto block PM: yang PM bot langsung diblokir tanpa dibalas,
+      // pesannya tidak diteruskan ke handler perintah mana pun.
+      if (await tanganiPmMasuk(sock, msg)) continue;
       const acted = (await handleMessage(sock, msg)) || (await handleBug(sock, msg)) || (await handleGuard(sock, msg));
       if (!acted) rest.push(msg);
     }
@@ -710,7 +715,7 @@ function createAntiSwgc(options = {}) {
     'tiktokdl', 'ytmp4', 'ytmp3', 'instagramdl', 'facebookdl', 'spotifydl', 'capcutdl', 'pindl',
     'mediafiredl', 'githubdl', 'terabox', 'snackvideodl', 'douyindl', 'threaddl', 'aio', 'dl',
     'brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme', 'temagc',
-    'antidesah', 'antiranjau', 'autoclear', 'antiaudiosticker', 'blstik', 'whitesticker', 'listblstik',
+    'antidesah', 'antiporno', 'autoblockpm', 'backupauto', 'restorebackup', 'unblock', 'antiranjau', 'autoclear', 'antiaudiosticker', 'blstik', 'whitesticker', 'listblstik',
     'iqc', 'fakewa', 'fakestory', 'faketweet', 'idch', 'fakecall', 'fakecall2', 'fakech', 'fakedana',
     'fakedev', 'fakedev2', 'fakedev3', 'fakedev4', 'fakedev7', 'afinitasml', 'afinitasml2',
     'amongustext', 'tiktokchat', 'topixel', 'ttkomen', 'ttqc', 'typographytext', 'uhdpaper',
@@ -734,7 +739,7 @@ function createAntiSwgc(options = {}) {
     { id: 'maker', title: 'Maker', desc: 'Buat gambar teks dan fake', features: [] },
     { id: 'game', title: 'Game', desc: 'Permainan grup', features: [] },
     { id: 'sticker', title: 'Sticker', desc: 'Buat stiker brat, qc, dan lainnya', features: [] },
-    { id: 'grup', title: 'Grup', desc: 'Semua fitur penjaga grup', features: ['antiswgc', 'antibug', 'antivirtex', 'antidesah', 'antilink', 'antiflood', 'antitag', 'antipromo', 'antiphishing', 'antidelete', 'antiedit', 'antiadd', 'antikudeta', 'antibot', 'newbie', 'antiraid', 'anticulik', 'antijudol', 'antisticker', 'antimedia', 'antiforward', 'antikontak', 'antitoxic', 'antiaudiosticker', 'antiranjau', 'antibangrup', 'slowmode', 'welcome', 'goodbye', 'intro', 'captcha'] },
+    { id: 'grup', title: 'Grup', desc: 'Semua fitur penjaga grup', features: ['antiswgc', 'antibug', 'antivirtex', 'antidesah', 'antiporno', 'autoblockpm', 'backupauto', 'antilink', 'antiflood', 'antitag', 'antipromo', 'antiphishing', 'antidelete', 'antiedit', 'antiadd', 'antikudeta', 'antibot', 'newbie', 'antiraid', 'anticulik', 'antijudol', 'antisticker', 'antimedia', 'antiforward', 'antikontak', 'antitoxic', 'antiaudiosticker', 'antiranjau', 'antibangrup', 'slowmode', 'welcome', 'goodbye', 'intro', 'captcha'] },
   ];
 
   // ============================================================
@@ -3188,7 +3193,22 @@ function createAntiSwgc(options = {}) {
   const YAMNET_DESAH = [[22, 1], [21, 0.85], [23, 0.8], [33, 0.85], [40, 0.7], [39, 0.55], [36, 0.4]];
   const YAMNET_PENJAGA = [0, 12, 13, 19, 20, 24, 32, 132];
   const yamnetState = { status: 'belum', error: '', cekTerakhir: 0, msTerakhir: 0, skorTerakhir: null };
-  let yamnetSession = null, yamnetOrt = null, yamnetJanji = null;
+  let yamnetSession = null, yamnetOrt = null, yamnetJanji = null, ortJanji = null;
+  // Runtime ONNX WASM dipakai bersama YAMNet + antiporno.
+  async function pastikanOrt() {
+    if (yamnetOrt) return yamnetOrt;
+    if (ortJanji) return ortJanji;
+    ortJanji = (async () => {
+      const dir = yamnetDir();
+      fs.mkdirSync(dir, { recursive: true });
+      for (const f of YAMNET_FILES.slice(1)) await unduhYamnetFile(dir, f);
+      yamnetOrt = require(path.join(dir, 'ort.wasm.min.js'));
+      yamnetOrt.env.wasm.wasmPaths = dir.replace(/\\/g, '/') + '/';
+      yamnetOrt.env.wasm.numThreads = 1;
+      return yamnetOrt;
+    })().catch((e) => { ortJanji = null; throw e; });
+    return ortJanji;
+  }
   let yamnetAntrian = Promise.resolve(), yamnetAntri = 0;
   function yamnetDir() {
     if (process.env.ANTIDESAH_YAMNET_DIR) return process.env.ANTIDESAH_YAMNET_DIR;
@@ -3217,10 +3237,8 @@ function createAntiSwgc(options = {}) {
       yamnetState.status = 'mengunduh';
       const dir = yamnetDir();
       fs.mkdirSync(dir, { recursive: true });
-      for (const f of YAMNET_FILES) await unduhYamnetFile(dir, f);
-      yamnetOrt = require(path.join(dir, 'ort.wasm.min.js'));
-      yamnetOrt.env.wasm.wasmPaths = dir.replace(/\\/g, '/') + '/';
-      yamnetOrt.env.wasm.numThreads = 1;
+      await unduhYamnetFile(dir, YAMNET_FILES[0]);
+      await pastikanOrt();
       yamnetSession = await yamnetOrt.InferenceSession.create(
         new Uint8Array(fs.readFileSync(path.join(dir, 'yamnet.onnx'))),
         { executionProviders: ['wasm'] });
@@ -3306,6 +3324,355 @@ function createAntiSwgc(options = {}) {
       new Promise((r) => setTimeout(() => r(null), 25000)),
     ]).finally(() => { yamnetAntri--; });
   }
+  // ---- AI LOKAL antiporno: Marqo nsfw-image-detection-384
+  // (ViT-Tiny, Apache-2.0) ONNX jalan di panel sendiri pakai
+  // runtime WASM yang sama dengan YAMNet. Tanpa API key, tanpa
+  // kuota/limit, gambar tidak dikirim ke mana pun. Model 22,4MB
+  // diunduh SEKALI ke folder cache AI lokal, sha256 diverifikasi.
+  // Kelas model 2: nsfw vs safe. Ambang konservatif >=90% biar
+  // gambar sexy/anime biasa/produk/orang berpakaian normal lolos.
+  const NSFW_FILES = [
+    { nama: 'nsfw-marqo-384.onnx', sha256: 'e9350e576608afe4b57a089ffeb0ebafa1389cdcea4882dd61df28c45f1c24d2',
+      url: 'https://huggingface.co/KanariKanaru/nsfw-image-detection-384-onnx/resolve/8edc47eedf74b30fd379673bc202fe3b754b1538/model.onnx' },
+  ];
+  const nsfwState = { status: 'belum', error: '', cekTerakhir: 0, msTerakhir: 0, skorTerakhir: null };
+  let nsfwSession = null, nsfwJanji = null;
+  let nsfwAntrian = Promise.resolve(), nsfwAntri = 0;
+  async function pastikanNsfw() {
+    if (nsfwSession) return nsfwSession;
+    if (nsfwJanji) return nsfwJanji;
+    nsfwJanji = (async () => {
+      nsfwState.status = 'mengunduh';
+      const dir = yamnetDir();
+      fs.mkdirSync(dir, { recursive: true });
+      for (const f of NSFW_FILES) await unduhYamnetFile(dir, f);
+      const ort = await pastikanOrt();
+      nsfwSession = await ort.InferenceSession.create(
+        new Uint8Array(fs.readFileSync(path.join(dir, 'nsfw-marqo-384.onnx'))),
+        { executionProviders: ['wasm'] });
+      nsfwState.status = 'siap'; nsfwState.error = '';
+      console.log('[antiporno] AI lokal Marqo NSFW siap, cek gambar jalan di panel ini (tanpa API/limit)');
+      return nsfwSession;
+    })().catch((e) => {
+      nsfwState.status = 'gagal'; nsfwState.error = String(e && e.message || e);
+      nsfwJanji = null;
+      console.error('[antiporno] AI lokal gagal siap:', nsfwState.error);
+      throw e;
+    });
+    return nsfwJanji;
+  }
+  function nsfwStatus() {
+    const dir = yamnetDir();
+    const ada = NSFW_FILES.every((f) => sha256File(path.join(dir, f.nama)) === f.sha256);
+    return { ...nsfwState, terunduh: ada, siap: !!nsfwSession };
+  }
+  // Keputusan dari skor nsfw per frame (0..1). Konservatif:
+  // satu frame >=92% kena, atau >=2 frame >=85% (video/stiker
+  // animasi), gambar tunggal praktis butuh >=92%... frame tunggal
+  // >=90% juga kena karena tidak ada frame pembanding.
+  function skorPorno(skorFrames) {
+    const bersih = (skorFrames || []).filter((x) => Number.isFinite(x));
+    if (!bersih.length) return { kena: false, nsfw: 0, frames: 0, kuat: 0 };
+    const maks = Math.max(...bersih);
+    const kuat = bersih.filter((x) => x >= 0.85).length;
+    const kena = maks >= 0.92 || kuat >= 2 || (bersih.length === 1 && maks >= 0.90);
+    return { kena, nsfw: Math.round(maks * 1000) / 1000, frames: bersih.length, kuat };
+  }
+  // Satu frame RGB mentah 384x384 -> skor nsfw model.
+  async function skorFramePorno(rgb) {
+    const session = await pastikanNsfw();
+    const ort = await pastikanOrt();
+    const N = 384 * 384;
+    const t = new Float32Array(3 * N);
+    for (let i = 0; i < N; i++) for (let c = 0; c < 3; c++) {
+      t[c * N + i] = (rgb[i * 3 + c] / 255 - 0.5) / 0.5;
+    }
+    const out = await session.run({ [session.inputNames[0]]: new ort.Tensor('float32', t, [1, 3, 384, 384]) });
+    const l = Array.from(out[session.outputNames[0]].data);
+    const m = Math.max(...l);
+    const e = l.map((x) => Math.exp(x - m));
+    return e[0] / (e[0] + e[1]); // index 0 = nsfw, 1 = safe
+  }
+  // Ambil frame RGB 384x384 dari buffer media via ffmpeg.
+  async function frameRgbPorno(buf, ext, detik) {
+    const args = (i, o) => ['-y', ...(detik ? ['-ss', String(detik)] : []), '-i', i,
+      '-frames:v', '1', '-vf', 'scale=384:384:flags=bicubic,format=rgb24',
+      '-f', 'rawvideo', '-pix_fmt', 'rgb24', o];
+    const raw = await konversiMedia(buf, ext || 'jpg', args, 'raw');
+    return raw.length >= 384 * 384 * 3 ? raw.subarray(0, 384 * 384 * 3) : null;
+  }
+  // Cek buffer media visual: gambar/stiker 1 frame (stiker animasi
+  // sampai 3 frame), video 3 frame tersebar. Antrian satu-satu,
+  // timeout/gagal = null (pesan lolos, tidak ada yang dikick).
+  function cekPornoBuffer(buf, ext, jenis, detikVideo) {
+    if (nsfwAntri >= 10) return Promise.resolve(null);
+    nsfwAntri++;
+    const jalan = nsfwAntrian.then(async () => {
+      const t0 = Date.now();
+      const skor = [];
+      if (jenis === 'video') {
+        const dur = Number(detikVideo) || 0;
+        const titik = dur > 3 ? [dur * 0.15, dur * 0.5, dur * 0.85] : [0.5, 1.5, 3];
+        for (const d of titik) {
+          try {
+            const rgb = await frameRgbPorno(buf, ext, Math.round(d * 10) / 10);
+            if (rgb) skor.push(await skorFramePorno(rgb));
+          } catch {}
+          if (skorPorno(skor).kena) break;
+        }
+      } else {
+        const bongkar = ext === 'webp' ? bongkarWebpAnimasi(buf) : null;
+        if (bongkar && bongkar.frames.length > 1) {
+          const idx = [0, Math.floor(bongkar.frames.length / 2), bongkar.frames.length - 1];
+          for (const i of [...new Set(idx)]) {
+            try {
+              const rgb = await frameRgbPorno(bongkar.frames[i].webp, 'webp', 0);
+              if (rgb) skor.push(await skorFramePorno(rgb));
+            } catch {}
+            if (skorPorno(skor).kena) break;
+          }
+        } else {
+          const rgb = await frameRgbPorno(buf, ext, 0);
+          if (rgb) skor.push(await skorFramePorno(rgb));
+        }
+      }
+      const hasil = skor.length ? skorPorno(skor) : null;
+      nsfwState.cekTerakhir = Date.now();
+      nsfwState.msTerakhir = Date.now() - t0;
+      nsfwState.skorTerakhir = hasil;
+      return hasil;
+    });
+    nsfwAntrian = jalan.catch(() => {});
+    return Promise.race([
+      jalan.catch((e) => { nsfwState.error = String(e && e.message || e); return null; }),
+      new Promise((r) => setTimeout(() => r(null), 30000)),
+    ]).finally(() => { nsfwAntri--; });
+  }
+  // Media visual yang dicek antiporno: gambar, stiker (termasuk
+  // lottie/animasi), video, dokumen gambar/video.
+  function nodeMediaPorno(m) {
+    const cari = (node, depth) => {
+      if (!node || typeof node !== 'object' || depth > 6) return null;
+      if (node.imageMessage) return { jenis: 'gambar', node: node.imageMessage };
+      if (node.stickerMessage) return { jenis: 'stiker', node: node.stickerMessage };
+      if (node.lottieStickerMessage) {
+        const dalam = node.lottieStickerMessage.message || node.lottieStickerMessage;
+        return { jenis: 'stiker', node: dalam.stickerMessage || dalam };
+      }
+      if (node.audioStickerMessage) {
+        const dalam = node.audioStickerMessage.message || node.audioStickerMessage;
+        if (dalam.stickerMessage) return { jenis: 'stiker', node: dalam.stickerMessage };
+      }
+      if (node.videoMessage) return { jenis: 'video', node: node.videoMessage, detik: node.videoMessage.seconds };
+      if (node.documentMessage) {
+        const mime = String(node.documentMessage.mimetype || '');
+        if (/^image\//i.test(mime)) return { jenis: 'gambar', node: node.documentMessage };
+        if (/^video\//i.test(mime)) return { jenis: 'video', node: node.documentMessage };
+      }
+      for (const v of Object.values(node)) { const r = cari(v, depth + 1); if (r) return r; }
+      return null;
+    };
+    return cari(m, 0);
+  }
+
+  // ---- BACKUP SETTING: format bersih tanpa rahasia ----
+  // Isi: setting grup/guard/toko/antrian/warning/daftar hitam.
+  // TANPA session WhatsApp, config, password/API key, gambar QRIS
+  // base64, dan cache AI. .backup manual + .backupauto pakai
+  // pembuat yang sama (tidak dobel sistem).
+  const BACKUP_KUNCI_BOLEH = ['__tokoOrder', '__tokoSetting', '__poin', '__sewa', '__premium', '__autoblockPm', '__backupAuto'];
+  function bersihkanBackup(nilai, kunci) {
+    if (Array.isArray(nilai)) return nilai.map((v) => bersihkanBackup(v, kunci));
+    if (nilai && typeof nilai === 'object') {
+      const out = {};
+      for (const [k, v] of Object.entries(nilai)) {
+        if (/pass(word)?|token|secret|api[_-]?key|session|credential|bayarGambarData|qris/i.test(k)) continue;
+        out[k] = bersihkanBackup(v, k);
+      }
+      return out;
+    }
+    // string base64 raksasa (gambar tertanam) tidak ikut backup
+    if (typeof nilai === 'string' && nilai.length > 5000 && /^[A-Za-z0-9+/=\s]+$/.test(nilai)) return '';
+    return nilai;
+  }
+  function buatBackup() {
+    const isi = {};
+    for (const [k, v] of Object.entries(data)) {
+      if (k.endsWith('@g.us') || BACKUP_KUNCI_BOLEH.includes(k)) isi[k] = bersihkanBackup(v, k);
+    }
+    return {
+      format: 'backup-bot-antiswgc', versi: 1,
+      dibuatPada: new Date().toISOString(),
+      catatan: 'Setting grup/guard/toko/antrian/warning/daftar hitam. Tanpa session WhatsApp, config, password/API key, dan gambar QRIS.',
+      isi,
+    };
+  }
+  function namaFileBackup(prefix) {
+    const d = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Jakarta' }));
+    const p = (n) => String(n).padStart(2, '0');
+    return (prefix || 'backup-bot-antiswgc') + '-' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) +
+      '-' + p(d.getHours()) + p(d.getMinutes()) + '.json';
+  }
+  function ringkasanBackup(bk) {
+    const isi = (bk && bk.isi) || {};
+    const grup = Object.keys(isi).filter((k) => k.endsWith('@g.us')).length;
+    const order = Array.isArray(isi.__tokoOrder) ? isi.__tokoOrder.length
+      : (isi.__tokoOrder && Array.isArray(isi.__tokoOrder.orders) ? isi.__tokoOrder.orders.length : 0);
+    return grup + ' grup, ' + order + ' catatan antrian order' +
+      (bk && bk.dibuatPada ? ', dibuat ' + bk.dibuatPada.slice(0, 16).replace('T', ' ') + ' UTC' : '');
+  }
+  // Validasi file backup: format wrapper kita, atau data mentah
+  // lama (.backup versi lama) yang dibersihkan dulu sebelum pakai.
+  function parseBackup(buf) {
+    let j;
+    try { j = JSON.parse(Buffer.from(buf).toString('utf8')); } catch { return null; }
+    if (!j || typeof j !== 'object' || Array.isArray(j)) return null;
+    if (j.format === 'backup-bot-antiswgc') {
+      if (j.versi !== 1 || !j.isi || typeof j.isi !== 'object') return null;
+      return { ...j, isi: bersihkanBackup(j.isi, '') };
+    }
+    const adaGrup = Object.keys(j).some((k) => k.endsWith('@g.us'));
+    if (!adaGrup) return null;
+    const isi = {};
+    for (const [k, v] of Object.entries(j)) {
+      if (k.endsWith('@g.us') || BACKUP_KUNCI_BOLEH.includes(k)) isi[k] = bersihkanBackup(v, k);
+    }
+    return { format: 'backup-bot-antiswgc', versi: 1, dibuatPada: '', isi, lama: true };
+  }
+  function terapkanBackup(bk) {
+    const isi = bk.isi || {};
+    for (const k of Object.keys(data)) {
+      if (k.endsWith('@g.us') || BACKUP_KUNCI_BOLEH.includes(k)) delete data[k];
+    }
+    for (const [k, v] of Object.entries(isi)) {
+      if (k.endsWith('@g.us') || BACKUP_KUNCI_BOLEH.includes(k)) data[k] = v;
+    }
+    saveData(data);
+  }
+  function backupAutoStore() {
+    if (!data.__backupAuto || typeof data.__backupAuto !== 'object') data.__backupAuto = {};
+    const st = data.__backupAuto;
+    st.on = !!st.on; st.grup = st.grup || ''; st.terakhir = st.terakhir || '';
+    return st;
+  }
+  async function kirimBackupKe(sock, jid, caption, quoted) {
+    const bk = buatBackup();
+    await sock.sendMessage(jid, {
+      document: Buffer.from(JSON.stringify(bk, null, 2)),
+      fileName: namaFileBackup(),
+      mimetype: 'application/json',
+      caption: caption + '\nIsi: ' + ringkasanBackup(bk) + '.\nTanpa session/config/password/API key/gambar QRIS. Restore: reply file ini lalu *.restorebackup* (owner).',
+    }, quoted ? { quoted } : undefined);
+    return bk;
+  }
+  // Jadwal harian 03.00 WIB, anti-dobel sesudah restart: tanggal
+  // terakhir kirim disimpan di data. nowMs bisa diisi buat tes.
+  function backupAutoJatuhTempo(nowMs) {
+    const st = backupAutoStore();
+    if (!st.on || !st.grup) return false;
+    const wib = new Date(new Date(nowMs || Date.now()).toLocaleString('en-US', { timeZone: 'Asia/Jakarta' }));
+    const hari = wib.getFullYear() + '-' + String(wib.getMonth() + 1).padStart(2, '0') + '-' + String(wib.getDate()).padStart(2, '0');
+    return wib.getHours() >= 3 && st.terakhir !== hari;
+  }
+  async function cekBackupAuto(sock, nowMs) {
+    if (!sock || !backupAutoJatuhTempo(nowMs)) return false;
+    const st = backupAutoStore();
+    const wib = new Date(new Date(nowMs || Date.now()).toLocaleString('en-US', { timeZone: 'Asia/Jakarta' }));
+    const hari = wib.getFullYear() + '-' + String(wib.getMonth() + 1).padStart(2, '0') + '-' + String(wib.getDate()).padStart(2, '0');
+    st.terakhir = hari; saveData(data); // tandai dulu biar tidak dobel
+    try {
+      await kirimBackupKe(sock, st.grup, '💾 *Backup setting otomatis* (harian 03.00 WIB)');
+      return true;
+    } catch (e) {
+      console.error('[backupauto] gagal kirim backup:', e.message);
+      return false;
+    }
+  }
+
+  // ---- AUTO BLOCK PM BOT: yang PM nomor bot langsung diblokir
+  // diam-diam, TANPA dibalas apa pun. Owner/whitelist/bot sendiri
+  // tidak pernah keblokir. Admin grup ikut keblokir bila PM
+  // kecuali di-whitelist owner.
+  function autoblockPmStore() {
+    if (!data.__autoblockPm || typeof data.__autoblockPm !== 'object') data.__autoblockPm = {};
+    const st = data.__autoblockPm;
+    st.on = !!st.on; st.grup = st.grup || '';
+    st.whitelist = Array.isArray(st.whitelist) ? st.whitelist : [];
+    st.total = st.total || 0; st.terakhir = st.terakhir || null;
+    return st;
+  }
+  // Belajar pasangan nomor<->LID owner dari pesan grup, biar owner
+  // yang PM pakai alamat LID tetap dikenali dan tidak keblokir.
+  function belajarIdOwner(msg) {
+    try {
+      const p = msg && msg.key && msg.key.participant;
+      const alt = msg && msg.key && msg.key.participantAlt;
+      if (!p || !alt) return;
+      const ids = [jidId(p), jidId(alt)];
+      if (!ids.some((id) => owners.includes(id))) return;
+      data.__ownerIds = Array.isArray(data.__ownerIds) ? data.__ownerIds : [];
+      let berubah = false;
+      for (const id of ids) if (id && !data.__ownerIds.includes(id)) { data.__ownerIds.push(id); berubah = true; }
+      if (berubah) saveData(data);
+    } catch {}
+  }
+  const idOwnerDikenal = (id) => !!id && (owners.includes(id) ||
+    (Array.isArray(data.__ownerIds) && data.__ownerIds.includes(id)));
+  let autoblockNotifTerakhir = 0, autoblockNotifPending = 0;
+  async function tanganiPmMasuk(sock, msg) {
+    try {
+      const st = autoblockPmStore();
+      if (!st.on || !msg || !msg.key || msg.key.fromMe || !msg.message) return false;
+      const jid = msg.key.remoteJid || '';
+      if (!/@(s\.whatsapp\.net|lid)$/.test(jid)) return false; // grup/status tidak terpengaruh
+      const id = jidId(jid);
+      const altId = jidId(msg.key.participantAlt);
+      if (!id) return false;
+      if (idOwnerDikenal(id) || idOwnerDikenal(altId)) return false;
+      const botIds = [jidId(sock.user && sock.user.id), jidId(sock.user && sock.user.lid)];
+      if (botIds.includes(id)) return false;
+      if (st.whitelist.includes(id) || (altId && st.whitelist.includes(altId))) return false;
+      // Langsung blokir, TANPA balasan apa pun ke pengirim.
+      await sock.updateBlockStatus(jid, 'block');
+      st.total++; st.terakhir = { id, at: Date.now() }; saveData(data);
+      console.log('[autoblockpm] PM dari', id, 'langsung diblokir tanpa dibalas (total ' + st.total + ')');
+      // Laporan ringkas ke grup tujuan, digabung: maks 1x/10 menit
+      autoblockNotifPending++;
+      if (st.grup && Date.now() - autoblockNotifTerakhir >= 10 * 60 * 1000) {
+        const n = autoblockNotifPending;
+        autoblockNotifPending = 0; autoblockNotifTerakhir = Date.now();
+        await sock.sendMessage(st.grup, {
+          text: '🚫 *Auto block PM*: ' + n + ' nomor yang PM bot langsung diblokir tanpa dibalas (terakhir +' + id + ', total ' + st.total + '). Buka blokir: *.unblock <nomor>* (owner).',
+        }).catch(() => {});
+      }
+      return true;
+    } catch (e) {
+      console.error('[autoblockpm] gagal blokir PM:', e.message);
+      return false;
+    }
+  }
+  // Panggilan masuk: index.js meneruskan event call ke sini bila
+  // ada. Bukan owner/whitelist = tolak + blokir, tanpa balasan.
+  async function handleCall(sock, calls) {
+    const st = autoblockPmStore();
+    if (!st.on) return false;
+    let ditindak = false;
+    for (const c of calls || []) {
+      try {
+        const from = c && (c.from || c.chatId || '');
+        if (!from || c.status !== 'offer') continue;
+        const id = jidId(from);
+        if (!id || idOwnerDikenal(id) || st.whitelist.includes(id)) continue;
+        if (typeof sock.rejectCall === 'function' && c.id) await sock.rejectCall(c.id, from).catch(() => {});
+        await sock.updateBlockStatus(from, 'block');
+        st.total++; st.terakhir = { id, at: Date.now(), panggilan: true }; saveData(data);
+        console.log('[autoblockpm] panggilan dari', id, 'ditolak + diblokir tanpa dibalas');
+        ditindak = true;
+      } catch {}
+    }
+    return ditindak;
+  }
+
   // Pesan khas bot MD lain: tombol/list/template/interaktif/carousel/
   // produk, iklan externalAdReply, forwardingScore sangat tinggi.
   // Teks biasa tidak pernah kena di sini.
@@ -3976,6 +4343,7 @@ function createAntiSwgc(options = {}) {
       if (!groupJid || !groupJid.endsWith('@g.us')) return false;
       const sender = msg.key.participant || msg.key.participantAlt;
       if (!sender) return false;
+      belajarIdOwner(msg);
       const text = msgText(msg);
       const g = groupData(groupJid);
       const e = g.extra;
@@ -4005,7 +4373,7 @@ function createAntiSwgc(options = {}) {
       }
       if (owners.includes(sid) || owners.includes(jidId(sender))) return false;
 
-      const anyOn = GUARD_FEATURES.some((f) => guardCfg(groupJid, f).on) || e.antiaudiosticker || e.antiranjau || e.antidesah || e.mutes.includes(sid) || (e.banchat || []).includes(sid) || (e.banchat || []).includes(jidId(sender));
+      const anyOn = GUARD_FEATURES.some((f) => guardCfg(groupJid, f).on) || e.antiaudiosticker || e.antiranjau || e.antidesah || e.antiporno || e.mutes.includes(sid) || (e.banchat || []).includes(sid) || (e.banchat || []).includes(jidId(sender));
       // afk: kabari kalau yang di-mention lagi afk
       const mentions = ctxInfo(msg).mentionedJid || [];
       for (const mj of mentions) {
@@ -4230,6 +4598,49 @@ function createAntiSwgc(options = {}) {
           }
         }
       }
+      if (e.antiporno) {
+        const mediaP = nodeMediaPorno(m);
+        if (mediaP) {
+          const hashP = hashMediaNode(mediaP.node);
+          data.__pornoCache = data.__pornoCache || {};
+          let hasilP = hashP ? data.__pornoCache[hashP] : undefined;
+          if (hasilP === undefined) {
+            if (!nsfwSession) { pastikanNsfw().catch(() => {}); hasilP = null; }
+            else {
+              try {
+                const { buf, jenis, node } = await unduhMediaNode(sock, groupJid, m, msg.key.id, sender);
+                hasilP = buf && buf.length <= 25 * 1024 * 1024
+                  ? await cekPornoBuffer(buf, extDariNode(jenis, node), mediaP.jenis, mediaP.detik) : null;
+              } catch { hasilP = null; }
+              if (hasilP && hashP) {
+                data.__pornoCache[hashP] = hasilP;
+                const kunciP = Object.keys(data.__pornoCache);
+                if (kunciP.length > 500) for (const k of kunciP.slice(0, kunciP.length - 500)) delete data.__pornoCache[k];
+                saveData(data);
+              }
+            }
+          }
+          if (hasilP && hasilP.kena) {
+            e.pornoWarn = e.pornoWarn || {};
+            const alasanP = 'AI lokal mendeteksi porno (skor nsfw ' + Math.round(hasilP.nsfw * 100) + '%)';
+            if (e.antipornoMode === 'kick') {
+              const hasil = await punish(sock, groupJid, msg, sender,
+                mediaP.jenis + ' porno dilarang di grup ini (' + alasanP + '). Mode langsung kick.', true);
+              delete e.pornoWarn[sid]; saveData(data);
+              return hasil;
+            }
+            const warnP = catatWarning(e.pornoWarn, sid);
+            saveData(data);
+            const hasil = await punish(sock, groupJid, msg, sender,
+              warnP > 3
+                ? mediaP.jenis + ' porno dilarang di grup ini (' + alasanP + '). Sudah lewat warning 3x, langsung kick.'
+                : '⚠️ Warning ' + warnP + '/3 — ' + mediaP.jenis + ' porno dilarang di grup ini (' + alasanP + '). Lewat 3x langsung kick.',
+              warnP > 3);
+            if (warnP > 3) { delete e.pornoWarn[sid]; saveData(data); }
+            return hasil;
+          }
+        }
+      }
       for (const [name, test, reason] of checks) {
         const c = guardCfg(groupJid, name);
         if (c.on && test()) return punish(sock, groupJid, msg, sender, reason, c.kick);
@@ -4447,6 +4858,9 @@ function createAntiSwgc(options = {}) {
     }
   }, 30000).unref?.();
 
+  // backup setting otomatis harian 03.00 WIB ke grup tujuan
+  setInterval(() => { if (lastSock) cekBackupAuto(lastSock).catch(() => {}); }, 60000).unref?.();
+
   // Perintah guard + admin grup. Return true kalau perintah ini jalan.
   async function handleGuardCommand(sock, msg, text) {
     lastSock = sock;
@@ -4486,7 +4900,7 @@ function createAntiSwgc(options = {}) {
       await reply('Perintah *.' + cmd + '* tidak ditemukan. Mungkin maksudmu:\n' + dekat.join('\n'));
       return true;
     }
-    if (!inGroup && !['menu', 'help', 'ping', 'menulist', 'fitur', 'suitpvp', ...TOKO_CMDS].includes(cmd)) { await reply('Perintah ini khusus di dalam grup.'); return true; }
+    if (!inGroup && !['menu', 'help', 'ping', 'menulist', 'fitur', 'suitpvp', 'autoblockpm', 'unblock', 'backupauto', 'restorebackup', 'backup', ...TOKO_CMDS].includes(cmd)) { await reply('Perintah ini khusus di dalam grup.'); return true; }
 
     if (['addowner', 'delowner', 'listowner'].includes(cmd)) {
       if (!isOwner) { await reply('Perintah ini khusus owner bot.'); return true; }
@@ -4553,7 +4967,7 @@ function createAntiSwgc(options = {}) {
       if (cat) {
         const baris = cat.features.length
           ? cat.features.map((f) => {
-              const on = f === 'antiswgc' ? isEnabled(groupJid) : (f === 'antibug' || f === 'antivirtex') ? bugSetting(groupJid).aktif : ['antidesah','antiaudiosticker','antiranjau'].includes(f) ? !!groupData(groupJid).extra[f] : guardCfg(groupJid, f).on;
+              const on = f === 'antiswgc' ? isEnabled(groupJid) : (f === 'antibug' || f === 'antivirtex') ? bugSetting(groupJid).aktif : ['antidesah','antiporno','antiaudiosticker','antiranjau'].includes(f) ? !!groupData(groupJid).extra[f] : f === 'autoblockpm' ? autoblockPmStore().on : f === 'backupauto' ? backupAutoStore().on : guardCfg(groupJid, f).on;
               return (on ? '●' : '○') + ' *.' + f + '* — ' + (on ? 'aktif' : 'nonaktif');
             }).join('\n')
           : (cat.id === 'admin'
@@ -4586,7 +5000,7 @@ function createAntiSwgc(options = {}) {
         isi = 'Pilih fitur yang mau diatur. Belum ada yang aktif otomatis, admin yang mengaktifkan manual.';
         sections = [{ title: cat.title, rows: [
           ...cat.features.map((f) => {
-            const on = f === 'antiswgc' ? isEnabled(groupJid) : (f === 'antibug' || f === 'antivirtex') ? bugSetting(groupJid).aktif : ['antidesah','antiaudiosticker','antiranjau'].includes(f) ? !!groupData(groupJid).extra[f] : guardCfg(groupJid, f).on;
+            const on = f === 'antiswgc' ? isEnabled(groupJid) : (f === 'antibug' || f === 'antivirtex') ? bugSetting(groupJid).aktif : ['antidesah','antiporno','antiaudiosticker','antiranjau'].includes(f) ? !!groupData(groupJid).extra[f] : f === 'autoblockpm' ? autoblockPmStore().on : f === 'backupauto' ? backupAutoStore().on : guardCfg(groupJid, f).on;
             return row((on ? '✅ ' : '❌ ') + f, on ? 'Aktif di grup ini' : 'Nonaktif, ketuk untuk mengatur', '.fitur ' + f);
           }),
           row('⬅️ Kembali ke Menu', 'Folder kategori', '.menu'),
@@ -4700,6 +5114,9 @@ function createAntiSwgc(options = {}) {
       const bugG = bugSetting(groupJid);
       lines.unshift(`${bugG.aktif ? '✅' : '❌'} .antivirtex${bugG.aktif ? (bugG.mode === 'kick' ? ' (langsung kick)' : ' (warning 3x)') : ''}`);
       lines.unshift(`${e.antidesah ? '✅' : '❌'} .antidesah${e.antidesah ? (e.antidesahMode === 'kick' ? ' (langsung kick)' : ' (warning 3x)') : ''}`);
+      lines.unshift(`${e.antiporno ? '✅' : '❌'} .antiporno${e.antiporno ? (e.antipornoMode === 'kick' ? ' (langsung kick)' : ' (warning 3x)') : ''}`);
+      lines.push(`${autoblockPmStore().on ? '✅' : '❌'} .autoblockpm (PM bot langsung diblokir tanpa dibalas, owner)`);
+      lines.push(`${backupAutoStore().on ? '✅' : '❌'} .backupauto (backup setting harian 03.00 WIB, owner)`);
       lines.push(`${e.antiaudiosticker ? '✅' : '❌'} .antiaudiosticker`);
       lines.push(`${e.antiranjau ? '✅' : '❌'} .antiranjau`);
       lines.push('📦 .antibangrup — paket guard sekaligus');
@@ -4711,7 +5128,7 @@ function createAntiSwgc(options = {}) {
         'Matikan  : *.antilink off*\n' +
         'Mode kick: *.antilink kick*\n' +
         'Hapus saja: *.antilink hapus*\n' +
-        'Antidesah/antivirtex/antibot 2 mode filter: *.antidesah kick* langsung kick, *.antidesah warning* warning 3x dulu'
+        'Antidesah/antiporno/antivirtex/antibot 2 mode filter: *.antidesah kick* langsung kick, *.antidesah warning* warning 3x dulu'
       );
       return true;
     }
@@ -4766,14 +5183,125 @@ function createAntiSwgc(options = {}) {
       await reply('*Status Bot*\n● aktif\nUptime: ' + Math.floor(up/3600) + 'j ' + Math.floor((up%3600)/60) + 'm ' + (up%60) + 'd\nRAM: ' + ram + ' MB\nGrup tercatat: ' + grup);
       return true;
     }
+    if (cmd === 'autoblockpm' || cmd === 'unblock') {
+      if (!isOwner) { await reply('Perintah ini khusus owner bot.'); return true; }
+      const stB = autoblockPmStore();
+      const teksStatusBlock = () =>
+        (stB.on ? '🚫 *Auto block PM aktif.*\nSiapa pun yang chat pribadi (PM) ke nomor bot *langsung diblokir tanpa dibalas apa pun*. Panggilan masuk dari bukan owner juga ditolak + diblokir bila event call diteruskan index bot.'
+          : '❌ *Auto block PM nonaktif.*\nAktifkan dengan *.autoblockpm on* — sesudah itu yang PM bot langsung diblokir tanpa dibalas.') +
+        '\nOwner, bot sendiri, dan whitelist tidak pernah keblokir. *Admin grup ikut keblokir bila PM* kecuali di-whitelist.' +
+        '\nTotal terblokir: *' + stB.total + '*' + (stB.terakhir ? ' (terakhir +' + stB.terakhir.id + ')' : '') +
+        '\nWhitelist: ' + (stB.whitelist.length ? stB.whitelist.map((n) => '+' + n).join(', ') : '(kosong)') +
+        '\n\nCara pakai:' +
+        '\n*.autoblockpm on/off* — nyalakan/matikan (laporan ke grup ini)' +
+        '\n*.autoblockpm whitelist <nomor>* — bebaskan nomor (atau reply pesan orangnya di grup)' +
+        '\n*.autoblockpm unwhitelist <nomor>* — cabut dari whitelist' +
+        '\n*.autoblockpm list* — daftar whitelist' +
+        '\n*.unblock <nomor>* — buka blokir nomor';
+      if (cmd === 'unblock') {
+        const ciU = ctxInfo(msg);
+        const targetU = (ciU.mentionedJid || [])[0] || ciU.participant || '';
+        let nomorU = targetU ? await nomorAsli(sock, groupJid, targetU) : arg.replace(/\D/g, '');
+        if (nomorU.startsWith('0')) nomorU = '62' + nomorU.slice(1);
+        if (!nomorU || nomorU.length < 9) { await reply('Format: *.unblock 628xxxxxxxxxx*'); return true; }
+        try {
+          await sock.updateBlockStatus(nomorU + '@s.whatsapp.net', 'unblock');
+          await reply('✅ Blokir +' + nomorU + ' dibuka. Catatan: kalau dia PM lagi dan autoblock masih nyala, dia keblokir lagi — whitelist dulu kalau mau bebas: *.autoblockpm whitelist ' + nomorU + '*');
+        } catch (err) { await reply('❌ Gagal buka blokir: ' + String(err && err.message || err).slice(0, 150)); }
+        return true;
+      }
+      const subB = arg.toLowerCase().trim();
+      if (subB === 'on') {
+        stB.on = true;
+        if (inGroup) stB.grup = groupJid;
+        saveData(data); await reply(teksStatusBlock());
+      } else if (subB === 'off') {
+        stB.on = false; saveData(data); await reply(teksStatusBlock());
+      } else if (subB === 'list') {
+        await reply('📋 Whitelist auto block PM: ' + (stB.whitelist.length ? stB.whitelist.map((n) => '+' + n).join(', ') : '(kosong)') + '\nTotal terblokir: ' + stB.total);
+      } else if (subB.startsWith('whitelist') || subB.startsWith('unwhitelist')) {
+        const cabut = subB.startsWith('unwhitelist');
+        const ciW = ctxInfo(msg);
+        const targetW = (ciW.mentionedJid || [])[0] || ciW.participant || '';
+        let nomorW = targetW ? await nomorAsli(sock, groupJid, targetW) : subB.replace(/^(un)?whitelist\s*/, '').replace(/\D/g, '');
+        if (nomorW.startsWith('0')) nomorW = '62' + nomorW.slice(1);
+        const idMentah = targetW ? jidId(targetW) : '';
+        if (!nomorW || nomorW.length < 9) { await reply('Format: *.autoblockpm whitelist 628xxxxxxxxxx* atau reply pesan orangnya di grup.'); return true; }
+        if (cabut) {
+          stB.whitelist = stB.whitelist.filter((n) => n !== nomorW && n !== idMentah);
+          saveData(data);
+          await reply('✅ +' + nomorW + ' dicabut dari whitelist. Kalau dia PM bot, langsung keblokir tanpa dibalas.');
+        } else {
+          if (!stB.whitelist.includes(nomorW)) stB.whitelist.push(nomorW);
+          if (idMentah && idMentah !== nomorW && !stB.whitelist.includes(idMentah)) stB.whitelist.push(idMentah);
+          saveData(data);
+          await reply('✅ +' + nomorW + ' masuk whitelist, PM ke bot tidak akan diblokir.');
+        }
+      } else {
+        await reply(teksStatusBlock());
+      }
+      return true;
+    }
+    if (cmd === 'backupauto' || cmd === 'restorebackup') {
+      if (!isOwner) { await reply('Perintah ini khusus owner bot.'); return true; }
+      const stA = backupAutoStore();
+      if (cmd === 'backupauto') {
+        const subA = arg.toLowerCase().trim();
+        if (subA === 'on') {
+          if (!inGroup) { await reply('Nyalakan *.backupauto on* di dalam grup tujuan backup ya, biar file backupnya terkirim ke grup itu (tidak pernah ke chat pribadi).'); return true; }
+          stA.on = true; stA.grup = groupJid; saveData(data);
+        } else if (subA === 'off') { stA.on = false; saveData(data); }
+        else if (subA === 'sekarang' || subA === 'now' || subA === 'tes') {
+          if (!inGroup && !stA.grup) { await reply('Jalankan di grup tujuan backup, atau nyalakan dulu *.backupauto on* di grup itu.'); return true; }
+          try {
+            await kirimBackupKe(sock, inGroup ? groupJid : stA.grup, '💾 *Backup setting* (diminta owner)', inGroup ? msg : null);
+          } catch (err) { await reply('❌ Backup gagal terkirim: ' + String(err && err.message || err).slice(0, 150)); }
+          return true;
+        }
+        await reply((stA.on ? '💾 *Backup otomatis aktif.*\nFile backup setting dikirim ke grup ini tiap hari jam *03.00 WIB*, anti-dobel sesudah restart.'
+          : '❌ *Backup otomatis nonaktif.*\nAktifkan dengan *.backupauto on* di grup tujuan backup.') +
+          '\nIsi backup: setting grup/guard/toko, antrian order, warning, daftar hitam. *Tanpa* session WhatsApp, config, password/API key, dan gambar QRIS.' +
+          (stA.terakhir ? '\nTerakhir terkirim: ' + stA.terakhir : '') +
+          '\n\nCara pakai:\n*.backupauto on/off* — nyalakan/matikan\n*.backupauto sekarang* — kirim backup sekarang juga\n*.backup* — backup manual sekali\nRestore: reply file backup lalu *.restorebackup*');
+        return true;
+      }
+      // restorebackup: reply file backup -> ringkasan -> konfirmasi
+      const subR = arg.toLowerCase().trim();
+      if (subR === 'ya' || subR === 'yes' || subR === 'konfirmasi') {
+        const pending = restorePending.get(groupJid);
+        if (!pending || Date.now() - pending.at > 5 * 60 * 1000) {
+          await reply('Tidak ada restore yang menunggu konfirmasi. Reply file backupnya dulu lalu *.restorebackup*');
+          return true;
+        }
+        restorePending.delete(groupJid);
+        try {
+          await kirimBackupKe(sock, groupJid, '💾 *Backup setting sekarang* (sebelum restore, buat jaga-jaga)');
+        } catch {}
+        terapkanBackup(pending.bk);
+        await reply('✅ *Restore beres.* Setting dari file backup sudah dipakai (' + ringkasanBackup(pending.bk) + '). Backup setting sebelum restore sudah dikirim di atas buat jaga-jaga.');
+        return true;
+      }
+      const ciR = ctxInfo(msg);
+      const docR = ciR.quotedMessage && (ciR.quotedMessage.documentMessage ||
+        (ciR.quotedMessage.documentWithCaptionMessage && ciR.quotedMessage.documentWithCaptionMessage.message.documentMessage));
+      if (!docR) { await reply('Reply file backup (.json) dengan *.restorebackup*'); return true; }
+      try {
+        const { buf } = await unduhMediaNode(sock, groupJid, ciR.quotedMessage, ciR.stanzaId, ciR.participant);
+        if (!buf || buf.length > 10 * 1024 * 1024) throw new Error('file backup terlalu besar/kosong');
+        const bk = parseBackup(buf);
+        if (!bk) { await reply('❌ File itu bukan backup bot yang valid (format/versi tidak dikenal). Restore dibatalkan, setting tidak berubah.'); return true; }
+        restorePending.set(groupJid, { bk, at: Date.now() });
+        await reply('📦 *File backup valid* (' + ringkasanBackup(bk) + (bk.lama ? ', format lama dibersihkan dulu' : '') + ').\n' +
+          'Restore akan menimpa setting grup/guard/toko/antrian/warning/daftar hitam yang sekarang. Session/config/password tidak ikut berubah.\n\n' +
+          'Yakin? Ketik *.restorebackup ya* (berlaku 5 menit). Sebelum menimpa, bot kirim backup setting sekarang dulu buat jaga-jaga.');
+      } catch (err) {
+        await reply('❌ File backup gagal dibaca: ' + String(err && err.message || err).slice(0, 150) + '\nSetting tidak berubah.');
+      }
+      return true;
+    }
     if (cmd === 'backup') {
       if (!isOwner) { await reply('Perintah ini khusus owner bot.'); return true; }
-      await sock.sendMessage(groupJid, {
-        document: Buffer.from(JSON.stringify(data, null, 2)),
-        fileName: 'backup-bot-antiswgc.json',
-        mimetype: 'application/json',
-        caption: 'Backup pengaturan Bot AntiSWGC',
-      }, { quoted: msg });
+      await kirimBackupKe(sock, groupJid, '💾 *Backup setting Bot AntiSWGC* (manual)', msg);
       return true;
     }
     if (cmd === 'sewa' || cmd === 'premium') {
@@ -5064,6 +5592,31 @@ function createAntiSwgc(options = {}) {
         setBug(groupJid, simpanBug);
         saveData(data);
       } catch (e) { hasil.push('❌ antidesah/antivirtex/antibot GAGAL: ' + String(e?.message || e)); }
+      // antiporno + backupauto + autoblockpm: dicek beneran
+      try {
+        const ambangOk = skorPorno([0.97]).kena && !skorPorno([0.5]).kena && !skorPorno([0.85]).kena &&
+          skorPorno([0.86, 0.88]).kena && !skorPorno([0.1, 0.2, 0.3]).kena;
+        hasil.push((ambangOk ? '✅' : '❌') + ' antiporno ambang AI lokal: skor porno tinggi kena, sexy/anime/aman lolos; AI lokal Marqo ' +
+          (nsfwStatus().siap ? 'siap' : nsfwStatus().terunduh ? 'model terunduh' : 'model belum terunduh, unduh otomatis saat antiporno on') + ' (dicek beneran)');
+        const bkTes = buatBackup();
+        const bkTeks = JSON.stringify(bkTes);
+        const backupBersih = bkTes.format === 'backup-bot-antiswgc' && !/bayarGambarData|"password|"api[_-]?key/i.test(bkTeks) &&
+          !!parseBackup(Buffer.from(bkTeks)) && !parseBackup(Buffer.from('{"bukan":"backup"}'));
+        hasil.push((backupBersih ? '✅' : '❌') + ' backup setting format bersih tanpa session/config/password/gambar QRIS, validasi restore jalan (dicek beneran)');
+        const stBlockTes = autoblockPmStore();
+        const simpanBlock = { on: stBlockTes.on, total: stBlockTes.total };
+        let blockTes = 0, balasTes = 0;
+        const fakeBlock = { user: { id: '6289999999999@s.whatsapp.net' },
+          updateBlockStatus: async () => { blockTes++; },
+          sendMessage: async () => { balasTes++; return {}; } };
+        stBlockTes.on = true;
+        const pmKena = await tanganiPmMasuk(fakeBlock, { key: { remoteJid: '6280000000999@s.whatsapp.net', id: 'pmtes1' }, message: { conversation: 'halo bot' } });
+        const pmOwner = await tanganiPmMasuk(fakeBlock, { key: { remoteJid: (owners[0] || '6281111111111') + '@s.whatsapp.net', id: 'pmtes2' }, message: { conversation: 'halo' } });
+        stBlockTes.on = simpanBlock.on; stBlockTes.total = simpanBlock.total; saveData(data);
+        hasil.push(((pmKena && blockTes === 1 && balasTes === 0 && !pmOwner) ? '✅' : '❌') +
+          ' autoblockpm PM member langsung diblokir TANPA dibalas, owner lolos (dicek beneran)');
+        hasil.push('📋 antiporno/backupauto/autoblockpm di WA asli terdaftar, bukti sesudah .update + tes member biasa; antiporno AI lokal anti limit, backup harian 03.00 WIB ke grup, PM bot langsung block tanpa dibalas');
+      } catch (e) { hasil.push('❌ antiporno/backupauto/autoblockpm GAGAL: ' + String(e?.message || e)); }
       hasil.push('Catatan: admin dan owner bebas guard, tes pakai nomor member biasa.');
       await reply('*Hasil Cek Otomatis*\n' + hasil.join('\n'));
       return true;
@@ -5128,7 +5681,7 @@ function createAntiSwgc(options = {}) {
         : '○ Anti ban grup dimatikan.');
       return true;
     }
-    if (['temagc', 'antidesah', 'antiranjau', 'autoclear', 'antiaudiosticker'].includes(cmd)) {
+    if (['temagc', 'antidesah', 'antiporno', 'antiranjau', 'autoclear', 'antiaudiosticker'].includes(cmd)) {
       const e2 = groupData(groupJid).extra;
       if (cmd === 'temagc') {
         if (!(await needAdmin())) return true;
@@ -5406,6 +5959,41 @@ function createAntiSwgc(options = {}) {
           await reply('ℹ️ Stiker gambar ini bersih dari daftar hitam/nama pack. Kalau isinya desah, reply lalu *.antidesah tandai* — sepack langsung ikut diblokir.');
         }
         else { await reply(teksStatusDesah()); }
+      }
+      else if (cmd === 'antiporno') {
+        if (!(await needAdmin())) return true;
+        const sub = arg.toLowerCase().trim();
+        const teksStatusPorno = () => {
+          const modeP = e2.antipornoMode === 'kick' ? 'kick' : 'warning';
+          return (e2.antiporno ? '🔞 *Antiporno aktif* di grup ini.\nMode filter: *' + (modeP === 'kick' ? 'langsung kick' : 'warning 3x') + '*\n' +
+            'Gambar, stiker, dan video porno dari member biasa dihapus. Isinya dicek *AI lokal di panel ini* (tanpa API key, tanpa limit harian, gambar tidak dikirim ke mana pun) dengan ambang tinggi: gambar sexy/anime biasa/produk/orang berpakaian normal lolos, yang porno jelas baru kena. ' +
+            (modeP === 'kick' ? 'Ketahuan sekali, pengirim langsung dikick.' : 'Mode warning: pesan TETAP DIHAPUS tiap pelanggaran + warning 1/3, 2/3, 3/3, lewat 3x langsung kick (bukan cuma warning doang, pesannya tidak dibiarkan).')
+            : '❌ *Antiporno nonaktif* di grup ini.\nAktifkan dengan *.antiporno on* (mode warning 3x)') +
+          '\nAI lokal: *' + (nsfwStatus().siap ? 'siap (model Marqo NSFW jalan di panel, anti limit)' : nsfwStatus().terunduh ? 'model terunduh, dimuat saat cek pertama' : 'model belum terunduh (~22MB sekali, unduh otomatis saat antiporno dinyalakan)') + '*' +
+          (nsfwState.cekTerakhir ? ' — cek terakhir ' + nsfwState.msTerakhir + 'ms' + (nsfwState.skorTerakhir ? ', skor nsfw ' + Math.round(nsfwState.skorTerakhir.nsfw * 100) + '%' : '') : '') +
+          (nsfwState.error && !nsfwStatus().siap ? '\n⚠️ AI lokal error: ' + nsfwState.error.slice(0, 120) + ' (media lolos dulu, tidak ada yang dikick karena error ini)' : '') +
+          '\n\nCara pakai:' +
+          '\n*.antiporno on* — nyalakan (warning 3x)' +
+          '\n*.antiporno kick* — mode langsung kick' +
+          '\n*.antiporno warning* — mode warning 3x dulu' +
+          '\n*.antiporno off* — matikan' +
+          '\n*.antiporno model* — unduh/cek model AI lokal sekarang (owner)';
+        };
+        if (sub === 'on') { e2.antiporno = true; e2.antipornoMode = 'warning'; saveData(data); pastikanNsfw().catch(() => {}); await reply(teksStatusPorno()); }
+        else if (sub === 'off') { e2.antiporno = false; saveData(data); await reply(teksStatusPorno()); }
+        else if (sub === 'kick') { e2.antiporno = true; e2.antipornoMode = 'kick'; saveData(data); pastikanNsfw().catch(() => {}); await reply(teksStatusPorno()); }
+        else if (sub === 'warning' || sub === 'hapus') { e2.antiporno = true; e2.antipornoMode = 'warning'; saveData(data); pastikanNsfw().catch(() => {}); await reply(teksStatusPorno()); }
+        else if (sub === 'model') {
+          if (!isOwner) { await reply('Perintah *.antiporno model* khusus owner bot.'); return true; }
+          await reply('🤖 Menyiapkan AI lokal antiporno di panel ini... unduhan sekali ~22MB bila belum ada, sesudah itu offline tanpa limit.');
+          try {
+            await pastikanNsfw();
+            await reply('✅ *AI lokal siap.* Model Marqo NSFW jalan di panel ini, cek porno tanpa API key dan tanpa limit harian. Gambar member tidak dikirim ke mana pun.');
+          } catch (e) {
+            await reply('❌ AI lokal gagal siap: ' + String(e && e.message || e).slice(0, 200) + '\nMedia lolos dulu selama model belum siap, tidak ada yang dikick karena error ini. Coba lagi *.antiporno model* nanti.');
+          }
+        }
+        else { await reply(teksStatusPorno()); }
       }
       else {
         if (!(await needAdmin())) return true;
@@ -6069,7 +6657,7 @@ function createAntiSwgc(options = {}) {
     return false;
   }
 
-  return { _desah: { packStikerDariWebp, nodeMediaDesah, fingerprintPcm, kemiripanSuara, audioDariAudioSticker, skorDesahYamnet, yamnetStatus, pastikanYamnet, cekDesahYamnetPcm, cekDesahAi }, handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
+  return { _porno: { skorPorno, nsfwStatus, pastikanNsfw, cekPornoBuffer, nodeMediaPorno }, _backup: { buatBackup, parseBackup, terapkanBackup, ringkasanBackup, backupAutoStore, backupAutoJatuhTempo, cekBackupAuto, kirimBackupKe }, _autoblock: { autoblockPmStore, tanganiPmMasuk, handleCall }, handleCall, _desah: { packStikerDariWebp, nodeMediaDesah, fingerprintPcm, kemiripanSuara, audioDariAudioSticker, skorDesahYamnet, yamnetStatus, pastikanYamnet, cekDesahYamnetPcm, cekDesahAi }, handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
     teksOrder: tokoTeksOrder, parseOrder: tokoParseOrder, caraOrder: tokoCaraOrder,
     teksCekOrder: tokoTeksCekOrder, orderMilik: tokoOrderMilik, teksRekap: tokoTeksRekap,
     teksBayar: tokoTeksBayar, linkTestimoni: tokoLinkTestimoni, teksTestimoni: tokoTeksTestimoni,
