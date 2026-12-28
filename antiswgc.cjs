@@ -3978,7 +3978,7 @@ function createAntiSwgc(options = {}) {
   const YAMNET_FILES = [
     { nama: 'yamnet.onnx', sha256: 'd3835ffbbd4a1bb3e777f0ca217b5007907f5171dd5d17c4236b95b2af8f908e',
       url: 'https://huggingface.co/audiomagic/yamnet-onnx/resolve/f25b741c2f0bdc6d7e6db24b5fddda23347dbafd/yamnet.onnx' },
-    { nama: 'ort.wasm.min.js', sha256: 'e66568724f8848e57cc2a56e4bea3a5b86ce3ff81b2da11eac8ed7ab02b27bd4',
+    { nama: 'ort.wasm.min.cjs', sha256: 'e66568724f8848e57cc2a56e4bea3a5b86ce3ff81b2da11eac8ed7ab02b27bd4',
       url: 'https://unpkg.com/onnxruntime-web@1.20.1/dist/ort.wasm.min.js' },
     { nama: 'ort-wasm-simd-threaded.wasm', sha256: '207d02be4591c156b0a98f024f3d58005b5b04c92274d759fb390338c63559ea',
       url: 'https://unpkg.com/onnxruntime-web@1.20.1/dist/ort-wasm-simd-threaded.wasm' },
@@ -3994,6 +3994,38 @@ function createAntiSwgc(options = {}) {
   const yamnetState = { status: 'belum', error: '', cekTerakhir: 0, msTerakhir: 0, skorTerakhir: null };
   let yamnetSession = null, yamnetOrt = null, yamnetJanji = null, ortJanji = null;
   // Runtime ONNX WASM dipakai bersama YAMNet + antiporno.
+  // Error AI buat ditampilkan di WA: singkat saja, detailnya di log.
+  function errorAiSingkat(e) {
+    const m = String(e && e.message || e || '');
+    if (/wasm|runtime|InferenceSession|env/i.test(m)) return 'runtime AI gagal dimuat, coba .update lalu restart panel';
+    if (/unduh|HTTP|fetch|network|ENOTFOUND|ETIMEDOUT/i.test(m)) return 'unduh model gagal, coba lagi nanti';
+    if (/sha256/i.test(m)) return 'file model rusak, unduh ulang otomatis nanti';
+    if (/ffmpeg/i.test(m)) return 'ffmpeg panel bermasalah';
+    return m.slice(0, 60) || 'model belum siap';
+  }
+  function muatOrt(dir) {
+    // PENTING: runtime disimpan .cjs, bukan .js. Panel bot pakai
+    // package.json "type":"module", file .js dimuat sebagai ESM
+    // sehingga module.exports bundle tidak jalan dan require
+    // mengembalikan {} (env undefined -> error reading 'wasm').
+    // .cjs selalu CommonJS di panel mana pun.
+    const tujuan = path.join(dir, 'ort.wasm.min.cjs');
+    const lama = path.join(dir, 'ort.wasm.min.js');
+    if (sha256File(tujuan) !== YAMNET_FILES[1].sha256 && sha256File(lama) === YAMNET_FILES[1].sha256) {
+      fs.copyFileSync(lama, tujuan);
+    }
+    try { delete require.cache[require.resolve(tujuan)]; } catch {}
+    const mod = require(tujuan);
+    const ort = mod && mod.env ? mod : mod && mod.default;
+    if (!ort || !ort.env || !ort.InferenceSession || !ort.Tensor) {
+      throw new Error('runtime AI gagal dimuat (env kosong)');
+    }
+    ort.env.wasm = ort.env.wasm || {};
+    ort.env.wasm.wasmPaths = dir.replace(/\\/g, '/') + '/';
+    ort.env.wasm.numThreads = 1;
+    ort.env.wasm.proxy = false;
+    return ort;
+  }
   async function pastikanOrt() {
     if (yamnetOrt) return yamnetOrt;
     if (ortJanji) return ortJanji;
@@ -4001,11 +4033,10 @@ function createAntiSwgc(options = {}) {
       const dir = yamnetDir();
       fs.mkdirSync(dir, { recursive: true });
       for (const f of YAMNET_FILES.slice(1)) await unduhYamnetFile(dir, f);
-      yamnetOrt = require(path.join(dir, 'ort.wasm.min.js'));
-      yamnetOrt.env.wasm.wasmPaths = dir.replace(/\\/g, '/') + '/';
-      yamnetOrt.env.wasm.numThreads = 1;
+      yamnetOrt = muatOrt(dir);
+      log('[antidesah] runtime AI lokal siap dimuat');
       return yamnetOrt;
-    })().catch((e) => { ortJanji = null; throw e; });
+    })().catch((e) => { ortJanji = null; yamnetOrt = null; throw e; });
     return ortJanji;
   }
   let yamnetAntrian = Promise.resolve(), yamnetAntri = 0;
@@ -4019,6 +4050,10 @@ function createAntiSwgc(options = {}) {
   async function unduhYamnetFile(dir, f) {
     const tujuan = path.join(dir, f.nama);
     if (sha256File(tujuan) === f.sha256) return;
+    if (f.nama.endsWith('.cjs')) {
+      const lama = tujuan.replace(/\.cjs$/, '.js');
+      if (sha256File(lama) === f.sha256) { fs.copyFileSync(lama, tujuan); return; }
+    }
     log('AI lokal antidesah: mengunduh model', f.nama, 'sekali saja, sesudah itu offline.');
     const res = await fetch(f.url);
     if (!res.ok) throw new Error('unduh ' + f.nama + ' gagal HTTP ' + res.status);
@@ -4054,7 +4089,7 @@ function createAntiSwgc(options = {}) {
   }
   function yamnetStatus() {
     const dir = yamnetDir();
-    const ada = YAMNET_FILES.every((f) => sha256File(path.join(dir, f.nama)) === f.sha256);
+    const ada = YAMNET_FILES.every((f) => sha256File(path.join(dir, f.nama)) === f.sha256 || sha256File(path.join(dir, f.nama.replace(/\.cjs$/, '.js'))) === f.sha256);
     return { ...yamnetState, terunduh: ada, siap: !!yamnetSession };
   }
   // Gabung skor per jendela jadi keputusan. Konservatif: desah harus
@@ -6649,7 +6684,7 @@ function createAntiSwgc(options = {}) {
             'Suara desah dihapus. ' + (e2.antidesahMode === 'kick' ? 'Langsung kick.' : 'Warning 3x, lewat itu kick.'),
             'Model: ' + (st.siap ? 'siap ✓' : st.terunduh ? 'terunduh, belum dimuat' : 'belum terunduh'),
           ];
-          if (yamnetState.error && !st.siap) baris.push('Error terakhir: ' + yamnetState.error.slice(0, 120));
+          if (yamnetState.error && !st.siap) baris.push('Error: ' + errorAiSingkat(yamnetState.error));
           if (yamnetState.skorTerakhir) baris.push('Cek terakhir: desah ' + Math.round(yamnetState.skorTerakhir.desah * 100) + '%');
           baris.push(e2.antidesah ? 'Matikan: *.antidesah off*' : 'Nyalakan: *.antidesah on*');
           baris.push('Tes pakai nomor member biasa, admin/owner bebas.');
@@ -6682,7 +6717,7 @@ function createAntiSwgc(options = {}) {
             await pastikanYamnet();
             await reply('✅ *AI lokal siap.* Model YAMNet jalan di panel ini, cek desah tanpa API key dan tanpa limit harian. Audio member tidak dikirim ke mana pun.');
           } catch (e) {
-            await reply('❌ AI lokal gagal siap: ' + String(e && e.message || e).slice(0, 200) + '\nAntidesah lapisan cepat (tandai/pack/nama pack/fingerprint) tetap jalan, tidak ada yang dikick karena error ini. Coba lagi *.antidesah model* nanti.');
+            await reply('Model gagal siap: ' + errorAiSingkat(e) + '.\nCoba lagi: *.antidesah model*');
           }
         }
         else if (sub === 'list') {
@@ -6769,7 +6804,7 @@ function createAntiSwgc(options = {}) {
             ['Dicek','AI lokal di panel ini dengan ambang tinggi; gambar sexy/anime biasa/produk/orang berpakaian normal lolos'],
             ['Aman','tanpa API key, tanpa limit harian, gambar member tidak dikirim ke mana pun'],
             ['AI lokal',ai+(nsfwState.cekTerakhir?' — cek terakhir '+nsfwState.msTerakhir+'ms'+(nsfwState.skorTerakhir?', skor nsfw '+Math.round(nsfwState.skorTerakhir.nsfw*100)+'%':''):'')],
-            ...(nsfwState.error&&!nsfwStatus().siap?[['Kendala','AI lokal error: '+nsfwState.error.slice(0,120)+' (media lolos dulu, tidak ada yang dikick karena error ini)']]:[]),
+            ...(nsfwState.error&&!nsfwStatus().siap?[['Kendala', errorAiSingkat(nsfwState.error)]]:[]),
             ['Bebas','admin grup + owner'],
           ], isi:'Cara pakai:\n*.antiporno on* — nyalakan (warning 3x)\n*.antiporno kick* — mode langsung kick\n*.antiporno warning* — mode warning 3x dulu\n*.antiporno off* — matikan\n*.antiporno model* — unduh/cek model sekarang (owner)', langkah:e2.antiporno?'tes pakai nomor member biasa; admin/owner memang bebas.':'nyalakan mode aman dulu: *.antiporno on*.', syarat:'bot harus admin grup' });
         };
@@ -6784,7 +6819,7 @@ function createAntiSwgc(options = {}) {
             await pastikanNsfw();
             await reply('✅ *AI lokal siap.* Model Marqo NSFW jalan di panel ini, cek porno tanpa API key dan tanpa limit harian. Gambar member tidak dikirim ke mana pun.');
           } catch (e) {
-            await reply('❌ AI lokal gagal siap: ' + String(e && e.message || e).slice(0, 200) + '\nMedia lolos dulu selama model belum siap, tidak ada yang dikick karena error ini. Coba lagi *.antiporno model* nanti.');
+            await reply('Model gagal siap: ' + errorAiSingkat(e) + '.\nCoba lagi: *.antiporno model*');
           }
         }
         else { await reply(teksStatusPorno()); }
@@ -7451,7 +7486,7 @@ function createAntiSwgc(options = {}) {
     return false;
   }
 
-  return { _porno: { skorPorno, nsfwStatus, pastikanNsfw, cekPornoBuffer, nodeMediaPorno }, _backup: { buatBackup, parseBackup, terapkanBackup, ringkasanBackup, backupAutoStore, backupAutoJatuhTempo, cekBackupAuto, kirimBackupKe }, _autoblock: { autoblockPmStore, tanganiPmMasuk, handleCall }, handleCall, _desah: { packStikerDariWebp, nodeMediaDesah, fingerprintPcm, kemiripanSuara, audioDariAudioSticker, skorDesahYamnet, yamnetStatus, pastikanYamnet, cekDesahYamnetPcm, cekDesahAi }, handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksList: tokoTeksList, kategoriUrut: tokoKategoriUrut, sectionsKategori: tokoSectionsKategori, sectionsProduk: tokoSectionsProduk, sectionsCampur: tokoSectionsCampur, grupVarian: tokoGrupVarian, sectionsGrup: tokoSectionsGrup, sectionsVarian: tokoSectionsVarian, teksDetail: tokoTeksDetail, teksOrder: tokoTeksOrder, varian: tokoVarian, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
+  return { _porno: { skorPorno, nsfwStatus, pastikanNsfw, cekPornoBuffer, nodeMediaPorno }, _backup: { buatBackup, parseBackup, terapkanBackup, ringkasanBackup, backupAutoStore, backupAutoJatuhTempo, cekBackupAuto, kirimBackupKe }, _autoblock: { autoblockPmStore, tanganiPmMasuk, handleCall }, handleCall, _desah: { muatOrt, errorAiSingkat, pastikanOrt, packStikerDariWebp, nodeMediaDesah, fingerprintPcm, kemiripanSuara, audioDariAudioSticker, skorDesahYamnet, yamnetStatus, pastikanYamnet, cekDesahYamnetPcm, cekDesahAi }, handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksList: tokoTeksList, kategoriUrut: tokoKategoriUrut, sectionsKategori: tokoSectionsKategori, sectionsProduk: tokoSectionsProduk, sectionsCampur: tokoSectionsCampur, grupVarian: tokoGrupVarian, sectionsGrup: tokoSectionsGrup, sectionsVarian: tokoSectionsVarian, teksDetail: tokoTeksDetail, teksOrder: tokoTeksOrder, varian: tokoVarian, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
     teksOrder: tokoTeksOrder, parseOrder: tokoParseOrder, caraOrder: tokoCaraOrder,
     teksCekOrder: tokoTeksCekOrder, orderMilik: tokoOrderMilik, teksRekap: tokoTeksRekap,
     teksBayar: tokoTeksBayar, linkTestimoni: tokoLinkTestimoni, teksTestimoni: tokoTeksTestimoni,
