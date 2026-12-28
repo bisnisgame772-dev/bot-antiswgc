@@ -339,6 +339,11 @@ function createAntiSwgc(options = {}) {
     // produk saja, dipisah garis, tanpa tutorial/langkah berikutnya.
     // Jangan ditambahi kaki apa pun di batas kirim.
     if (t.startsWith('💎 *DIAMONDKU STORE*') || t.startsWith('🛍️ *PRODUK DIAMONDKU STORE*')) return t;
+    // Detail produk: caption foto + teks lanjutan daftar varian lengkap,
+    // jangan dibungkus kartu/ditambahi kaki di tengah daftar.
+    if (t.startsWith('🛍️ *') && t.includes('─────────────')) return t;
+    if (t.startsWith('• ') && /varian\)\*/.test(t.slice(0, 200))) return t;
+    if (t.startsWith('• ') && t.includes('— *Rp')) return t;
     const sudahKartu = t.includes(GARIS_TEKS) || t.startsWith('╭');
     if (sudahKartu) {
       // Caption panjang jangan ditambah kaki sampai lewat batas caption WA.
@@ -1430,7 +1435,7 @@ function createAntiSwgc(options = {}) {
   function tokoTeksDetail(data, p, sekarang) {
     const flash = tokoFlash(data, p.id, sekarang);
     const varian = tokoVarian(data, p.id);
-    let s = '🛍️ *' + p.name + '*\n' + TOKO_GARIS + '\n';
+    let s = '🛍️ *' + p.name + '*\n' + TOKO_GARIS_TIPIS + '\n';
     s += labelTeks('Status') + ' ' + (p.is_closed ? 'tutup sementara' : 'bisa diorder di grup ini atau di web') + '\n';
     if (p.description) s += String(p.description).trim() + '\n';
     if (p.is_closed) {
@@ -1448,31 +1453,19 @@ function createAntiSwgc(options = {}) {
     }
     // Varian dikelompokkan per item_groups web persis, urutan grup +
     // varian persis sort_order web (tidak urut termurah/campur).
-    // Caption dibatasi wajar: total baris varian maks 20, grup kecil
-    // tampil lengkap, grup besar contoh awal + jumlah sisa; lengkapnya
-    // lewat filter Pilih Grup.
+    // TANPA filter, daftar LENGKAP semua varian berkelompok sesuai web,
+    // urutan web, tidak diringkas. Caption foto tidak muat -> sisa grup/
+    // varian dikirim pesan teks lanjutan sampai lengkap (tokoDetailBalasan).
     const grupVarian = tokoGrupVarian(data, p);
-    const MAKS_BARIS = 20;
-    const jatah = grupVarian.map((g) => Math.min(g.varian.length, 3));
-    let sisaJatah = MAKS_BARIS - jatah.reduce((a, b) => a + b, 0);
-    for (let i = 0; i < grupVarian.length && sisaJatah > 0; i++) {
-      const tambah = Math.min(grupVarian[i].varian.length - jatah[i], sisaJatah);
-      jatah[i] += tambah; sisaJatah -= tambah;
-    }
-    grupVarian.forEach((g, i) => {
+    const pintasDetail = TOKO_SHORTCUT.find((k) => TOKO_ALIAS[k] === tokoNormal(p.name)) || p.name.toLowerCase();
+    grupVarian.forEach((g) => {
       s += '\n' + TOKO_GARIS_TIPIS + '\n*' + String(g.nama).toUpperCase() +
         ' (' + g.varian.length + ' varian)*\n';
-      s += g.varian.slice(0, jatah[i]).map((v) => tokoBarisVarian(v, flash)).join('\n');
-      if (g.varian.length > jatah[i]) {
-        s += '\n• …dan ' + (g.varian.length - jatah[i]) +
-          ' varian lain di grup ini, ketuk *Pilih Grup* di bawah.';
-      }
+      s += g.varian.map((v) => tokoBarisVarian(v, flash)).join('\n');
     });
-    const pintasDetail = TOKO_SHORTCUT.find((k) => TOKO_ALIAS[k] === tokoNormal(p.name));
-    s += '\n' + TOKO_GARIS +
-      '\n➜ *Langkah berikutnya:* ketuk *Pilih Grup* buat pilih varian, atau order di grup ini pakai *.order ' + (pintasDetail || p.name.toLowerCase()) + '*.' +
-      '\n🌐 Atau di web: ' + tokoLinkProduk(p);
-    s += '\nHarga di atas sama persis dengan di web dan berubah otomatis kalau ada promo.';
+    s += '\n' + TOKO_GARIS_TIPIS +
+      '\n➜ Order di grup ini: *.order ' + pintasDetail + '* (contoh *.order ' + pintasDetail + ' 86 dm*)' +
+      '\n🌐 ' + TOKO_URL.replace(/^https?:\/\//, '');
     return s;
   }
   // Daftar fitur kategori Toko (menu step 2: nama fitur saja, satu per baris)
@@ -1544,19 +1537,20 @@ function createAntiSwgc(options = {}) {
       return false;
     }
   }
+  // Detail produk TANPA filter/tombol: foto produk web + caption daftar
+  // item berkelompok langsung. (Filter interaktif header-nya banner bot,
+  // bikin bingung; daftar varian harus langsung kelihatan.)
   async function tokoKirimDetail(sock, jid, msg, data, produk, sekarang, hasil) {
     await tokoKirim(sock, jid, msg, tokoDetailBalasan(data, produk, sekarang, hasil));
-    if (produk?.is_closed || !tokoVarian(data, produk?.id).length) return;
-    const isiFilter = kartuTeks({ ikon: '🛍️', judul: produk.name, baris: [['Status', 'pilih grup variannya, urutannya sama persis kayak di web']], langkah: '*Langkah berikutnya:* ketuk *Pilih Grup* di bawah.' });
-    await tokoKirimList(sock, jid, msg, tokoSectionsGrup(data, produk),
-      { judul: 'Pilih Grup', isi: isiFilter, footer: TOKO_URL.replace(/^https?:\/\//, '') },
-      isiFilter + '\nAtau ketik *.order ' + produk.name.toLowerCase() + '* buat ambil format order.');
   }
   function tokoDetailBalasan(data, p, sekarang, hasil) {
     const teks = tokoTeksDetail(data, p, sekarang) + tokoCatatanStale(hasil);
     const gambar = /^https:\/\//i.test(String(p?.image_url || '')) ? String(p.image_url) : '';
     if (gambar && !p?.is_closed) {
-      return { image: gambar, caption: teks.length <= 1000 ? teks : kartuTeks({ ikon: '🛍️', judul: p.name, baris: [['Status', 'detail lengkap dikirim sesudah gambar ini']], langkah: '*Langkah berikutnya:* baca pesan detail di bawah gambar.' }), text: teks };
+      if (teks.length <= 980) return { image: gambar, caption: teks };
+      let potongDi = teks.lastIndexOf('\n', 980);
+      if (potongDi < 920) { const lanjut = teks.indexOf('\n', potongDi + 1); if (lanjut > -1 && lanjut <= 1000) potongDi = lanjut; }
+      return { image: gambar, caption: teks.slice(0, potongDi).trim(), text: teks.slice(potongDi).trim() };
     }
     return { texts: tokoPotong(teks) };
   }
