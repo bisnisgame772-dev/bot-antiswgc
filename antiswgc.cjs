@@ -4033,6 +4033,19 @@ function createAntiSwgc(options = {}) {
     sha256: 'bec20620ab8be5e41297b45845f6fb116fbe42cd4da339ad7d44f27630b7a504',
     url: 'https://huggingface.co/Chris-Kode/efficientat-mn10-as-onnx/resolve/81f0e383972c52b354de924778fec25b2a4a29d3/efficientat-mn10-as.onnx' };
   let effatSession = null, effatJanji = null;
+  // Penilai khusus desah: NotSoSafety Audio (Apache-2.0), dilatih
+  // label audio/sexual/moaning (bukan kelas umum AudioSet).
+  // Small 14MB AP moaning 0,523 recall 88% @3% FPR; Base fp16
+  // 172MB AP 0,628 (int8-nya gagal jalan di ONNX WASM panel).
+  // Base hanya penilai ragu (lazy), gagal = model lain tetap jalan.
+  const NSS_KECIL_FILE = { nama: 'notsosafety-audio-small.fp32.onnx',
+    sha256: '96c92dd220d32683154567e76e01e90dad2234dc227b85b6576b2615a9728cec',
+    url: 'https://huggingface.co/NotSoCompany/notsosafety-audio-small/resolve/7a0d2297ca83eb7fdebc466a2c4500b256b2d1e1/onnx/notsosafety-audio-small.fp32.onnx' };
+  const NSS_BESAR_FILE = { nama: 'notsosafety-audio-base.fp16.onnx',
+    sha256: '36e3574f85eaca7fb8a3c982a90afd663977480d8a46daf0e4ea766a4df51f59',
+    url: 'https://huggingface.co/NotSoCompany/notsosafety-audio-base/resolve/494524e6926aa48a57ba6bc66ab063dae1df2163/onnx/notsosafety-audio-base.fp16.onnx' };
+  let nssKecilSession = null, nssKecilJanji = null;
+  let nssBesarSession = null, nssBesarJanji = null;
   // Runtime ONNX WASM dipakai bersama YAMNet + antiporno.
   // Error AI buat ditampilkan di WA: singkat saja, detailnya di log.
   function errorAiSingkat(e) {
@@ -4119,6 +4132,10 @@ function createAntiSwgc(options = {}) {
       yamnetState.status = 'siap'; yamnetState.error = '';
       log('AI lokal antidesah siap: YAMNet jalan di panel ini tanpa API key dan tanpa limit.');
       await pastikanEffat().catch((e) => logError('[antidesah] EfficientAT gagal, YAMNet saja:', String(e && e.message || e)));
+      await pastikanNssKecil().catch((e) => logError('[antidesah] NotSoSafety small gagal:', String(e && e.message || e)));
+      // Base 172MB diunduh di latar sekali; cek pertama yang ragu
+      // sebelum selesai tetap dinilai model lain.
+      pastikanNssBesar().catch((e) => logError('[antidesah] NotSoSafety base gagal:', String(e && e.message || e)));
       return yamnetSession;
     })().catch((e) => {
       yamnetState.status = 'gagal'; yamnetState.error = String(e && e.message || e);
@@ -4167,11 +4184,173 @@ function createAntiSwgc(options = {}) {
     const bulat = (x) => Math.round(x * 1000) / 1000;
     return { inti: bulat(inti), penjaga: bulat(penjaga), moan: bulat(moan), jendela: bersih.length };
   }
+  async function pastikanNssKecil() {
+    if (nssKecilSession) return nssKecilSession;
+    if (nssKecilJanji) return nssKecilJanji;
+    nssKecilJanji = (async () => {
+      const dir = yamnetDir();
+      fs.mkdirSync(dir, { recursive: true });
+      await unduhYamnetFile(dir, NSS_KECIL_FILE);
+      await pastikanOrt();
+      nssKecilSession = await yamnetOrt.InferenceSession.create(
+        new Uint8Array(fs.readFileSync(path.join(dir, NSS_KECIL_FILE.nama))),
+        { executionProviders: ['wasm'] });
+      log('[antidesah] NotSoSafety small siap (khusus desah, AP 0,523).');
+      return nssKecilSession;
+    })().catch((e) => { nssKecilJanji = null; throw e; });
+    return nssKecilJanji;
+  }
+  async function pastikanNssBesar() {
+    if (nssBesarSession) return nssBesarSession;
+    if (nssBesarJanji) return nssBesarJanji;
+    nssBesarJanji = (async () => {
+      const dir = yamnetDir();
+      fs.mkdirSync(dir, { recursive: true });
+      await unduhYamnetFile(dir, NSS_BESAR_FILE);
+      await pastikanOrt();
+      nssBesarSession = await yamnetOrt.InferenceSession.create(
+        new Uint8Array(fs.readFileSync(path.join(dir, NSS_BESAR_FILE.nama))),
+        { executionProviders: ['wasm'] });
+      log('[antidesah] NotSoSafety base siap (khusus desah, AP 0,628).');
+      return nssBesarSession;
+    })().catch((e) => { nssBesarJanji = null; throw e; });
+    return nssBesarJanji;
+  }
+  // Frontend NotSoSafety: log-mel dB 64 HTK, n_fft 512, hop 160,
+  // Hann periodik, center reflect, top_db 120 (persis loader resmi).
+  const NSS_FB = (() => {
+    const hz2mel = (hz) => 2595 * Math.log10(1 + hz / 700);
+    const mel2hz = (m) => 700 * (Math.pow(10, m / 2595) - 1);
+    const pts = [];
+    for (let i = 0; i < 66; i++) pts.push(mel2hz(hz2mel(0) + (hz2mel(8000) - hz2mel(0)) * i / 65));
+    const fb = [];
+    for (let m = 0; m < 64; m++) {
+      const row = new Float32Array(257);
+      for (let k = 0; k < 257; k++) {
+        const f = k * 16000 / 512;
+        row[k] = Math.max(0, Math.min((f - pts[m]) / (pts[m + 1] - pts[m]),
+          (pts[m + 2] - f) / (pts[m + 2] - pts[m + 1])));
+      }
+      fb.push(row);
+    }
+    return fb;
+  })();
+  function fft512(re, im) {
+    const n = 512;
+    for (let i = 1, j = 0; i < n; i++) {
+      let bit = n >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) { const tr = re[i]; re[i] = re[j]; re[j] = tr; const ti = im[i]; im[i] = im[j]; im[j] = ti; }
+    }
+    for (let len = 2; len <= n; len <<= 1) {
+      const ang = -2 * Math.PI / len;
+      for (let i = 0; i < n; i += len) {
+        for (let k = 0; k < len / 2; k++) {
+          const wr = Math.cos(ang * k), wi = Math.sin(ang * k);
+          const ur = re[i + k], ui = im[i + k];
+          const vr = re[i + k + len / 2] * wr - im[i + k + len / 2] * wi;
+          const vi = re[i + k + len / 2] * wi + im[i + k + len / 2] * wr;
+          re[i + k] = ur + vr; im[i + k] = ui + vi;
+          re[i + k + len / 2] = ur - vr; im[i + k + len / 2] = ui - vi;
+        }
+      }
+    }
+  }
+  // PCM float 16k -> jendela mel [64 x 1008]. Klip pendek dilihat
+  // dua cara: padding lantai (cara loader resmi) + diulang sampai
+  // 10 dtk (stiker desah pendek tidak tenggelam padding); skor
+  // diambil yang tertinggi. Klip panjang: jendela hop 504 frame.
+  function melJendelaNss(pcm) {
+    const buatMel = (x0) => {
+      const pad = 256, x = new Float32Array(x0.length + 2 * pad);
+      for (let i = 0; i < pad; i++) x[i] = x0[Math.min(x0.length - 1, pad - i)] || 0;
+      x.set(x0, pad);
+      for (let i = 0; i < pad; i++) x[pad + x0.length + i] = x0[Math.max(0, x0.length - 2 - i)] || 0;
+      const frames = 1 + Math.floor((x.length - 512) / 160);
+      const win = [];
+      for (let i = 0; i < 512; i++) win.push(0.5 - 0.5 * Math.cos(2 * Math.PI * i / 512));
+      const kolom = [];
+      let peak = -1e9;
+      for (let t = 0; t < frames; t++) {
+        const re = new Float64Array(512), im = new Float64Array(512);
+        for (let i = 0; i < 512; i++) re[i] = x[t * 160 + i] * win[i];
+        fft512(re, im);
+        const col = new Float32Array(64);
+        for (let m = 0; m < 64; m++) {
+          let sum = 0; const row = NSS_FB[m];
+          for (let k = 0; k < 257; k++) sum += row[k] * (re[k] * re[k] + im[k] * im[k]);
+          col[m] = 10 * Math.log10(Math.max(sum, 1e-10));
+          if (col[m] > peak) peak = col[m];
+        }
+        kolom.push(col);
+      }
+      let floor = 1e9;
+      for (const c of kolom) for (const v of c) floor = Math.min(floor, Math.max(v, peak - 120));
+      return { kolom, peak, floor };
+    };
+    const potong = (mel, mulai) => {
+      const out = new Float32Array(64 * 1008);
+      out.fill(mel.floor);
+      const T = Math.min(1008, mel.kolom.length - mulai);
+      for (let t = 0; t < T; t++) {
+        const c = mel.kolom[mulai + t];
+        for (let m = 0; m < 64; m++) out[m * 1008 + t] = Math.max(c[m], mel.peak - 120);
+      }
+      return out;
+    };
+    const jendela = [];
+    const mel = buatMel(pcm);
+    if (mel.kolom.length <= 1008) {
+      jendela.push(potong(mel, 0));
+      if (pcm.length > 1600 && pcm.length < 160000) {
+        const ulang = new Float32Array(160000);
+        for (let i = 0; i < 160000; i++) ulang[i] = pcm[i % pcm.length];
+        jendela.push(potong(buatMel(ulang), 0));
+      }
+    } else {
+      const starts = [];
+      for (let s0 = 0; s0 + 1008 <= mel.kolom.length; s0 += 504) starts.push(s0);
+      if (starts[starts.length - 1] !== mel.kolom.length - 1008) starts.push(mel.kolom.length - 1008);
+      for (const s0 of starts.slice(0, 6)) jendela.push(potong(mel, s0));
+    }
+    return jendela;
+  }
+  async function cekDesahNssPcm(pcm, besar) {
+    const session = besar ? await pastikanNssBesar() : await pastikanNssKecil();
+    const hasil = { moan: 0, scream: 0, speech: 0, music: 0, laugh: 0 };
+    for (const mel of melJendelaNss(pcm)) {
+      const out = await session.run({ mel: new yamnetOrt.Tensor('float32', mel, [1, 64, 1008]) });
+      const v = out.probs.data;
+      hasil.moan = Math.max(hasil.moan, Number(v[0]) || 0);
+      hasil.scream = Math.max(hasil.scream, Number(v[1]) || 0);
+      hasil.speech = Math.max(hasil.speech, Number(v[4]) || 0);
+      hasil.music = Math.max(hasil.music, Number(v[5]) || 0);
+      hasil.laugh = Math.max(hasil.laugh, Number(v[7]) || 0);
+    }
+    for (const k of Object.keys(hasil)) hasil[k] = Math.round(hasil[k] * 1000) / 1000;
+    return hasil;
+  }
   // Keputusan gabungan YAMNet + EfficientAT.
-  function gabungSkorDesah(yam, eff) {
+  function gabungSkorDesah(yam, eff, nss) {
     if (!yam) return yam;
-    const out = { ...yam, v: 3, effat: eff || null };
+    const out = { ...yam, v: 4, effat: eff || null, nss: nss || null };
+    // Model khusus desah: kuat sendiri, dua model sepakat, atau
+    // sedang + sinyal AudioSet. Ambang 1% FPR resmi small 0,928 /
+    // base 0,865; di bawah itu wajib konfirmasi model lain.
+    const kecil = nss && nss.kecil ? nss.kecil.moan : 0;
+    const besar = nss && nss.besar ? nss.besar.moan : 0;
+    const sinyalAs = yam.desah >= 0.04 || (eff && eff.inti >= 0.15);
+    if (kecil >= 0.85 || besar >= 0.82) { out.kena = true; return out; }
+    if (kecil >= 0.35 && besar >= 0.35) { out.kena = true; return out; }
+    if ((kecil >= 0.45 || besar >= 0.45) && sinyalAs) { out.kena = true; return out; }
+    if ((kecil >= 0.20 || besar >= 0.20) && (yam.kena || (eff && eff.inti >= 0.30))) { out.kena = true; return out; }
     if (yam.kena) return out;
+    // Veto model khusus: moan nyaris nol + konteks aman kuat
+    // (musik/bicara/ketawa) mengalahkan EfficientAT sendiri —
+    // dengung/nyanyi sintetis pernah inti 87% padahal musik 95%.
+    const k = nss && nss.kecil;
+    if (k && k.moan < 0.05 && (k.music >= 0.7 || k.speech >= 0.9 || k.laugh >= 0.7)) return out;
     if (!eff) return out;
     const penjagaDominan = eff.penjaga >= 0.55 && eff.moan < 0.6;
     // Kuat sendiri: inti desah tinggi, penjaga tidak dominan.
@@ -4306,7 +4485,22 @@ function createAntiSwgc(options = {}) {
         eff = await cekDesahEffatPcm32(pcm32)
           .catch((e) => { logError('[antidesah] EfficientAT gagal:', String(e && e.message || e)); return null; });
       }
-      const hasil = gabungSkorDesah(yam, eff);
+      let nss = null;
+      if (yam && puncak32 >= 0.01) {
+        const pcm16 = new Float32Array(Math.floor(n32 / 2));
+        for (let i = 0; i < pcm16.length; i++) pcm16[i] = pcm32[i * 2];
+        const kecil = await cekDesahNssPcm(pcm16, false)
+          .catch((e) => { logError('[antidesah] NotSoSafety small gagal:', String(e && e.message || e)); return null; });
+        let besar = null;
+        const ragu = kecil && ((kecil.moan >= 0.12 && kecil.moan < 0.85) ||
+          (yam.desah >= 0.04 && kecil.moan >= 0.05));
+        if (ragu) {
+          besar = await cekDesahNssPcm(pcm16, true)
+            .catch((e) => { logError('[antidesah] NotSoSafety base gagal:', String(e && e.message || e)); return null; });
+        }
+        if (kecil || besar) nss = { kecil, besar };
+      }
+      const hasil = gabungSkorDesah(yam, eff, nss);
       yamnetState.cekTerakhir = Date.now();
       yamnetState.msTerakhir = Date.now() - t0;
       yamnetState.skorTerakhir = hasil;
@@ -4315,7 +4509,7 @@ function createAntiSwgc(options = {}) {
     yamnetAntrian = jalan.catch(() => {});
     return Promise.race([
       jalan.catch((e) => { yamnetState.error = String(e && e.message || e); logError('[antidesah] ffmpeg/YAMNet gagal:', yamnetState.error); return null; }),
-      new Promise((r) => setTimeout(() => r(null), 25000)),
+      new Promise((r) => setTimeout(() => r(null), 45000)),
     ]).finally(() => { yamnetAntri--; });
   }
   // ---- AI LOKAL antiporno: Marqo nsfw-image-detection-384
@@ -5583,7 +5777,7 @@ function createAntiSwgc(options = {}) {
               let ai = hash ? data.__desahAiCache[hash] : undefined;
               // Cache verdict versi lama (ambang lama) tidak dipakai:
               // stiker yang dulu lolos harus dicek ulang sensitivitas baru.
-              if (ai && ai.v !== 3) ai = undefined;
+              if (ai && ai.v !== 4) ai = undefined;
               if (ai === undefined) {
                 if (!yamnetSession) {
                   // Dulu pesan pertama selalu lolos selagi model
@@ -5605,10 +5799,10 @@ function createAntiSwgc(options = {}) {
                   }
                 }
               }
-              log('[antidesah] hasil AI:', ai ? ('desah ' + Math.round(ai.desah * 100) + '% puncak ' + Math.round((ai.puncak || 0) * 100) + '% moan ' + Math.round(ai.moan * 100) + '% penjaga ' + Math.round(ai.penjaga * 100) + '% kena=' + ai.kena + (ai.kelas ? ' kelas ' + Object.entries(ai.kelas).map(([k, v]) => k + ' ' + Math.round(v * 100) + '%').join(' ') : '') + (ai.effat ? ' | EfficientAT inti ' + Math.round(ai.effat.inti * 100) + '% moan ' + Math.round(ai.effat.moan * 100) + '% penjaga ' + Math.round(ai.effat.penjaga * 100) + '%' : ' | EfficientAT tidak ada skor')) : 'tidak ada skor (unduh/ffmpeg/model gagal)');
+              log('[antidesah] hasil AI:', ai ? ('desah ' + Math.round(ai.desah * 100) + '% puncak ' + Math.round((ai.puncak || 0) * 100) + '% moan ' + Math.round(ai.moan * 100) + '% penjaga ' + Math.round(ai.penjaga * 100) + '% kena=' + ai.kena + (ai.kelas ? ' kelas ' + Object.entries(ai.kelas).map(([k, v]) => k + ' ' + Math.round(v * 100) + '%').join(' ') : '') + (ai.effat ? ' | EfficientAT inti ' + Math.round(ai.effat.inti * 100) + '% moan ' + Math.round(ai.effat.moan * 100) + '% penjaga ' + Math.round(ai.effat.penjaga * 100) + '%' : ' | EfficientAT tidak ada skor') + (ai.nss ? ' | NotSoSafety small moan ' + Math.round((ai.nss.kecil ? ai.nss.kecil.moan : 0) * 100) + '%' + (ai.nss.besar ? ' base moan ' + Math.round(ai.nss.besar.moan * 100) + '%' : ' base tidak dicek') : ' | NotSoSafety tidak ada skor')) : 'tidak ada skor (unduh/ffmpeg/model gagal)');
               if (ai && ai.kena) {
                 kena = true;
-                alasan = 'AI lokal mendeteksi suara desah (skor desah ' + Math.round(ai.desah * 100) + '%, moan ' + Math.round(ai.moan * 100) + '%)';
+                alasan = 'AI lokal mendeteksi suara desah (skor desah ' + Math.round(ai.desah * 100) + '%' + (ai.nss && ai.nss.kecil ? ', model desah ' + Math.round(ai.nss.kecil.moan * 100) + '%' : '') + ')';
               }
             } catch (err) { logError('[antidesah] cek AI gagal (unduh/ffmpeg):', String(err && err.message || err)); yamnetState.error = String(err && err.message || err); }
           }
@@ -7643,7 +7837,7 @@ function createAntiSwgc(options = {}) {
     return false;
   }
 
-  return { _porno: { skorPorno, nsfwStatus, pastikanNsfw, cekPornoBuffer, nodeMediaPorno }, _backup: { buatBackup, parseBackup, terapkanBackup, ringkasanBackup, backupAutoStore, backupAutoJatuhTempo, cekBackupAuto, kirimBackupKe }, _autoblock: { autoblockPmStore, tanganiPmMasuk, handleCall }, handleCall, _desah: { muatOrt, errorAiSingkat, pastikanOrt, packStikerDariWebp, nodeMediaDesah, fingerprintPcm, kemiripanSuara, audioDariAudioSticker, skorDesahYamnet, skorDesahEffat, gabungSkorDesah, pastikanEffat, yamnetStatus, pastikanYamnet, cekDesahYamnetPcm, cekDesahAi }, handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksList: tokoTeksList, kategoriUrut: tokoKategoriUrut, sectionsKategori: tokoSectionsKategori, sectionsProduk: tokoSectionsProduk, sectionsCampur: tokoSectionsCampur, grupVarian: tokoGrupVarian, sectionsGrup: tokoSectionsGrup, sectionsVarian: tokoSectionsVarian, teksDetail: tokoTeksDetail, teksOrder: tokoTeksOrder, varian: tokoVarian, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
+  return { _porno: { skorPorno, nsfwStatus, pastikanNsfw, cekPornoBuffer, nodeMediaPorno }, _backup: { buatBackup, parseBackup, terapkanBackup, ringkasanBackup, backupAutoStore, backupAutoJatuhTempo, cekBackupAuto, kirimBackupKe }, _autoblock: { autoblockPmStore, tanganiPmMasuk, handleCall }, handleCall, _desah: { muatOrt, errorAiSingkat, pastikanOrt, packStikerDariWebp, nodeMediaDesah, fingerprintPcm, kemiripanSuara, audioDariAudioSticker, skorDesahYamnet, skorDesahEffat, gabungSkorDesah, pastikanEffat, pastikanNssKecil, pastikanNssBesar, cekDesahNssPcm, melJendelaNss, yamnetStatus, pastikanYamnet, cekDesahYamnetPcm, cekDesahAi }, handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksList: tokoTeksList, kategoriUrut: tokoKategoriUrut, sectionsKategori: tokoSectionsKategori, sectionsProduk: tokoSectionsProduk, sectionsCampur: tokoSectionsCampur, grupVarian: tokoGrupVarian, sectionsGrup: tokoSectionsGrup, sectionsVarian: tokoSectionsVarian, teksDetail: tokoTeksDetail, teksOrder: tokoTeksOrder, varian: tokoVarian, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
     teksOrder: tokoTeksOrder, parseOrder: tokoParseOrder, caraOrder: tokoCaraOrder,
     teksCekOrder: tokoTeksCekOrder, orderMilik: tokoOrderMilik, teksRekap: tokoTeksRekap,
     teksBayar: tokoTeksBayar, linkTestimoni: tokoLinkTestimoni, teksTestimoni: tokoTeksTestimoni,
