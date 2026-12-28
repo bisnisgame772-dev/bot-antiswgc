@@ -4337,7 +4337,7 @@ function createAntiSwgc(options = {}) {
   // Keputusan gabungan YAMNet + EfficientAT.
   function gabungSkorDesah(yam, eff, nss) {
     if (!yam) return yam;
-    const out = { ...yam, v: 5, effat: eff || null, nss: nss || null };
+    const out = { ...yam, v: 6, effat: eff || null, nss: nss || null };
     // Model khusus desah: kuat sendiri, dua model sepakat, atau
     // sedang + sinyal AudioSet. Ambang 1% FPR resmi small 0,928 /
     // base 0,865; di bawah itu wajib konfirmasi model lain.
@@ -4543,6 +4543,187 @@ function createAntiSwgc(options = {}) {
       jalan.catch((e) => { yamnetState.error = String(e && e.message || e); logError('[antidesah] ffmpeg/YAMNet gagal:', yamnetState.error); return null; }),
       new Promise((r) => setTimeout(() => r(null), 45000)),
     ]).finally(() => { yamnetAntri--; });
+  }
+  // ---- AI API antidesah (OPSIONAL, key milik owner sendiri) ----
+  // Jalur sah saja: key dibuat owner sendiri di Google AI Studio /
+  // OpenRouter, TIDAK ada key bawaan/bocoran di kode ini. Tanpa
+  // key, antidesah jalan lokal persis seperti sebelumnya. Dengan
+  // key, audio yang lolos model lokal dicek ulang AI API (Gemini
+  // dengar audio langsung, paling peka desah), key dirotasi
+  // otomatis: kena limit 429 -> key itu istirahat (cooldown),
+  // langsung coba key berikutnya, lalu provider berikutnya.
+  // Semua key limit/gagal -> hasil lokal yang dipakai (fallback),
+  // tidak ada yang dikick karena API error. Audio hanya dikirim
+  // ke provider bila owner memasang key sendiri (opt-in).
+  // Cara pasang key (pilih satu, jangan lewat chat WA):
+  // 1) File apikey-desah.json di folder panel yang sama dengan
+  //    antiswgc.cjs: {"gemini":["KEY1","KEY2"],"openrouter":["KEY"]}
+  //    File ini tidak tertimpa .update dan tidak ikut backup.
+  // 2) Environment panel: GEMINI_API_KEYS=KEY1,KEY2 dan/atau
+  //    OPENROUTER_API_KEYS=KEY1,KEY2.
+  // Catatan limit: kuota Gemini dihitung per PROJECT, bukan per
+  // key — rotasi baru nambah kuota bila key dari project berbeda.
+  // OpenRouter free dihitung per AKUN, key tambahan tidak nambah.
+  const desahApiState = { idx: { gemini: 0, openrouter: 0 }, cooldown: {}, terakhir: '', error: '' };
+  function daftarKeyDesah(nilai) {
+    const mentah = Array.isArray(nilai) ? nilai : String(nilai || '').split(/[\s,;]+/);
+    return [...new Set(mentah.map((k) => String(k || '').trim()).filter((k) => k.length >= 10))];
+  }
+  function muatKeyDesah() {
+    const hasil = { gemini: [], openrouter: [],
+      modelGemini: process.env.GEMINI_DESAH_MODEL || '',
+      modelOpenrouter: process.env.OPENROUTER_DESAH_MODEL || '' };
+    try {
+      const file = process.env.ANTIDESAH_APIKEY_FILE || path.join(__dirname, 'apikey-desah.json');
+      const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+      hasil.gemini = daftarKeyDesah(j.gemini || j.geminiKeys || j.geminiApiKeys);
+      hasil.openrouter = daftarKeyDesah(j.openrouter || j.openrouterKeys || j.openRouterKeys);
+      if (!hasil.modelGemini && j.modelGemini) hasil.modelGemini = String(j.modelGemini);
+      if (!hasil.modelOpenrouter && j.modelOpenrouter) hasil.modelOpenrouter = String(j.modelOpenrouter);
+    } catch {}
+    hasil.gemini = daftarKeyDesah([...hasil.gemini,
+      ...daftarKeyDesah(process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY || '')]);
+    hasil.openrouter = daftarKeyDesah([...hasil.openrouter,
+      ...daftarKeyDesah(process.env.OPENROUTER_API_KEYS || process.env.OPENROUTER_API_KEY || '')]);
+    if (!hasil.modelGemini) hasil.modelGemini = 'gemini-2.5-flash-lite';
+    if (!hasil.modelOpenrouter) hasil.modelOpenrouter = '~google/gemini-flash-latest';
+    return hasil;
+  }
+  function statusKeyDesah() {
+    const cfg = muatKeyDesah();
+    const sekarang = Date.now();
+    const istirahat = Object.values(desahApiState.cooldown).filter((t) => t > sekarang).length;
+    return { gemini: cfg.gemini.length, openrouter: cfg.openrouter.length,
+      total: cfg.gemini.length + cfg.openrouter.length, istirahat,
+      terakhir: desahApiState.terakhir, error: desahApiState.error,
+      modelGemini: cfg.modelGemini, modelOpenrouter: cfg.modelOpenrouter };
+  }
+  const PROMPT_DESAH_API = 'Kamu sensor audio grup WhatsApp. Dengarkan audio ini dan nilai: apakah isinya suara desah seksual (moaning) manusia? ' +
+    'Desah seksual = erangan/desahan bernada seksual, termasuk stiker suara pendek. ' +
+    'Bukan desah: bicara biasa, nyanyi (termasuk nyanyi mendesah/breathy selama jelas lagu), ketawa, nangis, teriak, musik, bunyi efek, suara hewan, dengung. ' +
+    'Jawab HANYA JSON tanpa teks lain: {"desah":true/false,"skor":0-100,"jenis":"desah|bicara|nyanyi|ketawa|nangis|musik|efek|lainnya"} ' +
+    'skor = keyakinan ini desah seksual. Ragu antara desah dan nyanyi/nangis: pilih desah=false kecuali jelas seksual.';
+  function parseJawabanDesahApi(teks) {
+    const m = String(teks || '').match(/\{[\s\S]*\}/);
+    if (!m) return null;
+    let j;
+    try { j = JSON.parse(m[0]); } catch { return null; }
+    const skor = Math.max(0, Math.min(100, Number(j.skor) || 0));
+    const desah = j.desah === true || String(j.desah).toLowerCase() === 'true';
+    return { kena: desah && (skor === 0 || skor >= 60), skor, jenis: String(j.jenis || '').slice(0, 20) };
+  }
+  function jedaLimitMs(res, teksBody) {
+    try {
+      const ra = res && res.headers && res.headers.get && res.headers.get('retry-after');
+      if (ra) {
+        const detik = Number(ra);
+        if (Number.isFinite(detik) && detik > 0) return Math.min(detik * 1000, 3600000);
+        const tgl = Date.parse(ra);
+        if (tgl > Date.now()) return Math.min(tgl - Date.now(), 3600000);
+      }
+    } catch {}
+    const m = String(teksBody || '').match(/retryDelay"?\s*:\s*"?([\d.]+)s/);
+    if (m) return Math.min(Math.ceil(Number(m[1]) * 1000), 3600000);
+    if (/per day|daily|quota/i.test(String(teksBody || ''))) return 3600000;
+    return 300000;
+  }
+  async function panggilDesahApi(provider, key, wav, model, fetchFn) {
+    const b64 = wav.toString('base64');
+    let res;
+    if (provider === 'gemini') {
+      res = await fetchFn('https://generativelanguage.googleapis.com/v1beta/models/' +
+        encodeURIComponent(model) + ':generateContent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: PROMPT_DESAH_API },
+            { inlineData: { mimeType: 'audio/wav', data: b64 } }] }],
+          generationConfig: { temperature: 0, maxOutputTokens: 200, responseMimeType: 'application/json' },
+        }),
+        signal: AbortSignal.timeout(30000),
+      });
+    } else {
+      res = await fetchFn('https://openrouter.ai/api/v1/responses', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+        body: JSON.stringify({
+          model, stream: false,
+          input: [{ role: 'user', content: [
+            { type: 'input_text', text: PROMPT_DESAH_API },
+            { type: 'input_audio', input_audio: { data: b64, format: 'wav' } },
+          ] }],
+        }),
+        signal: AbortSignal.timeout(30000),
+      });
+    }
+    const teks = await res.text();
+    if (!res.ok) {
+      const e = new Error(provider + ' HTTP ' + res.status);
+      e.status = res.status; e.jedaMs = jedaLimitMs(res, teks);
+      throw e;
+    }
+    let j;
+    try { j = JSON.parse(teks); } catch { return null; }
+    let jawaban = '';
+    if (provider === 'gemini') {
+      jawaban = (((j.candidates || [])[0] || {}).content || {}).parts
+        ?.map((p) => p.text || '').join('') || '';
+    } else {
+      jawaban = j.output_text || (j.output || [])
+        .flatMap((o) => o.content || []).map((c) => c.text || '').join('');
+    }
+    return parseJawabanDesahApi(jawaban);
+  }
+  // Rotasi key: mulai dari key berikutnya sesudah yang terakhir
+  // berhasil, key limit diistirahatkan, semua gagal = null
+  // (pemanggil pakai hasil model lokal). Key tidak pernah
+  // ditulis ke log/data; cooldown dikunci hash key.
+  async function cekDesahApi(buf, ext, opts = {}) {
+    const cfg = opts.cfg || muatKeyDesah();
+    const fetchFn = opts.fetchFn || fetch;
+    const penyedia = [['gemini', cfg.gemini, cfg.modelGemini],
+      ['openrouter', cfg.openrouter, cfg.modelOpenrouter]].filter((p) => p[1].length);
+    if (!penyedia.length) return null;
+    let wav = opts.wav || null;
+    if (!wav) {
+      if (String(ext || '').toLowerCase() === 'wav') wav = buf;
+      else {
+        try {
+          wav = await konversiMedia(buf, ext || 'ogg',
+            (i, o) => ['-y', '-i', i, '-vn', '-t', '30', '-ac', '1', '-ar', '16000', '-f', 'wav', o], 'wav');
+        } catch (e) { logError('[antidesah] konversi wav buat AI API gagal:', String(e && e.message || e)); return null; }
+      }
+    }
+    if (!wav || wav.length > 12 * 1024 * 1024) return null;
+    for (const [provider, keys, model] of penyedia) {
+      const mulai = desahApiState.idx[provider] % keys.length;
+      for (let n = 0; n < keys.length; n++) {
+        const i = (mulai + n) % keys.length;
+        const idKey = provider + ':' + crypto.createHash('sha256').update(keys[i]).digest('hex').slice(0, 12);
+        if ((desahApiState.cooldown[idKey] || 0) > Date.now()) continue;
+        try {
+          const hasil = await panggilDesahApi(provider, keys[i], wav, model, fetchFn);
+          if (!hasil) { desahApiState.cooldown[idKey] = Date.now() + 60000; continue; }
+          desahApiState.idx[provider] = (i + 1) % keys.length;
+          desahApiState.terakhir = provider; desahApiState.error = '';
+          return { ...hasil, provider };
+        } catch (e) {
+          const status = Number(e && e.status) || 0;
+          desahApiState.error = provider + ' ' + (status || 'gagal');
+          if (status === 400 || status === 404) {
+            // Request/model salah: ganti key tidak menolong.
+            logError('[antidesah] AI API ' + provider + ' HTTP ' + status + ' (model/request salah, cek model di apikey-desah.json)');
+            break;
+          }
+          const jeda = status === 429 ? (e.jedaMs || 300000)
+            : (status === 401 || status === 403) ? 1800000 : 60000;
+          desahApiState.cooldown[idKey] = Date.now() + jeda;
+          log('[antidesah] AI API ' + provider + ' key ' + (i + 1) + '/' + keys.length +
+            ' ' + (status === 429 ? 'limit' : 'gagal HTTP ' + (status || '?')) + ', ganti key berikutnya');
+        }
+      }
+    }
+    return null;
   }
   // ---- AI LOKAL antiporno: Marqo nsfw-image-detection-384
   // (ViT-Tiny, Apache-2.0) ONNX jalan di panel sendiri pakai
@@ -5809,7 +5990,10 @@ function createAntiSwgc(options = {}) {
               let ai = hash ? data.__desahAiCache[hash] : undefined;
               // Cache verdict versi lama (ambang lama) tidak dipakai:
               // stiker yang dulu lolos harus dicek ulang sensitivitas baru.
-              if (ai && ai.v !== 5) ai = undefined;
+              if (ai && ai.v !== 6) ai = undefined;
+              // Cache lolos tanpa cek API tidak dipakai lagi sesudah
+              // owner memasang key: stiker lama dicek ulang AI API.
+              if (ai && !ai.kena && !ai.api && statusKeyDesah().total) ai = undefined;
               if (ai === undefined) {
                 if (!yamnetSession) {
                   // Dulu pesan pertama selalu lolos selagi model
@@ -5819,10 +6003,17 @@ function createAntiSwgc(options = {}) {
                     new Promise((r) => setTimeout(r, 45000))]);
                   log('[antidesah] model sesudah ditunggu:', yamnetSession ? 'siap' : 'belum siap, pesan ini lolos');
                 }
-                if (!yamnetSession) { ai = null; }
-                else {
+                {
                   const { buf, ext } = await unduhAudioDesah(sock, groupJid, m, msg.key.id, sender, media);
-                  ai = buf && buf.length <= 15 * 1024 * 1024 ? await cekDesahAi(buf, ext) : null;
+                  ai = yamnetSession && buf && buf.length <= 15 * 1024 * 1024 ? await cekDesahAi(buf, ext) : null;
+                  // Lolos model lokal (atau lokal belum siap) tapi
+                  // owner pasang key sendiri: AI API yang menilai.
+                  // Semua key limit/gagal = hasil lokal tetap dipakai.
+                  if ((!ai || !ai.kena) && buf && buf.length <= 15 * 1024 * 1024 && statusKeyDesah().total) {
+                    const api = await cekDesahApi(buf, ext).catch(() => null);
+                    if (api) ai = { desah: 0, puncak: 0, moan: 0, penjaga: 0, ...(ai || {}),
+                      v: 6, api, kena: !!((ai && ai.kena) || api.kena) };
+                  }
                   if (ai && hash) {
                     data.__desahAiCache[hash] = ai;
                     const kunciAi = Object.keys(data.__desahAiCache);
@@ -5831,10 +6022,12 @@ function createAntiSwgc(options = {}) {
                   }
                 }
               }
-              log('[antidesah] hasil AI:', ai ? ('desah ' + Math.round(ai.desah * 100) + '% puncak ' + Math.round((ai.puncak || 0) * 100) + '% moan ' + Math.round(ai.moan * 100) + '% penjaga ' + Math.round(ai.penjaga * 100) + '% kena=' + ai.kena + (ai.kelas ? ' kelas ' + Object.entries(ai.kelas).map(([k, v]) => k + ' ' + Math.round(v * 100) + '%').join(' ') : '') + (ai.effat ? ' | EfficientAT inti ' + Math.round(ai.effat.inti * 100) + '% moan ' + Math.round(ai.effat.moan * 100) + '% penjaga ' + Math.round(ai.effat.penjaga * 100) + '%' : ' | EfficientAT tidak ada skor') + (ai.nss ? ' | NotSoSafety small moan ' + Math.round((ai.nss.kecil ? ai.nss.kecil.moan : 0) * 100) + '%' + (ai.nss.besar ? ' base moan ' + Math.round(ai.nss.besar.moan * 100) + '%' : ' base tidak dicek') : ' | NotSoSafety tidak ada skor')) : 'tidak ada skor (unduh/ffmpeg/model gagal)');
+              log('[antidesah] hasil AI:', ai ? ('desah ' + Math.round(ai.desah * 100) + '% puncak ' + Math.round((ai.puncak || 0) * 100) + '% moan ' + Math.round(ai.moan * 100) + '% penjaga ' + Math.round(ai.penjaga * 100) + '% kena=' + ai.kena + (ai.kelas ? ' kelas ' + Object.entries(ai.kelas).map(([k, v]) => k + ' ' + Math.round(v * 100) + '%').join(' ') : '') + (ai.effat ? ' | EfficientAT inti ' + Math.round(ai.effat.inti * 100) + '% moan ' + Math.round(ai.effat.moan * 100) + '% penjaga ' + Math.round(ai.effat.penjaga * 100) + '%' : ' | EfficientAT tidak ada skor') + (ai.nss ? ' | NotSoSafety small moan ' + Math.round((ai.nss.kecil ? ai.nss.kecil.moan : 0) * 100) + '%' + (ai.nss.besar ? ' base moan ' + Math.round(ai.nss.besar.moan * 100) + '%' : ' base tidak dicek') : ' | NotSoSafety tidak ada skor') + (ai.api ? ' | AI API ' + ai.api.provider + ' skor ' + ai.api.skor + '% jenis ' + (ai.api.jenis || '-') : '')) : 'tidak ada skor (unduh/ffmpeg/model gagal)');
               if (ai && ai.kena) {
                 kena = true;
-                alasan = 'AI lokal mendeteksi suara desah (skor desah ' + Math.round(ai.desah * 100) + '%' + (ai.nss && ai.nss.kecil ? ', model desah ' + Math.round(ai.nss.kecil.moan * 100) + '%' : '') + ')';
+                alasan = ai.api && ai.api.kena
+                  ? 'AI API ' + ai.api.provider + ' mendeteksi suara desah (skor ' + ai.api.skor + '%)'
+                  : 'AI lokal mendeteksi suara desah (skor desah ' + Math.round(ai.desah * 100) + '%' + (ai.nss && ai.nss.kecil ? ', model desah ' + Math.round(ai.nss.kecil.moan * 100) + '%' : '') + ')';
               }
             } catch (err) { logError('[antidesah] cek AI gagal (unduh/ffmpeg):', String(err && err.message || err)); yamnetState.error = String(err && err.message || err); }
           }
@@ -7061,6 +7254,8 @@ function createAntiSwgc(options = {}) {
             ['Suara desah', 'belum disaring di grup ini'],
             ['Model', st.siap ? 'siap ✓' : st.terunduh ? 'terunduh, belum dimuat' : 'belum terunduh'],
           ];
+          const stApi = statusKeyDesah();
+          baris.push(['AI API', stApi.total ? stApi.total + ' key siap' + (stApi.istirahat ? ' (' + stApi.istirahat + ' lagi limit)' : '') : 'belum ada key, lokal saja']);
           if (yamnetState.error && !st.siap) baris.push(['Error', errorAiSingkat(yamnetState.error)]);
           if (yamnetState.skorTerakhir) baris.push(['Cek terakhir', 'desah ' + Math.round(yamnetState.skorTerakhir.desah * 100) + '%']);
           return kartuTeks({
@@ -7089,6 +7284,22 @@ function createAntiSwgc(options = {}) {
           e2.antidesahVn = sub === 'vn on';
           if (e2.antidesahVn && !e2.antidesah) { e2.antidesah = true; e2.antidesahMode = e2.antidesahMode || 'warning'; }
           saveData(data); await replyBanner(teksStatusDesah());
+        }
+        else if (sub === 'apikey' || sub === 'api') {
+          if (!isOwner) { await reply(teksDitolak('KHUSUS OWNER', 'perintah *.antidesah apikey* khusus owner bot.')); return true; }
+          const stApi = statusKeyDesah();
+          await reply(kartuTeks({
+            ikon: '🔑', judul: 'AI API ANTIDESAH',
+            baris: [
+              ['Gemini', stApi.gemini + ' key'],
+              ['OpenRouter', stApi.openrouter + ' key'],
+              ['Lagi limit', stApi.istirahat + ' key istirahat'],
+            ],
+            isi: stApi.total
+              ? 'Audio yang lolos model lokal dicek ulang AI API. Key limit otomatis ganti key berikutnya, semua limit balik ke model lokal.'
+              : 'Belum ada key, antidesah jalan model lokal saja. Pasang key bikinan sendiri biar lebih peka: buat file *apikey-desah.json* di folder panel yang sama dengan antiswgc.cjs, isi {"gemini":["KEY1","KEY2"]} lalu restart panel. Jangan kirim key lewat chat.',
+            langkah: 'Cek lagi: *.antidesah apikey*',
+          }));
         }
         else if (sub === 'model') {
           if (!isOwner) { await reply(teksDitolak('KHUSUS OWNER', 'perintah *.antidesah model* khusus owner bot.')); return true; }
@@ -7869,7 +8080,7 @@ function createAntiSwgc(options = {}) {
     return false;
   }
 
-  return { _porno: { skorPorno, nsfwStatus, pastikanNsfw, cekPornoBuffer, nodeMediaPorno }, _backup: { buatBackup, parseBackup, terapkanBackup, ringkasanBackup, backupAutoStore, backupAutoJatuhTempo, cekBackupAuto, kirimBackupKe }, _autoblock: { autoblockPmStore, tanganiPmMasuk, handleCall }, handleCall, _desah: { muatOrt, errorAiSingkat, pastikanOrt, packStikerDariWebp, nodeMediaDesah, fingerprintPcm, kemiripanSuara, audioDariAudioSticker, skorDesahYamnet, skorDesahEffat, gabungSkorDesah, pastikanEffat, pastikanNssKecil, pastikanNssBesar, cekDesahNssPcm, melJendelaNss, yamnetStatus, pastikanYamnet, cekDesahYamnetPcm, cekDesahAi }, handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksList: tokoTeksList, kategoriUrut: tokoKategoriUrut, sectionsKategori: tokoSectionsKategori, sectionsProduk: tokoSectionsProduk, sectionsCampur: tokoSectionsCampur, grupVarian: tokoGrupVarian, sectionsGrup: tokoSectionsGrup, sectionsVarian: tokoSectionsVarian, teksDetail: tokoTeksDetail, teksOrder: tokoTeksOrder, varian: tokoVarian, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
+  return { _porno: { skorPorno, nsfwStatus, pastikanNsfw, cekPornoBuffer, nodeMediaPorno }, _backup: { buatBackup, parseBackup, terapkanBackup, ringkasanBackup, backupAutoStore, backupAutoJatuhTempo, cekBackupAuto, kirimBackupKe }, _autoblock: { autoblockPmStore, tanganiPmMasuk, handleCall }, handleCall, _desah: { muatOrt, errorAiSingkat, pastikanOrt, packStikerDariWebp, nodeMediaDesah, fingerprintPcm, kemiripanSuara, audioDariAudioSticker, skorDesahYamnet, skorDesahEffat, gabungSkorDesah, pastikanEffat, pastikanNssKecil, pastikanNssBesar, cekDesahNssPcm, melJendelaNss, yamnetStatus, pastikanYamnet, cekDesahYamnetPcm, cekDesahAi, muatKeyDesah, statusKeyDesah, cekDesahApi, parseJawabanDesahApi, daftarKeyDesah }, handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksList: tokoTeksList, kategoriUrut: tokoKategoriUrut, sectionsKategori: tokoSectionsKategori, sectionsProduk: tokoSectionsProduk, sectionsCampur: tokoSectionsCampur, grupVarian: tokoGrupVarian, sectionsGrup: tokoSectionsGrup, sectionsVarian: tokoSectionsVarian, teksDetail: tokoTeksDetail, teksOrder: tokoTeksOrder, varian: tokoVarian, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
     teksOrder: tokoTeksOrder, parseOrder: tokoParseOrder, caraOrder: tokoCaraOrder,
     teksCekOrder: tokoTeksCekOrder, orderMilik: tokoOrderMilik, teksRekap: tokoTeksRekap,
     teksBayar: tokoTeksBayar, linkTestimoni: tokoLinkTestimoni, teksTestimoni: tokoTeksTestimoni,
