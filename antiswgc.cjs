@@ -646,6 +646,7 @@ function createAntiSwgc(options = {}) {
     'jadwalbuka', 'jadwaltutup', 'tesfitur', 'cekapi', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro',
     'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat',
     'antibangrup', 'antiswgc', 'antibug', 'swgc', 'update',
+    'toko', 'list', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'harga', 'order',
     'tiktokdl', 'ytmp4', 'ytmp3', 'instagramdl', 'facebookdl', 'spotifydl', 'capcutdl', 'pindl',
     'mediafiredl', 'githubdl', 'terabox', 'snackvideodl', 'douyindl', 'threaddl', 'aio', 'dl',
     'brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme', 'temagc',
@@ -668,12 +669,428 @@ function createAntiSwgc(options = {}) {
   }
 
   const MENU_CATS = [
+    { id: 'toko', title: 'Toko', desc: 'List produk & harga sinkron web Diamondku', features: ['list', 'produk', 'promo', 'admin', 'ceksinkron'] },
     { id: 'download', title: 'Download', desc: 'Unduh video dan musik dari link', features: [] },
     { id: 'maker', title: 'Maker', desc: 'Buat gambar teks dan fake', features: [] },
     { id: 'game', title: 'Game', desc: 'Permainan grup', features: [] },
     { id: 'sticker', title: 'Sticker', desc: 'Buat stiker brat, qc, dan lainnya', features: [] },
     { id: 'grup', title: 'Grup', desc: 'Semua fitur penjaga grup', features: ['antiswgc', 'antibug', 'antilink', 'antiflood', 'antitag', 'antipromo', 'antiphishing', 'antidelete', 'antiedit', 'antiadd', 'antikudeta', 'antibot', 'newbie', 'antiraid', 'anticulik', 'antijudol', 'antisticker', 'antimedia', 'antiforward', 'antikontak', 'antitoxic', 'slowmode', 'welcome', 'goodbye', 'intro', 'captcha'] },
   ];
+
+  // ============================================================
+  // TOKO DIAMONDKU (kategori terpisah khusus Store)
+  // Bot membaca data langsung dari web toko:
+  // GET https://diamondku-store.my.id/api/store (endpoint publik
+  // yang sama dipakai halaman toko). Produk baru, ubah harga,
+  // diskon/flash sale, dan status tutup sementara di admin web
+  // otomatis ikut tampil di bot. Bot TIDAK menyimpan list manual
+  // dan TIDAK broadcast promo otomatis.
+  // ============================================================
+  const TOKO_URL = 'https://diamondku-store.my.id';
+  const TOKO_NAMA = 'Diamondku Store';
+  const TOKO_CACHE_MS = 60000;
+  const TOKO_CMDS = ['list', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'toko', 'harga', 'order'];
+  const tokoState = { data: null, diambilPada: 0, terakhirGagal: '', sedangAmbil: null };
+  const tokoCooldown = new Map(); // pengirim -> waktu perintah toko terakhir
+
+  function tokoRupiah(n) {
+    const v = Math.max(0, Math.round(Number(n) || 0));
+    return 'Rp' + v.toLocaleString('id-ID');
+  }
+  function tokoNormal(s) {
+    return String(s ?? '').normalize('NFKD').replace(/[̀-ͯ]/g, '')
+      .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+  // Rumus harga sama persis dengan web: normal -> diskon varian -> flash sale.
+  function tokoHargaVarian(item, flash) {
+    const normal = Math.max(0, Math.round(Number(item?.price) || 0));
+    const nilai = Math.max(0, Number(item?.discount_value) || 0);
+    let diskon = 0;
+    if (item?.discount_type === 'percent') diskon = Math.round((normal * Math.min(100, nilai)) / 100);
+    else if (item?.discount_type === 'amount') diskon = Math.round(nilai);
+    diskon = Math.min(normal, diskon);
+    const sesudahDiskon = normal - diskon;
+    const potongFlash = flash
+      ? Math.round((sesudahDiskon * Math.min(90, Number(flash.discount_percent) || 0)) / 100)
+      : 0;
+    return { normal, diskon, potongFlash, total: Math.max(0, sesudahDiskon - potongFlash), adaDiskon: diskon > 0 || potongFlash > 0 };
+  }
+  async function tokoAmbil({ paksa = false, state = tokoState, fetchFn = fetch } = {}) {
+    const sekarang = Date.now();
+    if (!paksa && state.data && sekarang - state.diambilPada < TOKO_CACHE_MS) {
+      return { data: state.data, stale: false, diambilPada: state.diambilPada };
+    }
+    if (state.sedangAmbil) return state.sedangAmbil;
+    state.sedangAmbil = (async () => {
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 10000);
+        let res;
+        try {
+          res = await fetchFn(TOKO_URL + '/api/store', { headers: { Accept: 'application/json' }, signal: ctrl.signal });
+        } finally { clearTimeout(timer); }
+        if (!res?.ok) throw new Error('Web balas HTTP ' + (res?.status ?? '?'));
+        const json = await res.json();
+        if (!json || !Array.isArray(json.products) || !Array.isArray(json.categories)) {
+          throw new Error('Data katalog dari web tidak lengkap');
+        }
+        state.data = json;
+        state.diambilPada = Date.now();
+        state.terakhirGagal = '';
+        return { data: state.data, stale: false, diambilPada: state.diambilPada };
+      } catch (e) {
+        state.terakhirGagal = String(e?.message || e);
+        if (state.data) return { data: state.data, stale: true, diambilPada: state.diambilPada, error: state.terakhirGagal };
+        throw e;
+      } finally { state.sedangAmbil = null; }
+    })();
+    return state.sedangAmbil;
+  }
+  function tokoFlash(data, productId, sekarang = Date.now()) {
+    const list = Array.isArray(data?.flash_sales) ? data.flash_sales : [];
+    return list
+      .filter((f) => f?.product_id === productId && Number(f.starts_at) <= sekarang && Number(f.ends_at) > sekarang)
+      .sort((a, b) => Number(b.discount_percent) - Number(a.discount_percent))[0] || null;
+  }
+  function tokoVarian(data, productId) {
+    const items = Array.isArray(data?.items) ? data.items : [];
+    return items.filter((i) => i?.product_id === productId && i?.enabled !== false)
+      .slice().sort((a, b) => (Number(a?.price) || 0) - (Number(b?.price) || 0));
+  }
+  function tokoHargaMulai(data, produk, sekarang = Date.now()) {
+    const varian = tokoVarian(data, produk?.id);
+    if (!varian.length) return null;
+    const flash = tokoFlash(data, produk.id, sekarang);
+    return Math.min(...varian.map((v) => tokoHargaVarian(v, flash).total));
+  }
+  function tokoKategori(data) {
+    const cats = Array.isArray(data?.categories) ? data.categories : [];
+    const prods = Array.isArray(data?.products) ? data.products : [];
+    return cats.map((c) => ({ ...c, produk: prods.filter((p) => p?.category_id === c.id) }))
+      .filter((c) => c.produk.length > 0);
+  }
+  function tokoCari(data, kataKunci) {
+    const q = tokoNormal(kataKunci);
+    if (!q) return { jenis: 'kosong', daftar: [] };
+    const prods = Array.isArray(data?.products) ? data.products : [];
+    const cats = tokoKategori(data);
+    const katCocok = cats.filter((c) => {
+      const n = tokoNormal(c.name);
+      return n === q || n.includes(q) || q.includes(n);
+    });
+    const skor = (p) => {
+      const n = tokoNormal(p.name);
+      if (n === q) return 100;
+      if (n.startsWith(q)) return 80;
+      if (n.includes(q)) return 60;
+      const kata = q.split(' ').filter(Boolean);
+      if (kata.length > 1 && kata.every((k) => n.includes(k))) return 40;
+      return 0;
+    };
+    const prodCocok = prods.map((p) => ({ p, s: skor(p) })).filter((x) => x.s > 0).sort((a, b) => b.s - a.s);
+    if (prodCocok.length && prodCocok[0].s >= 80) {
+      const teratas = prodCocok.filter((x) => x.s === prodCocok[0].s);
+      if (teratas.length === 1) return { jenis: 'produk', produk: teratas[0].p };
+      return { jenis: 'banyak', daftar: teratas.map((x) => x.p) };
+    }
+    if (katCocok.length === 1 && !prodCocok.length) return { jenis: 'kategori', kategori: katCocok[0] };
+    if (prodCocok.length === 1) return { jenis: 'produk', produk: prodCocok[0].p };
+    if (prodCocok.length > 1) return { jenis: 'banyak', daftar: prodCocok.slice(0, 10).map((x) => x.p) };
+    if (katCocok.length >= 1) return { jenis: 'kategori', kategori: katCocok[0] };
+    return { jenis: 'kosong', daftar: [] };
+  }
+  function tokoLinkProduk(produk) {
+    return TOKO_URL + '/?produk=' + encodeURIComponent(produk?.id || '');
+  }
+  function tokoLinkOperator(op, pesan) {
+    const kontak = String(op?.phone || '').trim();
+    if (!kontak) return '';
+    if (kontak.startsWith('wagr:')) return kontak.slice(5);
+    if (kontak.startsWith('tg:')) {
+      const target = kontak.slice(3);
+      return /^[A-Za-z0-9_]{5,32}$/.test(target) ? 'https://t.me/' + target + '?text=' + encodeURIComponent(pesan) : '';
+    }
+    let nomor = kontak.replace(/\D/g, '');
+    if (nomor.startsWith('0')) nomor = '62' + nomor.slice(1);
+    return nomor.length >= 8 ? 'https://wa.me/' + nomor + '?text=' + encodeURIComponent(pesan) : '';
+  }
+  function tokoLinkAdmin(data, pesan = 'Halo Admin, saya mau tanya / order. Tolong dibantu ya.') {
+    const custom = String(data?.settings?.support_button_url || '').trim();
+    if (/^https:\/\//i.test(custom)) {
+      if (/^https:\/\/(wa\.me|api\.whatsapp\.com|t\.me)\//i.test(custom) && !/[?&]text=/.test(custom)) {
+        return custom + (custom.includes('?') ? '&' : '?') + 'text=' + encodeURIComponent(pesan);
+      }
+      return custom;
+    }
+    const ops = Array.isArray(data?.operators) ? data.operators : [];
+    return tokoLinkOperator(ops.find((o) => o?.enabled !== false && o?.phone), pesan);
+  }
+  function tokoSisa(ms) {
+    const detik = Math.max(0, Math.floor(ms / 1000));
+    const hari = Math.floor(detik / 86400);
+    const jam = Math.floor((detik % 86400) / 3600);
+    const menit = Math.floor((detik % 3600) / 60);
+    if (hari > 0) return hari + ' hari ' + jam + ' jam lagi';
+    if (jam > 0) return jam + ' jam ' + menit + ' menit lagi';
+    if (menit > 0) return menit + ' menit lagi';
+    return 'sebentar lagi';
+  }
+  function tokoJam(epochMs) {
+    try {
+      return new Date(epochMs).toLocaleString('id-ID', {
+        timeZone: 'Asia/Jakarta', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
+      }) + ' WIB';
+    } catch { return new Date(epochMs).toISOString(); }
+  }
+  const TOKO_GARIS = '━━━━━━━━━━━━━━━';
+  function tokoPotong(teks, maks = 3400) {
+    const bagian = [];
+    let sisa = String(teks || '');
+    while (sisa.length > maks) {
+      let i = sisa.lastIndexOf('\n', maks);
+      if (i < maks * 0.5) i = maks;
+      bagian.push(sisa.slice(0, i).trim());
+      sisa = sisa.slice(i).trim();
+    }
+    if (sisa) bagian.push(sisa);
+    return bagian.length ? bagian : [''];
+  }
+  function tokoCatatanStale(hasil) {
+    return hasil?.stale
+      ? '\n\n⚠️ Web lagi tidak bisa dihubungi, ini data terakhir per ' + tokoJam(hasil.diambilPada) + '. Harga final cek di web/admin ya.'
+      : '';
+  }
+  function tokoBarisProduk(data, p, sekarang) {
+    if (p?.is_closed) return '⛔ *' + p.name + '* — TUTUP SEMENTARA';
+    const mulai = tokoHargaMulai(data, p, sekarang);
+    const flash = tokoFlash(data, p.id, sekarang);
+    let s = '▸ *' + p.name + '*' + (mulai != null ? ' — mulai ' + tokoRupiah(mulai) : '');
+    if (flash) s += ' 🔥 FLASH SALE -' + Number(flash.discount_percent) + '%';
+    return s;
+  }
+  function tokoTeksKategori(data, kat, sekarang) {
+    let s = '🗂️ *' + String(kat.name || '').toUpperCase() + '*\n' + TOKO_GARIS + '\n';
+    s += kat.produk.map((p) => tokoBarisProduk(data, p, sekarang)).join('\n');
+    s += '\n\nKetik *.produk <nama>* buat lihat varian & harga lengkap.\nContoh: *.produk ' +
+      String(kat.produk.find((p) => !p.is_closed)?.name || kat.produk[0]?.name || 'netflix').toLowerCase() + '*';
+    return s;
+  }
+  function tokoTeksDetail(data, p, sekarang) {
+    const flash = tokoFlash(data, p.id, sekarang);
+    const varian = tokoVarian(data, p.id);
+    let s = '🛍️ *' + p.name + '*\n' + TOKO_GARIS + '\n';
+    if (p.description) s += String(p.description).trim() + '\n';
+    if (p.is_closed) {
+      s += '\n⛔ *TUTUP SEMENTARA*\nProduk ini lagi gangguan/tutup sementara, belum bisa diorder.\n' +
+        'Cek lagi nanti atau tanya admin ya.\n\n👤 Chat admin: ' + (tokoLinkAdmin(data) || TOKO_URL) +
+        '\n🌐 Web: ' + TOKO_URL;
+      return s;
+    }
+    if (flash) {
+      s += '🔥 *FLASH SALE -' + Number(flash.discount_percent) + '%* — berakhir ' +
+        tokoSisa(Number(flash.ends_at) - sekarang) + '\n';
+    }
+    if (!varian.length) {
+      s += '\nVarian belum tersedia di web. Tanya admin ya.\n👤 ' + (tokoLinkAdmin(data) || TOKO_URL);
+      return s;
+    }
+    const MAKS_VARIAN = 40; // produk top up bisa 100+ varian, jangan banjir pesan
+    const tampil = varian.slice(0, MAKS_VARIAN);
+    s += '\n*Pilihan varian' + (varian.length > MAKS_VARIAN ? ' (' + MAKS_VARIAN + ' termurah dari ' + varian.length + ')' : '') + ':*\n';
+    s += tampil.map((v) => {
+      const h = tokoHargaVarian(v, flash);
+      const stokHabis = v?.stock_enabled && Number(v?.stock_quantity) <= 0;
+      let baris = '▸ ' + (v.name || 'Varian') + ' — ';
+      if (h.adaDiskon) baris += '~' + tokoRupiah(h.normal) + '~ *' + tokoRupiah(h.total) + '*';
+      else baris += '*' + tokoRupiah(h.total) + '*';
+      if (stokHabis) baris += ' (stok habis)';
+      return baris;
+    }).join('\n');
+    if (varian.length > MAKS_VARIAN) {
+      s += '\n…dan ' + (varian.length - MAKS_VARIAN) + ' varian lain, lengkapnya di link web di bawah.';
+    }
+    s += '\n\n🛒 Order di web: ' + tokoLinkProduk(p);
+    const admin = tokoLinkAdmin(data, 'Halo Admin ' + TOKO_NAMA + ', saya mau order ' + p.name + '. Tolong dibantu ya.');
+    if (admin) s += '\n👤 Chat admin: ' + admin;
+    s += '\n\nHarga di atas sama persis dengan di web dan berubah otomatis kalau ada promo.';
+    return s;
+  }
+  // Daftar fitur kategori Toko (menu step 2: nama fitur saja, satu per baris)
+  function tokoDaftarFitur() {
+    return '*Toko — ' + TOKO_NAMA + '*\n\n' +
+      '● *.list*\n● *.produk*\n● *.promo*\n● *.admin*\n● *.ceksinkron*\n\n' +
+      'List produk & harga sinkron otomatis dari web ' + TOKO_URL + '\n' +
+      'Contoh: *.produk mobile legends*\n\nKetik .menu untuk kembali ke kategori.';
+  }
+  async function tokoKirim(sock, jid, msg, balasan) {
+    try {
+      if (balasan?.image) {
+        try {
+          await sock.sendMessage(jid, { image: { url: balasan.image }, caption: balasan.caption || '' }, { quoted: msg });
+          if (balasan.text && balasan.text !== balasan.caption) {
+            for (const t of tokoPotong(balasan.text)) await sock.sendMessage(jid, { text: t }, { quoted: msg });
+          }
+          return;
+        } catch (e) { log('toko: kirim gambar gagal, pakai teks:', e?.message); }
+      }
+      const teksList = balasan?.texts || [balasan?.text || ''];
+      for (const t of teksList) {
+        for (const bagian of tokoPotong(t)) await sock.sendMessage(jid, { text: bagian }, { quoted: msg });
+      }
+    } catch (e) { log('toko: kirim balasan gagal:', e?.message); }
+  }
+  function tokoDetailBalasan(data, p, sekarang, hasil) {
+    const teks = tokoTeksDetail(data, p, sekarang) + tokoCatatanStale(hasil);
+    const gambar = /^https:\/\//i.test(String(p?.image_url || '')) ? String(p.image_url) : '';
+    if (gambar && !p?.is_closed) {
+      return { image: gambar, caption: teks.length <= 1000 ? teks : '🛍️ *' + p.name + '*', text: teks };
+    }
+    return { texts: tokoPotong(teks) };
+  }
+  async function tokoTangani(sock, msg, cmd, arg, isOwner) {
+    const jid = msg.key && msg.key.remoteJid;
+    const reply = (t) => sock.sendMessage(jid, { text: t }, { quoted: msg }).catch(() => {});
+    try {
+      if (cmd === 'toko') { await reply(tokoDaftarFitur()); return true; }
+      if (cmd === 'ceksinkron') {
+        if (!isOwner) { await reply('Perintah ini khusus owner bot.'); return true; }
+        let hasil;
+        try { hasil = await tokoAmbil({ paksa: true }); }
+        catch (e) { await reply('🔄 *CEK SINKRON WEB*\n❌ Web tidak terjangkau dan bot belum punya data terakhir.\nError: ' + String(e?.message || e)); return true; }
+        const data = hasil.data;
+        const sekarang = Date.now();
+        const prods = data.products || [];
+        const contoh = prods.find((p) => !p.is_closed && tokoHargaMulai(data, p, sekarang) != null) || prods[0];
+        const flashJalan = (data.flash_sales || []).filter(
+          (f) => Number(f.starts_at) <= sekarang && Number(f.ends_at) > sekarang).length;
+        let s = '🔄 *CEK SINKRON WEB*\n' + TOKO_GARIS + '\n' +
+          'Sumber: ' + TOKO_URL + '/api/store\n' +
+          'Status: ' + (hasil.stale ? '⚠️ web tidak terjangkau, pakai data terakhir' : '✅ tersambung, data segar') + '\n' +
+          'Data diambil: ' + tokoJam(hasil.diambilPada) + '\n' +
+          'Kategori: ' + tokoKategori(data).length + '\n' +
+          'Produk terbaca: ' + prods.length + '\n' +
+          'Varian terbaca: ' + (data.items || []).length + '\n' +
+          'Produk tutup sementara: ' + prods.filter((p) => p?.is_closed).length + '\n' +
+          'Flash sale jalan: ' + flashJalan + '\n';
+        if (contoh) {
+          const mulai = tokoHargaMulai(data, contoh, sekarang);
+          s += 'Contoh: *' + contoh.name + '*' + (mulai != null ? ' mulai ' + tokoRupiah(mulai) : '') + '\n';
+        }
+        s += '\nProduk/diskon baru di web tampil di bot maksimal 60 detik kemudian (cache).';
+        await reply(s);
+        return true;
+      }
+      // cooldown anti-spam toko per pengirim (owner bebas)
+      if (!isOwner) {
+        const kunci = (jidId(msg.key.participantAlt) || jidId(msg.key.participant) || jidId(jid)) + '|' + cmd;
+        const terakhir = tokoCooldown.get(kunci) || 0;
+        if (Date.now() - terakhir < 2500) return true;
+        tokoCooldown.set(kunci, Date.now());
+        if (tokoCooldown.size > 500) tokoCooldown.clear();
+      }
+      let hasil;
+      try { hasil = await tokoAmbil(); }
+      catch (e) {
+        await reply('⚠️ Maaf, katalog web lagi tidak bisa dihubungi dan bot belum punya data terakhir.\n' +
+          'Coba lagi sebentar lagi, atau langsung ke web: ' + TOKO_URL);
+        return true;
+      }
+      const data = hasil.data;
+      const sekarang = Date.now();
+      if (cmd === 'list') {
+        const kats = tokoKategori(data);
+        const totalProduk = (data.products || []).length;
+        const adaFlash = (data.flash_sales || []).some(
+          (f) => Number(f.starts_at) <= sekarang && Number(f.ends_at) > sekarang);
+        let s = '💎 *' + TOKO_NAMA.toUpperCase() + '*\n' +
+          'List produk & harga sinkron langsung dari web, jadi selalu yang terbaru.\n' +
+          TOKO_GARIS + '\n*Kategori (' + totalProduk + ' produk):*\n';
+        s += kats.map((k, i) => (i + 1) + '. *' + k.name + '* (' + k.produk.length + ' produk)').join('\n');
+        s += '\n' + TOKO_GARIS + '\n*Perintah:*\n' +
+          '▸ *.produk* — semua produk + harga mulai\n' +
+          '▸ *.produk <nama>* — varian & harga lengkap\n' +
+          '▸ *.promo* — diskon & flash sale yang lagi jalan\n' +
+          '▸ *.admin* — chat admin\n\n' +
+          (adaFlash ? '🔥 Lagi ada FLASH SALE, ketik *.promo* ya!\n' : '') +
+          '🌐 Web: ' + TOKO_URL + tokoCatatanStale(hasil);
+        await tokoKirim(sock, jid, msg, { text: s });
+        return true;
+      }
+      if (cmd === 'promo' || cmd === 'flashsale') {
+        const baris = [];
+        for (const p of data.products || []) {
+          if (p?.is_closed) continue;
+          const flash = tokoFlash(data, p.id, sekarang);
+          const adaDiskonVarian = tokoVarian(data, p.id).some((v) => tokoHargaVarian(v, null).diskon > 0);
+          if (!flash && !adaDiskonVarian) continue;
+          const mulai = tokoHargaMulai(data, p, sekarang);
+          let s = '🔥 *' + p.name + '*';
+          if (flash) s += ' — FLASH SALE -' + Number(flash.discount_percent) + '% (berakhir ' + tokoSisa(Number(flash.ends_at) - sekarang) + ')';
+          else s += ' — lagi diskon';
+          if (mulai != null) s += '\nmulai *' + tokoRupiah(mulai) + '*';
+          s += '\n🛒 ' + tokoLinkProduk(p);
+          baris.push(s);
+        }
+        if (!baris.length) {
+          await reply('🏷️ *PROMO ' + TOKO_NAMA.toUpperCase() + '*\n\nBelum ada diskon/flash sale yang lagi jalan.\n' +
+            'Ketik *.produk* buat lihat semua produk, promo baru di web otomatis muncul di sini.\n🌐 ' + TOKO_URL + tokoCatatanStale(hasil));
+        } else {
+          await tokoKirim(sock, jid, msg, { texts: tokoPotong('🏷️ *PROMO LAGI JALAN*\n' + TOKO_GARIS + '\n' + baris.join('\n\n') +
+            '\n\nKetik *.produk <nama>* buat varian lengkapnya.' + tokoCatatanStale(hasil)) });
+        }
+        return true;
+      }
+      if (cmd === 'admin') {
+        const settings = data.settings || {};
+        const status = settings.admin_status === 'istirahat' ? 'Admin lagi istirahat 🟡'
+          : settings.admin_status === 'offline' ? 'Admin lagi offline 🔴' : 'Admin lagi online ⚡';
+        let s = '👤 *CHAT ADMIN ' + TOKO_NAMA.toUpperCase() + '*\n' + status + '\n' + TOKO_GARIS + '\n';
+        const utama = tokoLinkAdmin(data);
+        if (utama) s += 'Chat admin: ' + utama + '\n';
+        const ops = (data.operators || []).filter((o) => o?.enabled !== false && o?.phone);
+        if (ops.length > 1) {
+          s += '\nAdmin yang bisa dipilih:\n' + ops.map((o) => {
+            const link = tokoLinkOperator(o, 'Halo Admin, saya mau tanya / order. Tolong dibantu ya.');
+            return '▸ ' + (o.name || 'Admin') + (link ? ' — ' + link : '');
+          }).join('\n') + '\n';
+        }
+        s += '\n🌐 Order langsung di web: ' + TOKO_URL + tokoCatatanStale(hasil);
+        await reply(s);
+        return true;
+      }
+      // .produk / .order / .harga / .kategori
+      if (cmd === 'kategori' || arg) {
+        const r = tokoCari(data, arg);
+        if (r.jenis === 'produk') { await tokoKirim(sock, jid, msg, tokoDetailBalasan(data, r.produk, sekarang, hasil)); return true; }
+        if (r.jenis === 'kategori') { await tokoKirim(sock, jid, msg, { text: tokoTeksKategori(data, r.kategori, sekarang) + tokoCatatanStale(hasil) }); return true; }
+        if (r.jenis === 'banyak') {
+          await reply('🔎 Ketemu beberapa produk mirip *' + arg + '*:\n' +
+            r.daftar.map((p) => tokoBarisProduk(data, p, sekarang)).join('\n') +
+            '\n\nKetik *.produk <nama lengkapnya>* ya.' + tokoCatatanStale(hasil));
+          return true;
+        }
+        const kats = tokoKategori(data).map((k) => k.name).join(', ');
+        await reply('🔎 Produk *' + arg + '* tidak ketemu di katalog web.\n' +
+          'Coba ketik *.produk* buat lihat semua, atau *.list*.\nKategori yang ada: ' + kats +
+          '\n🌐 ' + TOKO_URL + tokoCatatanStale(hasil));
+        return true;
+      }
+      // .produk tanpa nama: semua produk per kategori
+      let s = '🛍️ *SEMUA PRODUK ' + TOKO_NAMA.toUpperCase() + '*\nHarga sinkron dari web ' + TOKO_URL + '\n';
+      for (const kat of tokoKategori(data)) {
+        s += '\n🗂️ *' + String(kat.name || '').toUpperCase() + '*\n';
+        s += kat.produk.map((p) => tokoBarisProduk(data, p, sekarang)).join('\n') + '\n';
+      }
+      s += '\nKetik *.produk <nama>* buat varian & harga lengkap.' + tokoCatatanStale(hasil);
+      await tokoKirim(sock, jid, msg, { texts: tokoPotong(s) });
+      return true;
+    } catch (e) {
+      log('toko: error perintah .' + cmd + ':', e?.message);
+      await reply('⚠️ Maaf, perintah toko lagi error. Coba lagi sebentar lagi ya, atau langsung ke web: ' + TOKO_URL);
+      return true;
+    }
+  }
+
   const gameSesi = new Map();
   // ============================================================
   // GAME LANJUTAN + KONVERSI MEDIA (ditulis ulang dari perilaku
@@ -2430,6 +2847,9 @@ function createAntiSwgc(options = {}) {
         try { await sock.sendMessage(groupJid, { delete: msg.key }); } catch {}
         return true;
       }
+      // perintah toko bot sendiri (.promo/.produk dll) bukan promosi member:
+      // jangan sampai dihapus guard antipromo/antilink sebelum handler jalan
+      if (/^[.!#/](list|produk|promo|flashsale|admin|ceksinkron|kategori|toko|harga|order)\b/i.test(text.trim())) return false;
       // mute
       if (e.mutes.includes(sid)) {
         try { await sock.sendMessage(groupJid, { delete: msg.key }); } catch {}
@@ -2744,7 +3164,7 @@ function createAntiSwgc(options = {}) {
       await reply('Perintah *.' + cmd + '* tidak ditemukan. Mungkin maksudmu:\n' + dekat.join('\n'));
       return true;
     }
-    if (!inGroup && !['menu', 'help', 'ping', 'menulist', 'fitur', 'suitpvp'].includes(cmd)) { await reply('Perintah ini khusus di dalam grup.'); return true; }
+    if (!inGroup && !['menu', 'help', 'ping', 'menulist', 'fitur', 'suitpvp', ...TOKO_CMDS].includes(cmd)) { await reply('Perintah ini khusus di dalam grup.'); return true; }
 
     if (['addowner', 'delowner', 'listowner'].includes(cmd)) {
       if (!isOwner) { await reply('Perintah ini khusus owner bot.'); return true; }
@@ -2777,7 +3197,7 @@ function createAntiSwgc(options = {}) {
     const g = groupData(groupJid);
     const e = g.extra;
     // menu/ping tidak butuh metadata grup, jangan sampai nyangkut di situ
-    const skipMeta = ['menu', 'help', 'ping', 'menulist', 'fitur'].includes(cmd);
+    const skipMeta = ['menu', 'help', 'ping', 'menulist', 'fitur', ...TOKO_CMDS].includes(cmd);
     const { isAdmin, botAdmin, metadata, participants } = skipMeta
       ? { isAdmin: false, botAdmin: false, metadata: null, participants: [] }
       : await senderIsAdmin(sock, groupJid, sender, msg.key.participantAlt);
@@ -2804,6 +3224,10 @@ function createAntiSwgc(options = {}) {
       let footerMenu = '';
       let isi = 'Penjaga grup WhatsApp. Pilih kategori dulu, fiturnya diaktifkan manual oleh admin.';
       const cat = MENU_CATS.find((c) => c.id === arg.toLowerCase());
+      if (cat && cat.id === 'toko') {
+        await reply(tokoDaftarFitur());
+        return true;
+      }
       if (cat) {
         const baris = cat.features.length
           ? cat.features.map((f) => {
@@ -2889,7 +3313,7 @@ function createAntiSwgc(options = {}) {
           '╭───────⬡「 INFO BOT 」\n' +
           '│ ✦ NAMA    : *AntiSWGC*\n' +
           '│ ✦ VERSI   : 1.0\n' +
-          '│ ✦ FITUR   : 60+\n' +
+          '│ ✦ FITUR   : 65+\n' +
           '│ ✦ MODE    : GRUP\n' +
           '│ ✦ PREFIX  : ```[.]```\n' +
           '│ ✦ RUNTIME : ' + uptime + '\n' +
@@ -2943,6 +3367,7 @@ function createAntiSwgc(options = {}) {
       return true;
     }
     if (cmd === 'ping') { await reply('Pong! Bot aktif ✅'); return true; }
+    if (TOKO_CMDS.includes(cmd)) { return tokoTangani(sock, msg, cmd, arg, isOwner); }
 
     if (cmd === 'guard' || cmd === 'fitur') {
       const lines = GUARD_FEATURES.map((f) => {
@@ -3147,6 +3572,23 @@ function createAntiSwgc(options = {}) {
       hasil.push('● botmode self/public logika siap');
       hasil.push('● acc/cekidgc/delppgc/clearchat perintah siap');
       hasil.push((cekAdmin.botAdmin ? '●' : '○') + ' bot admin grup' + (cekAdmin.botAdmin ? '' : ' GAGAL, jadikan bot admin'));
+      // kategori Toko: dicek beneran ambil katalog web + logika harga/fallback
+      try {
+        const hToko = tokoHargaVarian({ price: 20000, discount_type: 'percent', discount_value: 10 }, { discount_percent: 20 });
+        hasil.push((hToko.total === 14400 ? '✅' : '❌') + ' toko harga diskon+flash (dicek beneran) ' + tokoRupiah(hToko.total));
+        const kat = await tokoAmbil({ paksa: true });
+        const nProduk = (kat.data.products || []).length;
+        hasil.push((nProduk > 0 ? '✅' : '❌') + ' toko sinkron web (dicek beneran) ' + nProduk + ' produk terbaca' + (kat.stale ? ', data terakhir' : ''));
+        const contohToko = (kat.data.products || [])[0];
+        const ketemuToko = contohToko ? tokoCari(kat.data, contohToko.name) : { jenis: 'kosong' };
+        hasil.push(((ketemuToko.jenis === 'produk' || ketemuToko.jenis === 'banyak') ? '✅' : '❌') + ' toko pencarian produk (dicek beneran)');
+        const statePalsu = { data: { categories: [], products: [{ id: 'x', name: 'Contoh' }], items: [] }, diambilPada: Date.now() - 999999, terakhirGagal: '', sedangAmbil: null };
+        const fb = await tokoAmbil({ state: statePalsu, fetchFn: async () => { throw new Error('web down (simulasi)'); } });
+        hasil.push((fb.stale === true ? '✅' : '❌') + ' toko fallback data terakhir saat web down (dicek beneran)');
+      } catch (e) {
+        hasil.push('❌ toko sinkron web GAGAL: ' + String(e?.message || e));
+      }
+      hasil.push('📋 toko tombol/gambar produk di WA asli terdaftar, bukti sesudah .update + tes manual');
       hasil.push('Catatan: admin dan owner bebas guard, tes pakai nomor member biasa.');
       await reply('*Hasil Cek Otomatis*\n' + hasil.join('\n'));
       return true;
@@ -4061,7 +4503,7 @@ function createAntiSwgc(options = {}) {
     return false;
   }
 
-  return { handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard };
+  return { handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, MENU_CATS, TOKO_CMDS } };
 }
 
 module.exports = { createAntiSwgc, isGroupStatusMessage, bugReason };
