@@ -968,7 +968,7 @@ function createAntiSwgc(options = {}) {
     'jadwalbuka', 'jadwaltutup', 'tesfitur', 'cekapi', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro',
     'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat',
     'antibangrup', 'antiswgc', 'antibug', 'antivirtex', 'swgc', 'update',
-    'toko', 'list', 'listkat', 'listproduk', 'listhalaman', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'harga', 'order', 'cekorder', 'rekap', 'bayar', 'setbayar', 'testimoni', 'settestimoni', 'caraorder', 'garansi', 'setgaransi', 'notifpromo', 'sambutanorder', 'proses', 'done', 'cekproses', 'antrian', 'ff', 'ml', 'mlbb', 'pubg', 'mcgg', 'fc', 'bs', 'netflix', 'capcut', 'canva', 'am',
+    'toko', 'list', 'listkat', 'listproduk', 'listhalaman', 'listgrup', 'listvarian', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'harga', 'order', 'cekorder', 'rekap', 'bayar', 'setbayar', 'testimoni', 'settestimoni', 'caraorder', 'garansi', 'setgaransi', 'notifpromo', 'sambutanorder', 'proses', 'done', 'cekproses', 'antrian', 'ff', 'ml', 'mlbb', 'pubg', 'mcgg', 'fc', 'bs', 'netflix', 'capcut', 'canva', 'am',
     'tiktokdl', 'ytmp4', 'ytmp3', 'instagramdl', 'facebookdl', 'spotifydl', 'capcutdl', 'pindl',
     'mediafiredl', 'githubdl', 'terabox', 'snackvideodl', 'douyindl', 'threaddl', 'aio', 'dl',
     'brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme', 'temagc',
@@ -1011,7 +1011,7 @@ function createAntiSwgc(options = {}) {
   const TOKO_URL = 'https://diamondku-store.my.id';
   const TOKO_NAMA = 'Diamondku Store';
   const TOKO_CACHE_MS = 60000;
-  const TOKO_CMDS = ['list', 'listkat', 'listproduk', 'listhalaman', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'toko', 'harga', 'order', 'cekorder', 'rekap', 'bayar', 'setbayar', 'testimoni', 'settestimoni', 'caraorder', 'garansi', 'setgaransi', 'notifpromo', 'sambutanorder', 'proses', 'done', 'cekproses', 'antrian',
+  const TOKO_CMDS = ['list', 'listkat', 'listproduk', 'listhalaman', 'listgrup', 'listvarian', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'toko', 'harga', 'order', 'cekorder', 'rekap', 'bayar', 'setbayar', 'testimoni', 'settestimoni', 'caraorder', 'garansi', 'setgaransi', 'notifpromo', 'sambutanorder', 'proses', 'done', 'cekproses', 'antrian',
     'ff', 'ml', 'mlbb', 'pubg', 'mcgg', 'fc', 'bs', 'netflix', 'capcut', 'canva', 'am'];
   // Shortcut langsung ke detail produk. .tt/.ig/.yt TIDAK diambil alih
   // (sudah jadi singkatan download), tapi .produk tt / .produk ig tetap nyambung.
@@ -1095,10 +1095,47 @@ function createAntiSwgc(options = {}) {
       .filter((f) => f?.product_id === productId && Number(f.starts_at) <= sekarang && Number(f.ends_at) > sekarang)
       .sort((a, b) => Number(b.discount_percent) - Number(a.discount_percent))[0] || null;
   }
+  function tokoUrutWeb(a, b) {
+    const sa = Number(a?.sort_order), sb = Number(b?.sort_order);
+    const va = Number.isFinite(sa) ? sa : Number.MAX_SAFE_INTEGER;
+    const vb = Number.isFinite(sb) ? sb : Number.MAX_SAFE_INTEGER;
+    return va - vb;
+  }
+  // Varian urutan persis web (sort_order), TIDAK urut termurah/campur
+  // (acc user 28 Des 2026). Harga mulai tetap dihitung dari semua varian.
   function tokoVarian(data, productId) {
     const items = Array.isArray(data?.items) ? data.items : [];
     return items.filter((i) => i?.product_id === productId && i?.enabled !== false)
-      .slice().sort((a, b) => (Number(a?.price) || 0) - (Number(b?.price) || 0));
+      .slice().sort(tokoUrutWeb);
+  }
+  // Kelompok varian persis item_groups web: grup urut sort_order web,
+  // varian di dalam grup urut sort_order web, yang tanpa grup (atau
+  // grupnya sudah tidak ada/mati) jadi VARIAN LAINNYA paling bawah.
+  function tokoGrupVarian(data, produk) {
+    const varian = tokoVarian(data, produk?.id);
+    const grupWeb = (Array.isArray(data?.item_groups) ? data.item_groups : [])
+      .filter((g) => g?.product_id === produk?.id && g?.enabled !== false)
+      .slice().sort(tokoUrutWeb);
+    const hasil = [];
+    const terpakai = new Set();
+    for (const g of grupWeb) {
+      const isi = varian.filter((v) => String(v?.group_id ?? '') === String(g.id));
+      if (!isi.length) continue;
+      isi.forEach((v) => terpakai.add(v));
+      hasil.push({ id: String(g.id), nama: String(g.name || 'Grup'), varian: isi });
+    }
+    const lainnya = varian.filter((v) => !terpakai.has(v));
+    if (lainnya.length) hasil.push({ id: 'lainnya', nama: 'Varian Lainnya', varian: lainnya });
+    return hasil;
+  }
+  function tokoBarisVarian(v, flash) {
+    const h = tokoHargaVarian(v, flash);
+    const stokHabis = v?.stock_enabled && Number(v?.stock_quantity) <= 0;
+    let baris = '• ' + (v.name || 'Varian') + ' — ';
+    if (h.adaDiskon) baris += '~' + tokoRupiah(h.normal) + '~ *' + tokoRupiah(h.total) + '*';
+    else baris += '*' + tokoRupiah(h.total) + '*';
+    if (stokHabis) baris += ' (stok habis)';
+    return baris;
   }
   function tokoHargaMulai(data, produk, sekarang = Date.now()) {
     const varian = tokoVarian(data, produk?.id);
@@ -1314,6 +1351,49 @@ function createAntiSwgc(options = {}) {
     });
     return [{ title: 'Semua produk • halaman ' + hal + ' dari ' + totalHalaman, rows }];
   }
+  // Filter detail produk: Pilih Grup -> sheet grup item web (termasuk
+  // Varian Lainnya) -> sheet varian 9 + Varian berikutnya -> ketuk
+  // varian -> format order terisi varian + harga.
+  function tokoSectionsGrup(data, produk) {
+    return [{
+      title: tokoPotongRow('Grup ' + String(produk?.name || ''), 72),
+      rows: tokoGrupVarian(data, produk).map((g) => ({
+        title: tokoPotongRow(String(g.nama).toUpperCase(), 24),
+        description: tokoPotongRow(g.varian.length + ' varian' +
+          (String(g.nama).length > 24 ? ' • ' + g.nama : ''), 72),
+        id: '.listgrup ' + encodeURIComponent(String(produk?.id ?? '')) + ' ' +
+          encodeURIComponent(g.id),
+      })),
+    }];
+  }
+  function tokoSectionsVarian(data, produk, grup, halaman = 1, sekarang = Date.now()) {
+    const semua = grup?.varian || [];
+    const perHalaman = semua.length > 10 ? 9 : 10;
+    const totalHalaman = Math.max(1, Math.ceil(semua.length / perHalaman));
+    const hal = Math.min(Math.max(1, Number(halaman) || 1), totalHalaman);
+    const flash = tokoFlash(data, produk?.id, sekarang);
+    const rows = semua.slice((hal - 1) * perHalaman, hal * perHalaman).map((v) => {
+      const h = tokoHargaVarian(v, flash);
+      const stokHabis = v?.stock_enabled && Number(v?.stock_quantity) <= 0;
+      const ket = tokoRupiah(h.total) + (stokHabis ? ' • stok habis' : '');
+      return {
+        title: tokoPotongRow(v.name || 'Varian', 24),
+        description: tokoPotongRow((String(v.name || '').length > 24 ? v.name + ' • ' : '') + ket, 72),
+        id: '.listvarian ' + encodeURIComponent(String(produk?.id ?? '')) + ' ' +
+          encodeURIComponent(String(v.id ?? '')),
+      };
+    });
+    if (hal < totalHalaman) rows.push({
+      title: 'Varian berikutnya',
+      description: 'halaman ' + (hal + 1) + ' dari ' + totalHalaman,
+      id: '.listgrup ' + encodeURIComponent(String(produk?.id ?? '')) + ' ' +
+        encodeURIComponent(grup.id) + ' ' + (hal + 1),
+    });
+    const judulSection = totalHalaman > 1
+      ? tokoPotongRow(String(grup?.nama || '') + ' • halaman ' + hal + ' dari ' + totalHalaman, 72)
+      : tokoPotongRow(String(grup?.nama || ''), 72);
+    return [{ title: judulSection, rows }];
+  }
   function tokoTeksListKategori(kat) {
     return '💎 *' + TOKO_NAMA.toUpperCase() + '*\n' + TOKO_GARIS_TIPIS + '\n' +
       '*' + String(kat.name || '').toUpperCase() + '*\n' +
@@ -1366,24 +1446,31 @@ function createAntiSwgc(options = {}) {
       s += '\n' + labelTeks('Akibat') + ' varian belum tersedia di web, produk ini belum bisa diorder.\n➜ *Langkah berikutnya:* order produk lain di grup ini pakai *.order <produk>*, atau di web: ' + TOKO_URL;
       return s;
     }
-    const MAKS_VARIAN = 40; // produk top up bisa 100+ varian, jangan banjir pesan
-    const tampil = varian.slice(0, MAKS_VARIAN);
-    s += '\n*Pilihan varian' + (varian.length > MAKS_VARIAN ? ' (' + MAKS_VARIAN + ' termurah dari ' + varian.length + ')' : '') + ':*\n';
-    s += tampil.map((v) => {
-      const h = tokoHargaVarian(v, flash);
-      const stokHabis = v?.stock_enabled && Number(v?.stock_quantity) <= 0;
-      let baris = '▸ ' + (v.name || 'Varian') + ' — ';
-      if (h.adaDiskon) baris += '~' + tokoRupiah(h.normal) + '~ *' + tokoRupiah(h.total) + '*';
-      else baris += '*' + tokoRupiah(h.total) + '*';
-      if (stokHabis) baris += ' (stok habis)';
-      return baris;
-    }).join('\n');
-    if (varian.length > MAKS_VARIAN) {
-      s += '\n…dan ' + (varian.length - MAKS_VARIAN) + ' varian lain, lengkapnya di link web di bawah.';
+    // Varian dikelompokkan per item_groups web persis, urutan grup +
+    // varian persis sort_order web (tidak urut termurah/campur).
+    // Caption dibatasi wajar: total baris varian maks 20, grup kecil
+    // tampil lengkap, grup besar contoh awal + jumlah sisa; lengkapnya
+    // lewat filter Pilih Grup.
+    const grupVarian = tokoGrupVarian(data, p);
+    const MAKS_BARIS = 20;
+    const jatah = grupVarian.map((g) => Math.min(g.varian.length, 3));
+    let sisaJatah = MAKS_BARIS - jatah.reduce((a, b) => a + b, 0);
+    for (let i = 0; i < grupVarian.length && sisaJatah > 0; i++) {
+      const tambah = Math.min(grupVarian[i].varian.length - jatah[i], sisaJatah);
+      jatah[i] += tambah; sisaJatah -= tambah;
     }
+    grupVarian.forEach((g, i) => {
+      s += '\n' + TOKO_GARIS_TIPIS + '\n*' + String(g.nama).toUpperCase() +
+        ' (' + g.varian.length + ' varian)*\n';
+      s += g.varian.slice(0, jatah[i]).map((v) => tokoBarisVarian(v, flash)).join('\n');
+      if (g.varian.length > jatah[i]) {
+        s += '\n• …dan ' + (g.varian.length - jatah[i]) +
+          ' varian lain di grup ini, ketuk *Pilih Grup* di bawah.';
+      }
+    });
     const pintasDetail = TOKO_SHORTCUT.find((k) => TOKO_ALIAS[k] === tokoNormal(p.name));
     s += '\n' + TOKO_GARIS +
-      '\n➜ *Langkah berikutnya:* order di grup ini pakai *.order ' + (pintasDetail || p.name.toLowerCase()) + '*.' +
+      '\n➜ *Langkah berikutnya:* ketuk *Pilih Grup* buat pilih varian, atau order di grup ini pakai *.order ' + (pintasDetail || p.name.toLowerCase()) + '*.' +
       '\n🌐 Atau di web: ' + tokoLinkProduk(p);
     s += '\nHarga di atas sama persis dengan di web dan berubah otomatis kalau ada promo.';
     return s;
@@ -1456,6 +1543,14 @@ function createAntiSwgc(options = {}) {
       await tokoKirim(sock, jid, msg, { texts: tokoPotong(teksFallback) });
       return false;
     }
+  }
+  async function tokoKirimDetail(sock, jid, msg, data, produk, sekarang, hasil) {
+    await tokoKirim(sock, jid, msg, tokoDetailBalasan(data, produk, sekarang, hasil));
+    if (produk?.is_closed || !tokoVarian(data, produk?.id).length) return;
+    const isiFilter = kartuTeks({ ikon: '🛍️', judul: produk.name, baris: [['Status', 'pilih grup variannya, urutannya sama persis kayak di web']], langkah: '*Langkah berikutnya:* ketuk *Pilih Grup* di bawah.' });
+    await tokoKirimList(sock, jid, msg, tokoSectionsGrup(data, produk),
+      { judul: 'Pilih Grup', isi: isiFilter, footer: TOKO_URL.replace(/^https?:\/\//, '') },
+      isiFilter + '\nAtau ketik *.order ' + produk.name.toLowerCase() + '* buat ambil format order.');
   }
   function tokoDetailBalasan(data, p, sekarang, hasil) {
     const teks = tokoTeksDetail(data, p, sekarang) + tokoCatatanStale(hasil);
@@ -1719,11 +1814,11 @@ function createAntiSwgc(options = {}) {
       'Salin formatnya, isi, lalu kirim di grup ini. ' +
       'Harga varian yang disebut ikut tampil sesuai web.', langkah: '*Langkah berikutnya:* ketik *.order ff* atau *.order ff 140 dm*.' });
   }
-  function tokoTeksOrder(data, produk, sisa = '', sekarang = Date.now()) {
+  function tokoTeksOrder(data, produk, sisa = '', sekarang = Date.now(), varianPaksa = null) {
     if (produk?.is_closed) {
       return kartuTeks({ ikon: '⛔', judul: produk.name.toUpperCase() + ' — TUTUP SEMENTARA', baris: [['Status', 'belum bisa diorder'], ['Akibat', 'format order tidak dibuat dulu']], langkah: '*Langkah berikutnya:* cek lagi nanti ya kak, atau lihat produk lain pakai *.produk*.' });
     }
-    const varian = tokoCariVarian(data, produk, sisa);
+    const varian = varianPaksa || tokoCariVarian(data, produk, sisa);
     const flash = tokoFlash(data, produk.id, sekarang);
     // Format bersih siap salin: tanpa link web/chat admin (pelanggan sudah
     // di grup). Tanpa nominal, Varian kosong untuk diisi manual; nominal
@@ -1740,7 +1835,8 @@ function createAntiSwgc(options = {}) {
       const h = tokoHargaVarian(varian, flash);
       s += '\n\n💰 Harga ' + varian.name + ': ' +
         (h.adaDiskon ? '~' + tokoRupiah(h.normal) + '~ *' + tokoRupiah(h.total) + '*' : '*' + tokoRupiah(h.total) + '*') +
-        (flash ? ' 🔥 FLASH SALE -' + Number(flash.discount_percent) + '%' : '');
+        (flash ? ' 🔥 FLASH SALE -' + Number(flash.discount_percent) + '%' : '') +
+        (varian?.stock_enabled && Number(varian?.stock_quantity) <= 0 ? ' ⚠️ stok varian ini lagi habis di web' : '');
     } else if (sisa) {
       const pintas = TOKO_SHORTCUT.find((k) => TOKO_ALIAS[k] === tokoNormal(produk.name));
       s += '\n\n⚠️ Nominal "' + sisa + '" tidak ditemukan di list varian — cek dulu: *.' +
@@ -2201,7 +2297,7 @@ function createAntiSwgc(options = {}) {
       }
       const data = hasil.data;
       const sekarang = Date.now();
-      if (cmd === 'list' || cmd === 'listkat' || cmd === 'listproduk' || cmd === 'listhalaman') {
+      if (cmd === 'list' || cmd === 'listkat' || cmd === 'listproduk' || cmd === 'listhalaman' || cmd === 'listgrup' || cmd === 'listvarian') {
         // Final acc user: .list -> Pilih Kategori (8 kategori + jumlah
         // produk) -> ketuk kategori (.listkat) -> sheet produk kategori
         // itu (9 + Produk berikutnya bila >10) -> ketuk produk
@@ -2219,7 +2315,44 @@ function createAntiSwgc(options = {}) {
             await reply(teksError('PRODUK TIDAK KETEMU', 'produk pilihanmu sudah tidak ada di katalog web.', 'ketik *.list* buat pilih lagi ya kak.\n🌐 ' + TOKO_URL) + tokoCatatanStale(hasil));
             return true;
           }
-          await tokoKirim(sock, jid, msg, tokoDetailBalasan(data, produk, sekarang, hasil));
+          await tokoKirimDetail(sock, jid, msg, data, produk, sekarang, hasil);
+          return true;
+        }
+        if (cmd === 'listgrup' || cmd === 'listvarian') {
+          const bagian = arg.trim().split(/\s+/);
+          const decode = (x) => { try { return decodeURIComponent(x || ''); } catch { return x || ''; } };
+          const produkG = (data.products || []).find((p) => String(p.id) === decode(bagian[0]));
+          if (!produkG) {
+            await reply(teksError('PRODUK TIDAK KETEMU', 'produk pilihanmu sudah tidak ada di katalog web.', 'ketik *.list* buat pilih lagi ya kak.\n🌐 ' + TOKO_URL) + tokoCatatanStale(hasil));
+            return true;
+          }
+          if (produkG.is_closed) {
+            await tokoKirim(sock, jid, msg, tokoDetailBalasan(data, produkG, sekarang, hasil));
+            return true;
+          }
+          if (cmd === 'listvarian') {
+            const varianPilih = tokoVarian(data, produkG.id)
+              .find((v) => String(v.id) === decode(bagian[1]));
+            if (!varianPilih) {
+              await reply(teksError('VARIAN TIDAK KETEMU', 'varian pilihanmu sudah tidak ada di katalog web.', 'ketik *.produk ' + produkG.name.toLowerCase() + '* buat pilih lagi ya kak.') + tokoCatatanStale(hasil));
+              return true;
+            }
+            await tokoKirim(sock, jid, msg, { text: tokoTeksOrder(data, produkG, '', sekarang, varianPilih) + tokoCatatanStale(hasil) });
+            return true;
+          }
+          const grupPilih = tokoGrupVarian(data, produkG)
+            .find((g) => g.id === decode(bagian[1]));
+          if (!grupPilih) {
+            await tokoKirimDetail(sock, jid, msg, data, produkG, sekarang, hasil);
+            return true;
+          }
+          const halamanGrup = parseInt(bagian[2], 10) || 1;
+          const isiGrup = kartuTeks({ ikon: '🛍️', judul: produkG.name + ' — ' + String(grupPilih.nama).toUpperCase(), baris: [['Status', grupPilih.varian.length + ' varian, urutannya sama persis kayak di web']], langkah: '*Langkah berikutnya:* ketuk *Pilih Varian* di bawah.' });
+          await tokoKirimList(sock, jid, msg,
+            tokoSectionsVarian(data, produkG, grupPilih, halamanGrup, sekarang),
+            { judul: 'Pilih Varian', isi: isiGrup, footer: TOKO_URL.replace(/^https?:\/\//, '') },
+            isiGrup + '\n' + grupPilih.varian.slice(0, 20)
+              .map((v) => tokoBarisVarian(v, tokoFlash(data, produkG.id, sekarang))).join('\n'));
           return true;
         }
         if (cmd === 'listhalaman') {
@@ -2332,7 +2465,7 @@ function createAntiSwgc(options = {}) {
         : /^(teks|text|all|semua)$/i.test(arg.trim()) ? '' : arg;
       if (cmd === 'kategori' || kataCari) {
         const r = tokoCari(data, kataCari);
-        if (r.jenis === 'produk') { await tokoKirim(sock, jid, msg, tokoDetailBalasan(data, r.produk, sekarang, hasil)); return true; }
+        if (r.jenis === 'produk') { await tokoKirimDetail(sock, jid, msg, data, r.produk, sekarang, hasil); return true; }
         if (r.jenis === 'kategori') { await tokoKirim(sock, jid, msg, { text: tokoTeksKategori(data, r.kategori, sekarang) + tokoCatatanStale(hasil) }); return true; }
         if (r.jenis === 'banyak') {
           await reply(kartuTeks({ ikon: '🔎', judul: 'PRODUK MIRIP DITEMUKAN', baris: [['Status', 'ketemu beberapa produk mirip *' + kataCari + '*']], isi: r.daftar.map(tokoBarisNama).join('\n'), langkah: '*Langkah berikutnya:* ketik *.produk <nama lengkapnya>* ya.' }) + tokoCatatanStale(hasil));
@@ -7118,7 +7251,7 @@ function createAntiSwgc(options = {}) {
     return false;
   }
 
-  return { _porno: { skorPorno, nsfwStatus, pastikanNsfw, cekPornoBuffer, nodeMediaPorno }, _backup: { buatBackup, parseBackup, terapkanBackup, ringkasanBackup, backupAutoStore, backupAutoJatuhTempo, cekBackupAuto, kirimBackupKe }, _autoblock: { autoblockPmStore, tanganiPmMasuk, handleCall }, handleCall, _desah: { packStikerDariWebp, nodeMediaDesah, fingerprintPcm, kemiripanSuara, audioDariAudioSticker, skorDesahYamnet, yamnetStatus, pastikanYamnet, cekDesahYamnetPcm, cekDesahAi }, handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksList: tokoTeksList, kategoriUrut: tokoKategoriUrut, sectionsKategori: tokoSectionsKategori, sectionsProduk: tokoSectionsProduk, sectionsCampur: tokoSectionsCampur, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
+  return { _porno: { skorPorno, nsfwStatus, pastikanNsfw, cekPornoBuffer, nodeMediaPorno }, _backup: { buatBackup, parseBackup, terapkanBackup, ringkasanBackup, backupAutoStore, backupAutoJatuhTempo, cekBackupAuto, kirimBackupKe }, _autoblock: { autoblockPmStore, tanganiPmMasuk, handleCall }, handleCall, _desah: { packStikerDariWebp, nodeMediaDesah, fingerprintPcm, kemiripanSuara, audioDariAudioSticker, skorDesahYamnet, yamnetStatus, pastikanYamnet, cekDesahYamnetPcm, cekDesahAi }, handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksList: tokoTeksList, kategoriUrut: tokoKategoriUrut, sectionsKategori: tokoSectionsKategori, sectionsProduk: tokoSectionsProduk, sectionsCampur: tokoSectionsCampur, grupVarian: tokoGrupVarian, sectionsGrup: tokoSectionsGrup, sectionsVarian: tokoSectionsVarian, teksDetail: tokoTeksDetail, teksOrder: tokoTeksOrder, varian: tokoVarian, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
     teksOrder: tokoTeksOrder, parseOrder: tokoParseOrder, caraOrder: tokoCaraOrder,
     teksCekOrder: tokoTeksCekOrder, orderMilik: tokoOrderMilik, teksRekap: tokoTeksRekap,
     teksBayar: tokoTeksBayar, linkTestimoni: tokoLinkTestimoni, teksTestimoni: tokoTeksTestimoni,
