@@ -1826,23 +1826,27 @@ function createAntiSwgc(options = {}) {
     };
     return tokoKategori(data).slice().sort((a, b) => peringkat(a) - peringkat(b));
   }
-  // Gaya list toko pilihan A acc user 29 Des 2026
-  // (preview-satu-bubble-a.png): SATU bubble saja, berselang.
-  // Judul + nama kategori TEBAL PUTIH KELUAR rata kiri di body
-  // (*bold* markdown), produknya menjorok ke dalam di bawah
-  // kategorinya dengan huruf kecil small-caps (ikut putih
-  // karena satu body). Versi pecah satu bubble per kategori
-  // DITOLAK user (ribet) — jangan dipecah lagi. TANPA garis
-  // kotak, TANPA monospace, TANPA bold unicode kategori.
-  // Indent produk pakai NBSP (\u00A0) supaya tidak terpotong
-  // trim WA. Nama + urutan produk persis data web
-  // (tokoKategoriUrut), status tutup tetap ditandai, footer
-  // hanya URL toko.
-  const TOKO_SC = { a:'ᴀ',b:'ʙ',c:'ᴄ',d:'ᴅ',e:'ᴇ',f:'ꜰ',g:'ɢ',h:'ʜ',i:'ɪ',j:'ᴊ',k:'ᴋ',l:'ʟ',m:'ᴍ',n:'ɴ',o:'ᴏ',p:'ᴘ',q:'q',r:'ʀ',s:'ꜱ',t:'ᴛ',u:'ᴜ',v:'ᴠ',w:'ᴡ',x:'x',y:'ʏ',z:'ᴢ' };
-  function tokoSmallCaps(teks) {
-    // Hanya a-z yang dipetakan; angka, tanda baca, dan karakter
-    // yang sudah bergaya unicode dibiarkan apa adanya.
-    return String(teks ?? '').replace(/[a-zA-Z]/g, (c) => TOKO_SC[c.toLowerCase()]);
+  // Gaya list toko pilihan B acc user 29 Des 2026
+  // (preview-satu-bubble-b.png): SATU bubble, TIDAK dipisah
+  // per kategori (versi pecah ditolak keras user: ribet).
+  // WA satu bubble hanya sekali pindah body putih -> footer
+  // gelap, tidak bisa berselang putih-gelap-putih. Jadi:
+  // body putih keluar = judul + semua nama kategori tebal
+  // *bold* markdown berurutan; footer gelap kecil ke dalam =
+  // produk berkelompok per kategori, tiap kelompok diawali
+  // nama kategori bold sans unicode (bold markdown di footer
+  // tidak dirender tebal WA), produk nama asli persis web
+  // menjorok NBSP, URL toko di akhir footer. TANPA garis
+  // kotak, TANPA monospace, TANPA small-caps produk.
+  function tokoBoldUnicode(teks) {
+    // Hanya A-Z/a-z/0-9 yang dipetakan; tanda baca dan
+    // karakter yang sudah bergaya unicode dibiarkan.
+    return String(teks ?? '').replace(/[A-Za-z0-9]/g, (c) => {
+      const k = c.charCodeAt(0);
+      if (k >= 65 && k <= 90) return String.fromCodePoint(0x1D5D4 + k - 65);
+      if (k >= 97 && k <= 122) return String.fromCodePoint(0x1D5EE + k - 97);
+      return String.fromCodePoint(0x1D7EC + k - 48);
+    });
   }
   function tokoNamaKategori(kat) {
     return String(kat?.name || '').replace(/[*`\r\n]+/g, ' ').trim().toUpperCase();
@@ -1850,30 +1854,44 @@ function createAntiSwgc(options = {}) {
   function tokoBarisProdukKategori(kat) {
     const namaBersih = (p) => String(p?.name || '').replace(/[`\r\n]+/g, ' ').trim();
     return (kat?.produk || [])
-      .map((p) => '\u00A0\u00A0\u00A0✎ • ' + tokoSmallCaps(namaBersih(p)) +
-        (p?.is_closed ? ' — ' + tokoSmallCaps('tutup') : ''))
+      .map((p) => '\u00A0\u00A0\u00A0✎ • ' + namaBersih(p) +
+        (p?.is_closed ? ' — tutup' : ''))
       .join('\n');
   }
-  function tokoBlokKategori(kat) {
-    const baris = tokoBarisProdukKategori(kat);
-    return '*' + tokoNamaKategori(kat) + '*' + (baris ? '\n' + baris : '');
+  function tokoUrlFooter() {
+    return '🌐 ' + TOKO_URL.replace(/^https?:\/\//, '');
   }
-  // Satu bubble list: isi=body (judul + kategori bold putih
-  // berselang produk small-caps menjorok), footer=URL toko
-  // saja, teks=fallback polos gaya sama satu pesan.
-  function tokoBagianDariBlok(blok, catatan = '') {
+  // Satu bubble pilihan B: isi=body putih (judul + kategori
+  // tebal), footer=kelompok produk gelap + URL, teks=fallback
+  // polos satu pesan berselang *KATEGORI* + produk.
+  function tokoBagianList(data, catatan = '') {
+    const kats = tokoKategoriUrut(data);
     const cat = String(catatan || '').trim();
     const isi = 'LIST PRODUK — DIAMONDKU' +
-      (blok.length ? '\n\n' + blok.join('\n\n') : '') +
-      (cat ? '\n\n' + cat : '');
-    const footer = '🌐 ' + TOKO_URL.replace(/^https?:\/\//, '');
-    return { isi, footer, teks: isi + '\n\n' + footer };
-  }
-  function tokoBagianList(data, catatan = '') {
-    return tokoBagianDariBlok(tokoKategoriUrut(data).map(tokoBlokKategori), catatan);
+      (kats.length ? '\n\n' + kats.map((kat) => '*' + tokoNamaKategori(kat) + '*').join('\n') : '');
+    const kelompok = kats.map((kat) => {
+      const baris = tokoBarisProdukKategori(kat);
+      return tokoBoldUnicode(tokoNamaKategori(kat)) + (baris ? '\n' + baris : '');
+    });
+    const footer = (kelompok.length ? kelompok.join('\n\n') + '\n\n' : '') +
+      (cat ? cat + '\n\n' : '') + tokoUrlFooter();
+    const teks = 'LIST PRODUK — DIAMONDKU' +
+      (kats.length ? '\n\n' + kats.map((kat) => {
+        const baris = tokoBarisProdukKategori(kat);
+        return '*' + tokoNamaKategori(kat) + '*' + (baris ? '\n' + baris : '');
+      }).join('\n\n') : '') +
+      (cat ? '\n\n' + cat : '') + '\n\n' + tokoUrlFooter();
+    return { isi, footer, teks };
   }
   function tokoBagianListKategori(kat, catatan = '') {
-    return tokoBagianDariBlok([tokoBlokKategori(kat)], catatan);
+    const cat = String(catatan || '').trim();
+    const isi = 'LIST PRODUK — DIAMONDKU\n\n*' + tokoNamaKategori(kat) + '*';
+    const baris = tokoBarisProdukKategori(kat);
+    const footer = (baris ? baris + '\n\n' : '') +
+      (cat ? cat + '\n\n' : '') + tokoUrlFooter();
+    const teks = isi + (baris ? '\n' + baris : '') +
+      (cat ? '\n\n' + cat : '') + '\n\n' + tokoUrlFooter();
+    return { isi, footer, teks };
   }
   function tokoTeksList(data, catatan = '') {
     return tokoBagianList(data, catatan).teks;
@@ -2005,8 +2023,8 @@ function createAntiSwgc(options = {}) {
   // .produk tanpa nama: NAMA PRODUK DOANG per kategori, ringkas.
   // Harga/varian hanya muncul di detail produknya.
   function tokoTeksSemuaProduk(data) {
-    // Sama persis gaya .list pilihan A: satu bubble, kategori
-    // tebal putih keluar, produk small-caps menjorok, nama saja.
+    // Sama persis gaya .list pilihan B: satu bubble, kategori
+    // tebal putih keluar di body, produk gelap di footer.
     return tokoTeksList(data);
   }
   function tokoCaraProduk() {
