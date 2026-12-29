@@ -112,10 +112,32 @@ function isGroupStatusMessage(msg) {
     seen.add(node);
 
     if (node.groupStatusMessageV2 || node.groupStatusMessage || node.groupStatusMentionMessage) return true;
-    if (node.statusMentionMessage) return true;
     if (node.protocolMessage && node.protocolMessage.type === 25) return true;
     if (node.contextInfo && node.contextInfo.isGroupStatus) return true;
 
+    for (const value of Object.values(node)) {
+      if (value && typeof value === 'object') stack.push(value);
+    }
+  }
+  return false;
+}
+
+/**
+ * Deteksi tag SW biasa: status pribadi member yang men-tag grup ini.
+ * Muncul di grup sebagai statusMentionMessage. Ini BUKAN SWGC
+ * (status di profil grup = groupStatusMessage/groupStatusMentionMessage),
+ * jadi penjaganya sendiri: .antitagsw.
+ */
+function isStatusMentionMessage(msg) {
+  if (!msg || !msg.message) return false;
+  if (isGroupStatusMessage(msg)) return false;
+  const seen = new Set();
+  const stack = [msg.message];
+  while (stack.length) {
+    const node = stack.pop();
+    if (!node || typeof node !== 'object' || seen.has(node)) continue;
+    seen.add(node);
+    if (node.statusMentionMessage) return true;
     for (const value of Object.values(node)) {
       if (value && typeof value === 'object') stack.push(value);
     }
@@ -1462,7 +1484,8 @@ function createAntiSwgc(options = {}) {
   // GUARD GRUP (hasil lihat-tiru-modifikasi dari sc MD, ditulis
   // ulang bersih, jalan di server pemilik bot).
   // Yang cara kerjanya sama tidak didobelkan:
-  // - antitagsw = antiswgc (sudah ada), antilongtext = antibug
+  // - antitagsw = tag SW biasa (statusMentionMessage), beda dari antiswgc
+  // - antilongtext = antibug
   // - antispam digabung ke antiflood, antipromote digabung antikudeta
   // ============================================================
   const GUARD_FEATURES = [
@@ -1494,7 +1517,7 @@ function createAntiSwgc(options = {}) {
     'tiktokdl', 'ytmp4', 'ytmp3', 'instagramdl', 'facebookdl', 'spotifydl', 'capcutdl', 'pindl',
     'mediafiredl', 'githubdl', 'terabox', 'snackvideodl', 'douyindl', 'threaddl', 'aio', 'dl',
     'brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme', 'temagc',
-    'antidesah', 'antiporno', 'autoblockpm', 'backupauto', 'restorebackup', 'unblock', 'antiranjau', 'autoclear', 'antiaudiosticker', 'blstik', 'whitesticker', 'listblstik',
+    'antidesah', 'antiporno', 'antitagsw', 'autoblockpm', 'backupauto', 'restorebackup', 'unblock', 'antiranjau', 'autoclear', 'antiaudiosticker', 'blstik', 'whitesticker', 'listblstik',
     'iqc', 'fakewa', 'fakestory', 'faketweet', 'idch', 'fakecall', 'fakecall2', 'fakech', 'fakedana',
     'fakedev', 'fakedev2', 'fakedev3', 'fakedev4', 'fakedev7', 'afinitasml', 'afinitasml2',
     'amongustext', 'tiktokchat', 'topixel', 'ttkomen', 'ttqc', 'typographytext', 'uhdpaper',
@@ -1518,7 +1541,7 @@ function createAntiSwgc(options = {}) {
     { id: 'maker', title: 'Maker', desc: 'Buat gambar teks dan fake', features: [] },
     { id: 'game', title: 'Game', desc: 'Permainan grup', features: [] },
     { id: 'sticker', title: 'Sticker', desc: 'Buat stiker brat, qc, dan lainnya', features: [] },
-    { id: 'grup', title: 'Grup', desc: 'Semua fitur penjaga grup', features: ['antiswgc', 'antibug', 'antivirtex', 'antidesah', 'antiporno', 'autoblockpm', 'backupauto', 'antilink', 'antiflood', 'antitag', 'antipromo', 'antiphishing', 'antidelete', 'antiedit', 'antiadd', 'antikudeta', 'antibot', 'newbie', 'antiraid', 'anticulik', 'antijudol', 'antisticker', 'antimedia', 'antiforward', 'antikontak', 'antitoxic', 'antiaudiosticker', 'antiranjau', 'antibangrup', 'slowmode', 'welcome', 'goodbye', 'intro', 'captcha'] },
+    { id: 'grup', title: 'Grup', desc: 'Semua fitur penjaga grup', features: ['antiswgc', 'antitagsw', 'antibug', 'antivirtex', 'antidesah', 'antiporno', 'autoblockpm', 'backupauto', 'antilink', 'antiflood', 'antitag', 'antipromo', 'antiphishing', 'antidelete', 'antiedit', 'antiadd', 'antikudeta', 'antibot', 'newbie', 'antiraid', 'anticulik', 'antijudol', 'antisticker', 'antimedia', 'antiforward', 'antikontak', 'antitoxic', 'antiaudiosticker', 'antiranjau', 'antibangrup', 'slowmode', 'welcome', 'goodbye', 'intro', 'captcha'] },
   ];
 
   // ============================================================
@@ -6954,7 +6977,7 @@ function createAntiSwgc(options = {}) {
       }
       if (owners.includes(sid) || owners.includes(jidId(sender))) return false;
 
-      const anyOn = GUARD_FEATURES.some((f) => guardCfg(groupJid, f).on) || e.antiaudiosticker || e.antiranjau || e.antidesah || e.antiporno || e.mutes.includes(sid) || (e.banchat || []).includes(sid) || (e.banchat || []).includes(jidId(sender));
+      const anyOn = GUARD_FEATURES.some((f) => guardCfg(groupJid, f).on) || e.antiaudiosticker || e.antiranjau || e.antidesah || e.antiporno || e.antitagsw || e.mutes.includes(sid) || (e.banchat || []).includes(sid) || (e.banchat || []).includes(jidId(sender));
       // afk: kabari kalau yang di-mention lagi afk
       const mentions = ctxInfo(msg).mentionedJid || [];
       for (const mj of mentions) {
@@ -6980,6 +7003,27 @@ function createAntiSwgc(options = {}) {
       if (!botAdmin) return false;
       const m = msg.message;
       const ci = ctxInfo(msg);
+
+      // ANTITAGSW: tag SW biasa (status pribadi yang men-tag grup),
+      // bukan SWGC profil grup. Admin/owner sudah bebas di atas.
+      if (e.antitagsw && isStatusMentionMessage(msg)) {
+        e.tagswWarn = e.tagswWarn || {};
+        if (e.antitagswMode === 'kick') {
+          const hasil = await punish(sock, groupJid, msg, sender,
+            'tag SW (status yang men-tag grup) dilarang di grup ini. Mode langsung kick.', true);
+          delete e.tagswWarn[sid]; saveData(data);
+          return hasil;
+        }
+        const warnTagSw = catatWarning(e.tagswWarn, sid);
+        saveData(data);
+        const hasil = await punish(sock, groupJid, msg, sender,
+          warnTagSw > 3
+            ? 'tag SW (status yang men-tag grup) dilarang di grup ini. Sudah lewat warning 3x, langsung kick.'
+            : '⚠️ Warning ' + warnTagSw + '/3 — tag SW (status yang men-tag grup) dilarang di grup ini. Lewat 3x langsung kick.',
+          warnTagSw > 3);
+        if (warnTagSw > 3) { delete e.tagswWarn[sid]; saveData(data); }
+        return hasil;
+      }
 
       // captcha: belum jawab = pesan dihapus sampai jawab benar
       const capKey = groupJid + '|' + sid;
@@ -7495,7 +7539,7 @@ function createAntiSwgc(options = {}) {
     const replyBanner = (t, mentions) => kirimBanner(sock, groupJid, msg, t, mentions);
     if (inGroup && cmd !== 'botmode' && groupData(groupJid).extra.botmode === 'self' && !isOwner) return true;
 
-    const ALIAS = { antispam: 'antiflood', antipromote: 'antikudeta', antitagsw: null, antilongtext: null };
+    const ALIAS = { antispam: 'antiflood', antipromote: 'antikudeta', antilongtext: null };
     const feature = ALIAS[cmd] === undefined ? cmd : ALIAS[cmd];
     const isFeature = GUARD_FEATURES.includes(feature);
     const KNOWN = SEMUA_PERINTAH.includes(cmd);
@@ -7597,7 +7641,7 @@ function createAntiSwgc(options = {}) {
       if (cat) {
         const baris = cat.features.length
           ? cat.features.map((f) => {
-              const on = f === 'antiswgc' ? isEnabled(groupJid) : (f === 'antibug' || f === 'antivirtex') ? bugSetting(groupJid).aktif : ['antidesah','antiporno','antiaudiosticker','antiranjau'].includes(f) ? !!groupData(groupJid).extra[f] : f === 'autoblockpm' ? autoblockPmStore().on : f === 'backupauto' ? backupAutoStore().on : guardCfg(groupJid, f).on;
+              const on = f === 'antiswgc' ? isEnabled(groupJid) : (f === 'antibug' || f === 'antivirtex') ? bugSetting(groupJid).aktif : ['antidesah','antiporno','antitagsw','antiaudiosticker','antiranjau'].includes(f) ? !!groupData(groupJid).extra[f] : f === 'autoblockpm' ? autoblockPmStore().on : f === 'backupauto' ? backupAutoStore().on : guardCfg(groupJid, f).on;
               return (on ? '●' : '○') + ' *.' + f + '* — ' + (on ? 'aktif' : 'nonaktif');
             }).join('\n')
           : (cat.id === 'admin'
@@ -7630,7 +7674,7 @@ function createAntiSwgc(options = {}) {
         isi = kartuTeks({ ikon:'📂', judul:cat.title.replace(/^\S+\s/,''), baris:[['Status','belum ada fitur yang aktif otomatis'],['Cara','pilih fitur yang mau diatur']], langkah:'admin yang menyalakan fiturnya manual dari pilihan berikutnya.' });
         sections = [{ title: cat.title, rows: [
           ...cat.features.map((f) => {
-            const on = f === 'antiswgc' ? isEnabled(groupJid) : (f === 'antibug' || f === 'antivirtex') ? bugSetting(groupJid).aktif : ['antidesah','antiporno','antiaudiosticker','antiranjau'].includes(f) ? !!groupData(groupJid).extra[f] : f === 'autoblockpm' ? autoblockPmStore().on : f === 'backupauto' ? backupAutoStore().on : guardCfg(groupJid, f).on;
+            const on = f === 'antiswgc' ? isEnabled(groupJid) : (f === 'antibug' || f === 'antivirtex') ? bugSetting(groupJid).aktif : ['antidesah','antiporno','antitagsw','antiaudiosticker','antiranjau'].includes(f) ? !!groupData(groupJid).extra[f] : f === 'autoblockpm' ? autoblockPmStore().on : f === 'backupauto' ? backupAutoStore().on : guardCfg(groupJid, f).on;
             return row((on ? '✅ ' : '❌ ') + f, on ? 'Aktif di grup ini' : 'Nonaktif, ketuk untuk mengatur', '.fitur ' + f);
           }),
           row('⬅️ Kembali ke Menu', 'Folder kategori', '.menu'),
@@ -7729,12 +7773,13 @@ function createAntiSwgc(options = {}) {
       lines.unshift(`${bugG.aktif ? '✅' : '❌'} .antivirtex${bugG.aktif ? (bugG.mode === 'kick' ? ' (langsung kick)' : ' (warning 3x)') : ''}`);
       lines.unshift(`${e.antidesah ? '✅' : '❌'} .antidesah${e.antidesah ? (e.antidesahMode === 'kick' ? ' (langsung kick)' : ' (warning 3x)') : ''}`);
       lines.unshift(`${e.antiporno ? '✅' : '❌'} .antiporno${e.antiporno ? (e.antipornoMode === 'kick' ? ' (langsung kick)' : ' (warning 3x)') : ''}`);
+      lines.unshift(`${e.antitagsw ? '✅' : '❌'} .antitagsw${e.antitagsw ? (e.antitagswMode === 'kick' ? ' (langsung kick)' : ' (warning 3x)') : ''}`);
       lines.push(`${autoblockPmStore().on ? '✅' : '❌'} .autoblockpm (PM bot langsung diblokir tanpa dibalas, owner)`);
       lines.push(`${backupAutoStore().on ? '✅' : '❌'} .backupauto (backup setting harian 03.00 WIB, owner)`);
       lines.push(`${e.antiaudiosticker ? '✅' : '❌'} .antiaudiosticker`);
       lines.push(`${e.antiranjau ? '✅' : '❌'} .antiranjau`);
       lines.push('📦 .antibangrup — paket guard sekaligus');
-      await reply(kartuTeks({ ikon:'🛡️', judul:'GUARD GRUP', baris:[['Status','✅ aktif, ❌ nonaktif di grup ini'],['Akibat','member biasa yang melanggar kena hapus/warning/kick sesuai mode; mode warning pesannya TETAP DIHAPUS'],['Bebas','admin grup + owner']], isi:lines.join('\n'), langkah:['nyalakan: *.antilink on*','matikan: *.antilink off*','mode kick: *.antilink kick*','hapus saja: *.antilink hapus*','antidesah/antiporno/antivirtex/antibot: *.antidesah kick* langsung kick, *.antidesah warning* warning 3x dulu'] }));
+      await reply(kartuTeks({ ikon:'🛡️', judul:'GUARD GRUP', baris:[['Status','✅ aktif, ❌ nonaktif di grup ini'],['Akibat','member biasa yang melanggar kena hapus/warning/kick sesuai mode; mode warning pesannya TETAP DIHAPUS'],['Bebas','admin grup + owner']], isi:lines.join('\n'), langkah:['nyalakan: *.antilink on*','matikan: *.antilink off*','mode kick: *.antilink kick*','hapus saja: *.antilink hapus*','antidesah/antiporno/antitagsw/antivirtex/antibot: *.antidesah kick* langsung kick, *.antidesah warning* warning 3x dulu'] }));
       return true;
     }
 
@@ -8165,6 +8210,7 @@ function createAntiSwgc(options = {}) {
         const eAnti = groupData(groupJid).extra;
         const simpanDesah = { on: eAnti.antidesah, mode: eAnti.antidesahMode, warn: eAnti.desahWarn };
         const simpanBotCfg = guardCfg(groupJid, 'antibot');
+        const simpanTagSw = { on: eAnti.antitagsw, mode: eAnti.antitagswMode, warn: eAnti.tagswWarn };
         const simpanBug = bugSetting(groupJid);
         const memberTes = '6280000000001@s.whatsapp.net';
         const kirimTes = (message) => handleGuard(fake, { key: { remoteJid: groupJid, participant: memberTes, id: 'tesanti' + Math.random() }, message });
@@ -8200,8 +8246,18 @@ function createAntiSwgc(options = {}) {
         const orderLolos = hapus === sbl;
         hasil.push(((botKena && orderLolos) ? '✅' : '❌') +
           ' antibot pesan tombol bot lain dihapus, format order + .order pelanggan lolos (dicek beneran)');
-        hasil.push('📋 antidesah/antivirtex/antibot di WA asli terdaftar, bukti sesudah .update + tes member biasa; antidesah: AI lokal YAMNet di panel (anti limit) + stiker suara normal lolos, desah/ditandai/pack desah kena');
+        // antitagsw: tag SW biasa kena, SWGC profil grup bukan urusannya
+        eAnti.antitagsw = true; eAnti.antitagswMode = 'warning'; eAnti.tagswWarn = {};
+        sbl = hapus;
+        await kirimTes({ statusMentionMessage: { message: { conversation: 'statusku' } } });
+        const tagSwKena = hapus > sbl; sbl = hapus;
+        await kirimTes({ groupStatusMentionMessage: { message: { conversation: 'swgc' } } });
+        const swgcBukanTagSw = hapus === sbl;
+        hasil.push(((tagSwKena && swgcBukanTagSw) ? '✅' : '❌') +
+          ' antitagsw tag SW biasa dihapus, SWGC profil grup tidak ikut kena antitagsw (dicek beneran)');
+        hasil.push('📋 antidesah/antivirtex/antibot/antitagsw di WA asli terdaftar, bukti sesudah .update + tes member biasa; antidesah: AI lokal YAMNet di panel (anti limit) + stiker suara normal lolos, desah/ditandai/pack desah kena');
         eAnti.antidesah = simpanDesah.on; eAnti.antidesahMode = simpanDesah.mode; eAnti.desahWarn = simpanDesah.warn;
+        eAnti.antitagsw = simpanTagSw.on; eAnti.antitagswMode = simpanTagSw.mode; eAnti.tagswWarn = simpanTagSw.warn;
         setGuard(groupJid, 'antibot', simpanBotCfg);
         setBug(groupJid, simpanBug);
         saveData(data);
@@ -8295,7 +8351,7 @@ function createAntiSwgc(options = {}) {
         : '○ Anti ban grup dimatikan.');
       return true;
     }
-    if (['temagc', 'antidesah', 'antiporno', 'antiranjau', 'autoclear', 'antiaudiosticker'].includes(cmd)) {
+    if (['temagc', 'antidesah', 'antiporno', 'antitagsw', 'antiranjau', 'autoclear', 'antiaudiosticker'].includes(cmd)) {
       const e2 = groupData(groupJid).extra;
       if (cmd === 'temagc') {
         if (!(await needAdmin())) return true;
@@ -8432,6 +8488,26 @@ function createAntiSwgc(options = {}) {
           await reply('Tema grup diganti: ' + label);
         } catch (err) { await reply('Gagal mengubah tema grup: ' + err.message); }
         return true;
+      }
+      else if (cmd === 'antitagsw') {
+        if (!(await needAdmin())) return true;
+        const sub = arg.toLowerCase().trim();
+        const teksStatusTagSw = () => kartuTeks({
+          ikon: e2.antitagsw ? '🛡️' : '○',
+          judul: e2.antitagsw ? 'ANTI TAG SW — AKTIF' : 'ANTI TAG SW — NONAKTIF',
+          baris: e2.antitagsw ? [
+            ['Tag SW', 'dihapus'],
+            ['Warning', e2.antitagswMode === 'kick' ? 'langsung kick' : '3x, lewat itu kick'],
+          ] : [
+            ['Tag SW', 'belum disaring di grup ini'],
+          ],
+          langkah: e2.antitagsw ? 'Matikan: *.antitagsw off*' : 'Nyalakan: *.antitagsw on*',
+        });
+        if (sub === 'on') { e2.antitagsw = true; e2.antitagswMode = 'warning'; saveData(data); await replyBanner(teksStatusTagSw()); }
+        else if (sub === 'off') { e2.antitagsw = false; saveData(data); await replyBanner(teksStatusTagSw()); }
+        else if (sub === 'kick') { e2.antitagsw = true; e2.antitagswMode = 'kick'; saveData(data); await replyBanner(teksStatusTagSw()); }
+        else if (sub === 'warning' || sub === 'hapus') { e2.antitagsw = true; e2.antitagswMode = 'warning'; saveData(data); await replyBanner(teksStatusTagSw()); }
+        else await replyBanner(teksStatusTagSw());
       }
       else if (cmd === 'autoclear') {
         if (!(await needAdmin())) return true;
@@ -9441,4 +9517,4 @@ function createAntiSwgc(options = {}) {
     SHORTCUT: TOKO_SHORTCUT, ALIAS: TOKO_ALIAS, MENU_CATS, TOKO_CMDS } };
 }
 
-module.exports = { createAntiSwgc, isGroupStatusMessage, bugReason };
+module.exports = { createAntiSwgc, isGroupStatusMessage, isStatusMentionMessage, bugReason };
