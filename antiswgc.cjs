@@ -399,9 +399,10 @@ function createAntiSwgc(options = {}) {
     langkah: langkah && /\.\w+/.test(langkah) ? langkah : '',
   });
 
-  // Banner bot buat balasan utama (preview 69): file banner.jpg
-  // di folder panel yang sama dengan antiswgc.cjs. Tidak ada file
-  // = fallback teks saja, bot tetap jalan.
+  // Banner bot buat balasan utama: kartu thumbnail kecil
+  // (externalAdReply) di atas teks, bukan gambar besar.
+  // File banner.jpg di folder panel yang sama dengan
+  // antiswgc.cjs. Tidak ada file = fallback teks saja.
   let bannerCache; // undefined = belum dicek, null = tidak ada
   function bannerBot() {
     if (bannerCache !== undefined) return bannerCache;
@@ -414,18 +415,85 @@ function createAntiSwgc(options = {}) {
     bannerCache = null;
     return bannerCache;
   }
-  async function kirimBanner(sock, jid, msg, caption, mentions, quotedOverride) {
+  // Kartu link kecil: thumbnail banner di kiri, judul + link
+  // kecil di kanannya, teks balasan di bawah kartu.
+  function kartuBanner() {
     const banner = bannerBot();
-    if (banner) {
+    if (!banner) return null;
+    return {
+      title: 'BOT ANTISWGC',
+      body: 'Penjaga Grup WhatsApp',
+      mediaType: 1,
+      thumbnail: banner,
+      sourceUrl: 'https://diamondku-store.my.id',
+      renderLargerThumbnail: false,
+      showAdAttribution: false,
+    };
+  }
+  async function kirimBanner(sock, jid, msg, caption, mentions, quotedOverride) {
+    const kartu = kartuBanner();
+    if (kartu) {
       try {
-        return await sock.sendMessage(jid,
-          { image: banner, caption, ...(mentions ? { mentions } : {}) },
-          { quoted: quotedOverride || msg });
+        return await sock.sendMessage(jid, {
+          text: caption,
+          ...(mentions ? { mentions } : {}),
+          contextInfo: {
+            ...(mentions ? { mentionedJid: mentions } : {}),
+            externalAdReply: kartu,
+          },
+        }, { quoted: quotedOverride || msg });
       } catch (e) { log('banner gagal terkirim, pakai teks:', e && e.message); }
     }
     return sock.sendMessage(jid,
       { text: caption, ...(mentions ? { mentions } : {}) },
       { quoted: quotedOverride || msg }).catch(() => {});
+  }
+  // List interaktif tanpa header gambar besar (buatList index.js
+  // header-nya banner besar): body teks + tombol filter, kartu
+  // thumbnail kecil di contextInfo. Gagal -> pemanggil pakai
+  // buatList/teks cadangan seperti sebelumnya.
+  let baileysPromise;
+  async function kirimListSendiri(sock, jid, msg, sections, opts = {}) {
+    if (!baileysPromise) baileysPromise = import('@whiskeysockets/baileys');
+    const baileys = await baileysPromise;
+    const { proto, generateWAMessageFromContent } = baileys;
+    if (!proto || !generateWAMessageFromContent || typeof sock.relayMessage !== 'function') {
+      throw new Error('proto Baileys tidak tersedia');
+    }
+    const kartu = kartuBanner();
+    const IM = proto.Message.InteractiveMessage;
+    const interactiveMessage = IM.create({
+      header: IM.Header.create({ hasMediaAttachment: false }),
+      body: IM.Body.create({ text: opts.isi || '🤖 *BOT ANTISWGC*\nPilih di bawah.' }),
+      footer: IM.Footer.create({ text: opts.footer || '' }),
+      nativeFlowMessage: IM.NativeFlowMessage.create({
+        buttons: [{
+          name: 'single_select',
+          buttonParamsJson: JSON.stringify({ title: '📂 ' + (opts.judul || 'Buka Menu'), sections }),
+        }],
+        messageParamsJson: '',
+      }),
+      contextInfo: {
+        mentionedJid: [msg?.key?.participant || msg?.key?.remoteJid].filter(Boolean),
+        ...(kartu ? { externalAdReply: kartu } : {}),
+      },
+    });
+    const pesan = generateWAMessageFromContent(jid, {
+      viewOnceMessage: { message: {
+        messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
+        interactiveMessage,
+      } },
+    }, { quoted: msg, userJid: sock.user?.id });
+    await sock.relayMessage(jid, pesan.message, {
+      messageId: pesan.key.id,
+      additionalNodes: [{
+        tag: 'biz', attrs: {}, content: [{
+          tag: 'interactive', attrs: { type: 'native_flow', v: '1' },
+          content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }],
+        }],
+      }],
+    });
+    return true;
   }
   // Penjaga batas kirim: gaya pendek istimewa (judul emoji tebal,
   // garis 13, label small caps, panah ➜) dipertahankan apa adanya.
@@ -482,6 +550,23 @@ function createAntiSwgc(options = {}) {
               isi = { ...content };
               if (typeof isi.text === 'string') isi.text = rapikanTeksKeluar(isi.text, 'text');
               if (typeof isi.caption === 'string') isi.caption = rapikanTeksKeluar(isi.caption, 'caption');
+              // Tag berwarna: @nomor di teks wajib ada JID nomornya di
+              // mentions. Pengirim sering beralamat LID sedangkan teks
+              // menulis @nomor HP, jadi mentions [LID] saja bikin
+              // @nomor tampil polos kopongan. Lengkapi otomatis dari
+              // teks/caption + normalisasi mentions tanpa domain.
+              const teksTag = [isi.text, isi.caption].filter((t) => typeof t === 'string').join('\n');
+              const dariTeks = [...teksTag.matchAll(/@(\d{5,20})\b/g)].map((m) => m[1] + '@s.whatsapp.net');
+              const mentah = [...(Array.isArray(isi.mentions) ? isi.mentions : []),
+                ...((isi.contextInfo && isi.contextInfo.mentionedJid) || []), ...dariTeks];
+              if (mentah.length) {
+                const mentions = [...new Set(mentah.filter(Boolean).map((j) => {
+                  const s = String(j);
+                  return s.includes('@') ? s : s.replace(/\D/g, '') + '@s.whatsapp.net';
+                }))];
+                isi.mentions = mentions;
+                isi.contextInfo = { ...(isi.contextInfo || {}), mentionedJid: mentions };
+              }
               else if ((isi.image || isi.video || isi.document) && isi.caption === undefined) {
                 isi.caption = '✅ *SELESAI*';
               }
@@ -1618,7 +1703,17 @@ function createAntiSwgc(options = {}) {
   // Kirim list interaktif filter toko; gagal/timeout -> teks varian A.
   async function tokoKirimList(sock, jid, msg, sections, opts, teksFallback) {
     try {
-      if (typeof buatList !== 'function') throw new Error('list interaktif tidak tersedia');
+      // Sendiri dulu (tanpa header banner besar), buatList cadangan.
+      try {
+        await Promise.race([
+          kirimListSendiri(sock, jid, msg, sections, opts),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('list timeout 15 detik')), 15000)),
+        ]);
+        return true;
+      } catch (eSendiri) {
+        if (typeof buatList !== 'function') throw eSendiri;
+        log('toko: list sendiri gagal, pakai buatList:', eSendiri?.message);
+      }
       await Promise.race([
         buatList(sock, jid, sections, msg, opts),
         new Promise((_, reject) => setTimeout(() => reject(new Error('list timeout 15 detik')), 15000)),
@@ -6684,7 +6779,18 @@ function createAntiSwgc(options = {}) {
       }));
       let terkirim = false;
       try {
-        if (typeof buatList === 'function') {
+        // Sendiri dulu (tanpa header banner besar), buatList cadangan.
+        try {
+          await Promise.race([
+            kirimListSendiri(sock, groupJid, msg, nativeSections, { judul, isi, footer: footerMenu }),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('list timeout 15 detik')), 15000)),
+          ]);
+          terkirim = true;
+        } catch (eSendiri) {
+          if (typeof buatList !== 'function') throw eSendiri;
+          log('menu list sendiri gagal, pakai buatList:', eSendiri.message);
+        }
+        if (!terkirim && typeof buatList === 'function') {
           await Promise.race([
             buatList(sock, groupJid, nativeSections, msg, { judul, isi, footer: footerMenu }),
             new Promise((_, reject) => setTimeout(() => reject(new Error('list timeout 15 detik')), 15000)),
@@ -8131,7 +8237,9 @@ function createAntiSwgc(options = {}) {
           const qH = ciH.quotedMessage || {};
           const teksReply = String(qH.conversation || qH.extendedTextMessage?.text ||
             qH.imageMessage?.caption || qH.videoMessage?.caption || qH.documentMessage?.caption || '').trim();
-          const teksH = arg || teksReply || '📣';
+          // Tag ditampilkan berwarna, bukan kopongan: @nomor semua
+          // member ditulis di teks (mentions dilengkapi bungkusSock).
+          const teksH = (arg || teksReply || '📣') + '\n\n' + all.map((j) => '@' + jidId(j)).join(' ');
           const kutipH = (ciH.stanzaId && ciH.quotedMessage)
             ? { key: { remoteJid: groupJid, id: ciH.stanzaId, participant: ciH.participant }, message: ciH.quotedMessage }
             : msg;
