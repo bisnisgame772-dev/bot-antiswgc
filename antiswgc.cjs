@@ -414,18 +414,18 @@ function createAntiSwgc(options = {}) {
     bannerCache = null;
     return bannerCache;
   }
-  async function kirimBanner(sock, jid, msg, caption, mentions) {
+  async function kirimBanner(sock, jid, msg, caption, mentions, quotedOverride) {
     const banner = bannerBot();
     if (banner) {
       try {
         return await sock.sendMessage(jid,
           { image: banner, caption, ...(mentions ? { mentions } : {}) },
-          { quoted: msg });
+          { quoted: quotedOverride || msg });
       } catch (e) { log('banner gagal terkirim, pakai teks:', e && e.message); }
     }
     return sock.sendMessage(jid,
       { text: caption, ...(mentions ? { mentions } : {}) },
-      { quoted: msg }).catch(() => {});
+      { quoted: quotedOverride || msg }).catch(() => {});
   }
   // Penjaga batas kirim: gaya pendek istimewa (judul emoji tebal,
   // garis 13, label small caps, panah ➜) dipertahankan apa adanya.
@@ -1042,7 +1042,7 @@ function createAntiSwgc(options = {}) {
   const LINK_ALL = /(https?:\/\/|www\.)[^\s]+|\b[a-z0-9-]+\.(com|net|org|id|co|io|me|link|site|online|xyz|top|info|biz|tv|gg|ly|gl|be)\b(\/[^\s]*)?/i;
 
 
-  const SINGKATAN = { cekid: 'cekidgc', tt: 'tiktokdl', tiktok: 'tiktokdl', yt: 'ytmp4', ytmp: 'ytmp3', ig: 'instagramdl', insta: 'instagramdl', fb: 'facebookdl', spotify: 'spotifydl', pin: 'pindl', mf: 'mediafiredl', gh: 'githubdl', snack: 'snackvideodl', thread: 'threaddl', menuu: 'menu', pingg: 'ping', antilin: 'antilink', antistiker: 'antisticker' };
+  const SINGKATAN = { h: 'hidetag', cekid: 'cekidgc', tt: 'tiktokdl', tiktok: 'tiktokdl', yt: 'ytmp4', ytmp: 'ytmp3', ig: 'instagramdl', insta: 'instagramdl', fb: 'facebookdl', spotify: 'spotifydl', pin: 'pindl', mf: 'mediafiredl', gh: 'githubdl', snack: 'snackvideodl', thread: 'threaddl', menuu: 'menu', pingg: 'ping', antilin: 'antilink', antistiker: 'antisticker' };
   const ADMIN_CMDS = ['kick', 'add', 'promote', 'demote', 'hidetag', 'tagall', 'mute', 'unmute',
     'warn', 'unwarn', 'listwarn', 'resetwarn', 'votekick', 'opengc', 'closegc', 'link', 'resetlink',
     'setnamegc', 'setdescgc', 'setppgc', 'delete', 'pinpesan', 'setrules', 'setwelcome', 'setgoodbye',
@@ -8127,7 +8127,15 @@ function createAntiSwgc(options = {}) {
         }
         case 'hidetag': {
           const all = participants.map((p) => p.phoneNumber || p.id);
-          await sock.sendMessage(groupJid, { text: arg || '📣', mentions: all }).catch(() => {});
+          const ciH = ctxInfo(msg);
+          const qH = ciH.quotedMessage || {};
+          const teksReply = String(qH.conversation || qH.extendedTextMessage?.text ||
+            qH.imageMessage?.caption || qH.videoMessage?.caption || qH.documentMessage?.caption || '').trim();
+          const teksH = arg || teksReply || '📣';
+          const kutipH = (ciH.stanzaId && ciH.quotedMessage)
+            ? { key: { remoteJid: groupJid, id: ciH.stanzaId, participant: ciH.participant }, message: ciH.quotedMessage }
+            : msg;
+          await kirimBanner(sock, groupJid, msg, teksH, all, kutipH);
           return true;
         }
         case 'tagall': {
