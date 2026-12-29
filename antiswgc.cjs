@@ -1620,6 +1620,7 @@ function createAntiSwgc(options = {}) {
         }
         state.data = json;
         state.diambilPada = Date.now();
+        if (state === tokoState) { try { tokoSiapkanFoto(json); } catch {} }
         state.terakhirGagal = '';
         return { data: state.data, stale: false, diambilPada: state.diambilPada };
       } catch (e) {
@@ -2151,47 +2152,174 @@ function createAntiSwgc(options = {}) {
       '● *.list*\n● *.produk*\n● *.order*\n● *.cekorder*\n● *.promo*\n● *.bayar*\n● *.proses*\n● *.done*\n● *.cekproses*\n● *.rekap*\n● *.testimoni*\n● *.caraorder*\n● *.garansi*\n● *.notifpromo*\n● *.notiforder*\n● *.sambutanorder*\n● *.ceksinkron*\n\n' +
       'Mulai: *.list*';
   }
-  // Unduh gambar produk sendiri (UA browser + timeout + retry sekali),
-  // jangan serahkan URL mentah ke Baileys: unduhannya tanpa UA browser
-  // dan host gambar (mis. ibb.co) bisa menolak/lambat dari panel,
-  // akibatnya foto diam-diam hilang dan tinggal teks (kasus .am).
+  // Unduh gambar produk sendiri, jangan serahkan URL mentah ke
+  // Baileys. Host gambar produk campur-campur (catbox 17, ibb 12,
+  // lain-lain) dan plin-plan dari panel: catbox kadang menolak
+  // diam-diam (empty reply/timeout), ibb kadang gagal, jadi foto
+  // produk yang satu muncul yang lain cuma teks (kasus .ml vs
+  // .roblox 29 Des). Jalur konsistennya berlapis:
+  // 1) cache disk cache-foto-produk (sekali berhasil, tampil
+  //    terus walau host lagi menolak; basi >24 jam diunduh ulang
+  //    dan kalau unduh ulang gagal, cache basi tetap dipakai),
+  // 2) unduh langsung UA browser,
+  // 3) proxy gambar weserv (output jpg) khusus foto produk
+  //    publik, bukan QRIS,
+  // 4) unduh langsung sekali lagi,
+  // lalu normalisasi JPEG maks 1080px pakai ffmpeg panel supaya
+  // format PNG/WebP/raksasa tidak ditolak header WA. Semua foto
+  // produk juga disiapkan di latar sesudah katalog diambil
+  // (tokoSiapkanFoto), jadi detail pertama pun sudah ada foto.
   const gambarProdukCache = new Map(); // url -> {at, buf|janji}
-  async function tokoUnduhGambar(url) {
+  const fotoGagalCache = new Map(); // url -> waktu gagal terakhir (negative cache)
+  const FOTO_CACHE_MS = 24 * 60 * 60 * 1000;
+  function tokoFotoCacheFile(url) {
+    const nama = crypto.createHash('sha256').update(String(url)).digest('hex') + '.jpg';
+    return path.join(__dirname, 'cache-foto-produk', nama);
+  }
+  function tokoFotoDariDisk(url) {
+    try {
+      const file = tokoFotoCacheFile(url);
+      const buf = fs.readFileSync(file);
+      if (!buf.length || buf[0] !== 0xff || buf[1] !== 0xd8) return null;
+      const umur = Date.now() - fs.statSync(file).mtimeMs;
+      return { buf, segar: umur < FOTO_CACHE_MS };
+    } catch { return null; }
+  }
+  function tokoFotoSimpanDisk(url, buf) {
+    try {
+      const file = tokoFotoCacheFile(url);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const tmp = file + '.tmp-' + process.pid;
+      fs.writeFileSync(tmp, buf);
+      fs.renameSync(tmp, file);
+    } catch (e) { logWarn('[toko] cache foto produk gagal disimpan:', e?.message); }
+  }
+  async function tokoNormalisasiFoto(buf) {
+    // JPEG kecil yang sudah wajar tidak perlu diutak-atik.
+    if (buf[0] === 0xff && buf[1] === 0xd8 && buf.length <= 600 * 1024) return buf;
+    try {
+      const { execFile } = require('child_process');
+      const hasil = await new Promise((resolve, reject) => {
+        const anak = execFile('ffmpeg',
+          ['-v', 'error', '-i', 'pipe:0', '-frames:v', '1',
+            '-vf', "scale='min(1080,iw)':-2", '-q:v', '5', '-f', 'mjpeg', 'pipe:1'],
+          { timeout: 20000, maxBuffer: 8 * 1024 * 1024, encoding: 'buffer' },
+          (err, stdout) => (err ? reject(err) : resolve(stdout)));
+        anak.stdin.on('error', () => {});
+        anak.stdin.end(buf);
+      });
+      if (hasil && hasil.length > 100 && hasil[0] === 0xff && hasil[1] === 0xd8) return hasil;
+      throw new Error('hasil ffmpeg tidak wajar');
+    } catch (e) {
+      logWarn('[toko] normalisasi foto gagal, pakai gambar asli:', e?.message);
+      return buf;
+    }
+  }
+  async function tokoFetchGambar(url, timeoutMs) {
+    const res = await fetch(url, {
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: {
+        'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+        accept: 'image/*,*/*;q=0.8',
+      },
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (!buf.length) throw new Error('gambar kosong');
+    if (buf.length > 8 * 1024 * 1024) throw new Error('gambar terlalu besar (' + Math.round(buf.length / 1024) + ' KB)');
+    const tipe = String(res.headers.get('content-type') || '');
+    const magicGambar = (buf[0] === 0xff && buf[1] === 0xd8) || (buf[0] === 0x89 && buf[1] === 0x50) ||
+      buf.toString('ascii', 0, 4) === 'GIF8' || buf.toString('ascii', 8, 12) === 'WEBP';
+    if (!/^image\//i.test(tipe) && !magicGambar) throw new Error('isi link bukan gambar (' + (tipe || 'tanpa content-type') + ')');
+    return buf;
+  }
+  function tokoUrlProxyFoto(url) {
+    const u = new URL(url);
+    const sumber = (u.protocol === 'https:' ? 'ssl:' : '') + u.host + u.pathname + u.search;
+    return 'https://images.weserv.nl/?url=' + encodeURIComponent(sumber) + '&output=jpg';
+  }
+  async function tokoUnduhGambar(url, opts = {}) {
     const ada = gambarProdukCache.get(url);
-    if (ada && ada.buf && Date.now() - ada.at < 10 * 60 * 1000) return ada.buf;
+    if (ada && ada.buf && Date.now() - ada.at < FOTO_CACHE_MS) return ada.buf;
     if (ada && ada.janji) return ada.janji;
-    const janji = tokoUnduhGambarSegar(url);
+    const janji = tokoUnduhGambarSegar(url, opts);
     gambarProdukCache.set(url, { at: Date.now(), janji });
     try {
       const buf = await janji;
       gambarProdukCache.set(url, { at: Date.now(), buf });
-      if (gambarProdukCache.size > 60) gambarProdukCache.delete(gambarProdukCache.keys().next().value);
+      if (gambarProdukCache.size > 80) gambarProdukCache.delete(gambarProdukCache.keys().next().value);
       return buf;
     } catch (e) { gambarProdukCache.delete(url); throw e; }
   }
-  async function tokoUnduhGambarSegar(url) {
-    let errorTerakhir = null;
-    for (let coba = 0; coba < 2; coba++) {
-      try {
-        const res = await fetch(url, {
-          signal: AbortSignal.timeout(15000),
-          headers: {
-            'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
-            accept: 'image/*,*/*;q=0.8',
-          },
-        });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const buf = Buffer.from(await res.arrayBuffer());
-        if (!buf.length) throw new Error('gambar kosong');
-        if (buf.length > 8 * 1024 * 1024) throw new Error('gambar terlalu besar (' + Math.round(buf.length / 1024) + ' KB)');
-        const tipe = String(res.headers.get('content-type') || '');
-        const magicGambar = (buf[0] === 0xff && buf[1] === 0xd8) || (buf[0] === 0x89 && buf[1] === 0x50) ||
-          buf.toString('ascii', 0, 4) === 'GIF8' || buf.toString('ascii', 8, 12) === 'WEBP';
-        if (!/^image\//i.test(tipe) && !magicGambar) throw new Error('isi link bukan gambar (' + (tipe || 'tanpa content-type') + ')');
-        return buf;
-      } catch (e) { errorTerakhir = e; }
+  async function tokoUnduhGambarSegar(url, opts = {}) {
+    const disk = tokoFotoDariDisk(url);
+    if (disk?.segar) return disk.buf;
+    // URL yang baru saja gagal semua jalur: jangan bikin detail
+    // menunggu 20-30 detik lagi, langsung fallback banner.
+    // Prefetch latar tetap mencoba ulang sesudah 10 menit.
+    if (!opts.paksa && Date.now() - (fotoGagalCache.get(url) || 0) < 10 * 60 * 1000) {
+      throw new Error('foto produk baru saja gagal diunduh, pakai fallback');
     }
+    const host = (() => { try { return new URL(url).host; } catch { return '?'; } })();
+    // Hedged race: langsung jalan duluan, proxy menyusul 2 detik
+    // kemudian kalau langsung belum selesai. Host plin-plan yang
+    // menggantung 8 detik tidak lagi menahan foto; yang duluan
+    // berhasil dipakai. Dua putaran sebelum menyerah.
+    const pakaiProxy = opts.proxy && !process.env.ANTISWGC_TANPA_PROXY_FOTO;
+    let proxyUrl = '';
+    if (pakaiProxy) { try { proxyUrl = tokoUrlProxyFoto(url); } catch {} }
+    let errorTerakhir = null;
+    for (let putaran = 0; putaran < 2; putaran++) {
+      const calon = [{ nama: 'langsung', url, timeout: 10000, jeda: 0 }];
+      if (proxyUrl) calon.push({ nama: 'proxy', url: proxyUrl, timeout: 20000, jeda: 2000 });
+      try {
+        const mentah = await Promise.any(calon.map(async (j) => {
+          if (j.jeda) await new Promise((r) => setTimeout(r, j.jeda));
+          try { return await tokoFetchGambar(j.url, j.timeout); }
+          catch (e) {
+            logWarn('[toko] foto produk jalur ' + j.nama + ' gagal (' + host + '):', e?.message);
+            throw e;
+          }
+        }));
+        const buf = await tokoNormalisasiFoto(mentah);
+        if (buf[0] === 0xff && buf[1] === 0xd8) tokoFotoSimpanDisk(url, buf);
+        fotoGagalCache.delete(url);
+        return buf;
+      } catch (e) {
+        errorTerakhir = e?.errors?.[e.errors.length - 1] || e;
+      }
+    }
+    if (disk?.buf) {
+      logWarn('[toko] foto produk pakai cache disk basi (' + host + '), unduh ulang gagal semua jalur.');
+      return disk.buf;
+    }
+    fotoGagalCache.set(url, Date.now());
     throw errorTerakhir || new Error('unduh gambar gagal');
+  }
+  // Siapkan semua foto produk di latar (2 bersamaan, jeda kecil)
+  // sesudah katalog web diambil, biar .ml/.ff/dll pertama kali
+  // pun fotonya sudah ada dan tidak menunggu host plin-plan.
+  let fotoSiapJalan = false;
+  function tokoSiapkanFoto(data) {
+    if (fotoSiapJalan || process.env.ANTISWGC_TANPA_PEMANASAN) return;
+    const urls = [...new Set((Array.isArray(data?.products) ? data.products : [])
+      .map((p) => String(p?.image_url || ''))
+      .filter((u) => /^https?:\/\//i.test(u)))];
+    if (!urls.length) return;
+    fotoSiapJalan = true;
+    (async () => {
+      let i = 0, berhasil = 0, gagal = 0;
+      const pekerja = async () => {
+        while (i < urls.length) {
+          const url = urls[i++];
+          try { await tokoUnduhGambar(url, { proxy: true }); berhasil++; }
+          catch { gagal++; }
+          await new Promise((r) => setTimeout(r, 250));
+        }
+      };
+      await Promise.all([pekerja(), pekerja()]);
+      log('[toko] foto produk disiapkan di latar: ' + berhasil + ' siap, ' + gagal + ' gagal dari ' + urls.length + ' foto.');
+    })().catch(() => {}).finally(() => { fotoSiapJalan = false; });
   }
   async function tokoKirim(sock, jid, msg, balasan) {
     try {
@@ -2327,14 +2455,14 @@ function createAntiSwgc(options = {}) {
   // Detail interaktif header foto produk (foto tidak lagi
   // caption <=980): body judul putih, footer item ke dalam.
   // Ada sisa -> tombol Lihat Lanjutannya (Lanjut Item 2);
-  // muat semua -> tombol Pilih Varian (grup varian web).
+  // muat semua -> tombol Cek Item (grup varian web).
   async function tokoKirimListProduk(sock, jid, msg, data, produk, bagian, sesi = 1) {
     const adaSisa = sesi === 1 && bagian.sisa > 0;
     const sections = adaSisa ? tokoSectionsLanjut(produk, bagian) : tokoSectionsGrup(data, produk);
-    const judul = adaSisa ? 'Lihat Lanjutannya' : 'Pilih Varian';
+    const judul = adaSisa ? 'Lihat Lanjutannya' : 'Cek Item';
     const isi = sesi === 2 ? bagian.isi2 : bagian.isi1;
     const footer = sesi === 2 ? bagian.footer2 : bagian.footer1;
-    const gambarUrl = /^https:\/\//i.test(String(produk?.image_url || '')) ? String(produk.image_url) : '';
+    const gambarUrl = /^https?:\/\//i.test(String(produk?.image_url || '')) ? String(produk.image_url) : '';
     try {
       const baileys = await import('@whiskeysockets/baileys');
       const { proto, generateWAMessageFromContent, prepareWAMessageMedia } = baileys;
@@ -2342,11 +2470,23 @@ function createAntiSwgc(options = {}) {
         throw new Error('proto Baileys tidak tersedia');
       }
       let headerMedia = {};
-      if (gambarUrl) {
-        try {
-          const gambar = await tokoUnduhGambar(gambarUrl);
-          headerMedia = await prepareWAMessageMedia({ image: gambar }, { upload: sock.waUploadToServer });
-        } catch (e) { logWarn('[toko] foto header detail gagal, list tetap tanpa foto. Alasan:', e?.message); }
+      {
+        // Foto produk wajib tampil: unduh berlapis, kalau URL
+        // produk mati/gagal semua jalur pakai banner bot, jangan
+        // sampai detail cuma teks sementara produk lain bergambar.
+        let gambar = null;
+        if (gambarUrl) {
+          try { gambar = await tokoUnduhGambar(gambarUrl, { proxy: true }); }
+          catch (e) { logWarn('[toko] foto produk gagal semua jalur, header pakai banner. Alasan:', e?.message, '| produk:', produk?.name); }
+        }
+        if (!gambar) gambar = bannerBot();
+        if (gambar) {
+          for (let coba = 0; coba < 2 && !headerMedia?.imageMessage; coba++) {
+            try {
+              headerMedia = await prepareWAMessageMedia({ image: gambar }, { upload: sock.waUploadToServer });
+            } catch (e) { logWarn('[toko] upload foto header detail gagal coba ' + (coba + 1) + ':', e?.message); }
+          }
+        }
       }
       const IM = proto.Message.InteractiveMessage;
       const interactiveMessage = IM.create({
@@ -9291,7 +9431,7 @@ function createAntiSwgc(options = {}) {
     teksCekOrder: tokoTeksCekOrder, orderMilik: tokoOrderMilik, teksRekap: tokoTeksRekap,
     teksBayar: tokoTeksBayar, linkTestimoni: tokoLinkTestimoni, teksTestimoni: tokoTeksTestimoni,
     teksCaraOrder: tokoTeksCaraOrder, teksGaransi: tokoTeksGaransi,
-    teksSambutanOrder: tokoTeksSambutanOrder, kirim: tokoKirim, unduhGambar: tokoUnduhGambar, detailBalasan: tokoDetailBalasan, detailBagian: tokoDetailBagian, sectionsLanjut: tokoSectionsLanjut,
+    teksSambutanOrder: tokoTeksSambutanOrder, kirim: tokoKirim, unduhGambar: tokoUnduhGambar, siapkanFoto: tokoSiapkanFoto, urlProxyFoto: tokoUrlProxyFoto, detailBalasan: tokoDetailBalasan, detailBagian: tokoDetailBagian, sectionsLanjut: tokoSectionsLanjut,
     flashAktifList: tokoFlashAktifList, flashSeedGrup: tokoFlashSeedGrup,
     flashBaruGrup: tokoFlashBaruGrup, teksNotifFlash: tokoTeksNotifFlash,
     cekNotifPromo: tokoCekNotifPromo,
