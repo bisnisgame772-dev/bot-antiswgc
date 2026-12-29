@@ -1826,59 +1826,54 @@ function createAntiSwgc(options = {}) {
     };
     return tokoKategori(data).slice().sort((a, b) => peringkat(a) - peringkat(b));
   }
-  // Gaya list toko acc user 29 Des 2026 (preview-produk-v5.png):
-  // judul + nama kategori TEBAL PUTIH KELUAR di body (*bold*
-  // markdown), produk kecil gelap/abu-abu menjorok di footer
-  // interactiveMessage. Satu bubble WA hanya punya satu body
-  // putih + satu footer abu kecil, jadi kategori putih yang
-  // berselang produk abu HARUS dipecah satu bubble per kategori
-  // (user acc pecah per kategori). TANPA garis kotak, TANPA
-  // monospace, TANPA bold unicode kategori di footer (itu gaya
-  // sebelumnya yang ditolak user: kategorinya tidak putih
-  // keluar). Indent produk pakai NBSP (\u00A0) supaya tidak
-  // terpotong trim WA. Nama + urutan produk persis data web
-  // (tokoKategoriUrut), status tutup tetap ditandai, URL toko
-  // hanya di footer bubble terakhir.
+  // Gaya list toko pilihan A acc user 29 Des 2026
+  // (preview-satu-bubble-a.png): SATU bubble saja, berselang.
+  // Judul + nama kategori TEBAL PUTIH KELUAR rata kiri di body
+  // (*bold* markdown), produknya menjorok ke dalam di bawah
+  // kategorinya dengan huruf kecil small-caps (ikut putih
+  // karena satu body). Versi pecah satu bubble per kategori
+  // DITOLAK user (ribet) — jangan dipecah lagi. TANPA garis
+  // kotak, TANPA monospace, TANPA bold unicode kategori.
+  // Indent produk pakai NBSP (\u00A0) supaya tidak terpotong
+  // trim WA. Nama + urutan produk persis data web
+  // (tokoKategoriUrut), status tutup tetap ditandai, footer
+  // hanya URL toko.
+  const TOKO_SC = { a:'ᴀ',b:'ʙ',c:'ᴄ',d:'ᴅ',e:'ᴇ',f:'ꜰ',g:'ɢ',h:'ʜ',i:'ɪ',j:'ᴊ',k:'ᴋ',l:'ʟ',m:'ᴍ',n:'ɴ',o:'ᴏ',p:'ᴘ',q:'q',r:'ʀ',s:'ꜱ',t:'ᴛ',u:'ᴜ',v:'ᴠ',w:'ᴡ',x:'x',y:'ʏ',z:'ᴢ' };
+  function tokoSmallCaps(teks) {
+    // Hanya a-z yang dipetakan; angka, tanda baca, dan karakter
+    // yang sudah bergaya unicode dibiarkan apa adanya.
+    return String(teks ?? '').replace(/[a-zA-Z]/g, (c) => TOKO_SC[c.toLowerCase()]);
+  }
   function tokoNamaKategori(kat) {
     return String(kat?.name || '').replace(/[*`\r\n]+/g, ' ').trim().toUpperCase();
   }
   function tokoBarisProdukKategori(kat) {
     const namaBersih = (p) => String(p?.name || '').replace(/[`\r\n]+/g, ' ').trim();
     return (kat?.produk || [])
-      .map((p) => '\u00A0\u00A0\u00A0✎ • ' + namaBersih(p) + (p?.is_closed ? ' — tutup' : ''))
+      .map((p) => '\u00A0\u00A0\u00A0✎ • ' + tokoSmallCaps(namaBersih(p)) +
+        (p?.is_closed ? ' — ' + tokoSmallCaps('tutup') : ''))
       .join('\n');
   }
-  // Satu bubble kategori: isi=body putih (judul list hanya di
-  // bubble pertama + *KATEGORI*), footer=produk kategori itu
-  // saja kecil abu-abu, teks=fallback polos bubble ini.
-  function tokoBubbleKategori(kat, opsi = {}) {
-    const namaKat = tokoNamaKategori(kat);
-    const isi = (opsi.pertama ? 'LIST PRODUK — DIAMONDKU\n\n' : '') + '*' + namaKat + '*';
-    const cat = String(opsi.catatan || '').trim();
-    const footer = tokoBarisProdukKategori(kat) +
-      (opsi.terakhir && cat ? '\n\n' + cat : '') +
-      (opsi.terakhir ? '\n\n🌐 ' + TOKO_URL.replace(/^https?:\/\//, '') : '');
-    return { isi, footer, teks: isi + '\n' + footer, kategori: kat?.name || '' };
+  function tokoBlokKategori(kat) {
+    const baris = tokoBarisProdukKategori(kat);
+    return '*' + tokoNamaKategori(kat) + '*' + (baris ? '\n' + baris : '');
   }
-  // Bagian pesan list awal: bubbles per kategori berurutan +
-  // teks fallback polos utuh (judul, *KATEGORI*, produk).
+  // Satu bubble list: isi=body (judul + kategori bold putih
+  // berselang produk small-caps menjorok), footer=URL toko
+  // saja, teks=fallback polos gaya sama satu pesan.
+  function tokoBagianDariBlok(blok, catatan = '') {
+    const cat = String(catatan || '').trim();
+    const isi = 'LIST PRODUK — DIAMONDKU' +
+      (blok.length ? '\n\n' + blok.join('\n\n') : '') +
+      (cat ? '\n\n' + cat : '');
+    const footer = '🌐 ' + TOKO_URL.replace(/^https?:\/\//, '');
+    return { isi, footer, teks: isi + '\n\n' + footer };
+  }
   function tokoBagianList(data, catatan = '') {
-    const kats = tokoKategoriUrut(data);
-    const bubbles = kats.map((kat, i) => tokoBubbleKategori(kat, {
-      pertama: i === 0, terakhir: i === kats.length - 1, catatan,
-    }));
-    const teks = bubbles.length
-      ? bubbles.map((b) => b.teks).join('\n\n')
-      : 'LIST PRODUK — DIAMONDKU';
-    return {
-      bubbles, teks,
-      isi: bubbles[0]?.isi || 'LIST PRODUK — DIAMONDKU',
-      footer: bubbles[0]?.footer || '',
-    };
+    return tokoBagianDariBlok(tokoKategoriUrut(data).map(tokoBlokKategori), catatan);
   }
   function tokoBagianListKategori(kat, catatan = '') {
-    const bubble = tokoBubbleKategori(kat, { pertama: true, terakhir: true, catatan });
-    return { ...bubble, bubbles: [bubble] };
+    return tokoBagianDariBlok([tokoBlokKategori(kat)], catatan);
   }
   function tokoTeksList(data, catatan = '') {
     return tokoBagianList(data, catatan).teks;
@@ -2010,8 +2005,8 @@ function createAntiSwgc(options = {}) {
   // .produk tanpa nama: NAMA PRODUK DOANG per kategori, ringkas.
   // Harga/varian hanya muncul di detail produknya.
   function tokoTeksSemuaProduk(data) {
-    // Sama persis gaya .list v5: kategori tebal putih di body,
-    // produk menjorok di footer, nama saja tanpa harga/tutorial.
+    // Sama persis gaya .list pilihan A: satu bubble, kategori
+    // tebal putih keluar, produk small-caps menjorok, nama saja.
     return tokoTeksList(data);
   }
   function tokoCaraProduk() {
@@ -2147,19 +2142,6 @@ function createAntiSwgc(options = {}) {
       log('toko: list interaktif gagal, pakai teks:', e?.message);
       await tokoKirim(sock, jid, msg, { texts: tokoPotong(teksFallback) });
       return false;
-    }
-  }
-  // Kirim bubble list per kategori BERURUTAN (await satu-satu,
-  // jangan paralel supaya urutan kategori tidak acak). Tiap
-  // bubble interactiveMessage wajib punya tombol single_select
-  // di payload kirimListSendiri/buatList, jadi filter yang sama
-  // dipasang di tiap bubble; bubble yang gagal interaktif
-  // jatuh ke teks fallback kategorinya sendiri (tokoKirimList),
-  // bukan mengulang seluruh daftar.
-  async function tokoKirimListBubbles(sock, jid, msg, sections, judul, bubbles) {
-    for (const bubble of bubbles || []) {
-      await tokoKirimList(sock, jid, msg, sections,
-        { judul, isi: bubble.isi, footer: bubble.footer }, bubble.teks);
     }
   }
   // Detail produk bagi 2 + filter lanjut (acc user 28 Des 2026,
@@ -3125,9 +3107,10 @@ function createAntiSwgc(options = {}) {
         }
         if (cmd === 'listhalaman') {
           const bagianHal = tokoBagianList(data, catatanBasi);
-          await tokoKirimListBubbles(sock, jid, msg,
+          await tokoKirimList(sock, jid, msg,
             tokoSectionsCampur(data, parseInt(arg, 10) || 1, sekarang),
-            'Pilih Produk', bagianHal.bubbles);
+            { judul: 'Pilih Produk', isi: bagianHal.isi, footer: bagianHal.footer },
+            bagianHal.teks);
           return true;
         }
         if (cmd === 'listkat' && arg.trim()) {
@@ -3152,8 +3135,9 @@ function createAntiSwgc(options = {}) {
           await tokoKirim(sock, jid, msg, { texts: tokoPotong(bagianA.teks) });
           return true;
         }
-        await tokoKirimListBubbles(sock, jid, msg, tokoSectionsKategori(data),
-          'Pilih Kategori', bagianA.bubbles);
+        await tokoKirimList(sock, jid, msg, tokoSectionsKategori(data),
+          { judul: 'Pilih Kategori', isi: bagianA.isi, footer: bagianA.footer },
+          bagianA.teks);
         return true;
       }
       if (cmd === 'promo' || cmd === 'flashsale') {
@@ -3252,8 +3236,9 @@ function createAntiSwgc(options = {}) {
         await tokoKirim(sock, jid, msg, { texts: tokoPotong(bagianProduk.teks) });
         return true;
       }
-      await tokoKirimListBubbles(sock, jid, msg, tokoSectionsKategori(data),
-        'Pilih Kategori', bagianProduk.bubbles);
+      await tokoKirimList(sock, jid, msg, tokoSectionsKategori(data),
+        { judul: 'Pilih Kategori', isi: bagianProduk.isi, footer: bagianProduk.footer },
+        bagianProduk.teks);
       return true;
     } catch (e) {
       log('toko: error perintah .' + cmd + ':', e?.message);
