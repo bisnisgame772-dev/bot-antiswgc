@@ -1490,7 +1490,7 @@ function createAntiSwgc(options = {}) {
     'jadwalbuka', 'jadwaltutup', 'tesfitur', 'cekapi', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro',
     'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat',
     'antibangrup', 'antiswgc', 'antibug', 'antivirtex', 'swgc', 'update',
-    'toko', 'list', 'listkat', 'listproduk', 'listhalaman', 'listgrup', 'listvarian', 'lanjutitem', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'harga', 'order', 'cekorder', 'rekap', 'bayar', 'setbayar', 'testimoni', 'settestimoni', 'caraorder', 'garansi', 'setgaransi', 'notifpromo', 'notiforder', 'sambutanorder', 'proses', 'done', 'cekproses', 'antrian', 'ff', 'ml', 'mlbb', 'pubg', 'mcgg', 'fc', 'bs', 'netflix', 'capcut', 'canva', 'am', 'roblox', 'codm', 'hok', 'valorant', 'deltaforce',
+    'toko', 'list', 'listkat', 'listproduk', 'listhalaman', 'listgrup', 'listvarian', 'lanjutitem', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'harga', 'order', 'cekorder', 'rekap', 'bayar', 'setbayar', 'addbayar', 'testimoni', 'settestimoni', 'caraorder', 'garansi', 'setgaransi', 'notifpromo', 'notiforder', 'sambutanorder', 'proses', 'done', 'cekproses', 'antrian', 'ff', 'ml', 'mlbb', 'pubg', 'mcgg', 'fc', 'bs', 'netflix', 'capcut', 'canva', 'am', 'roblox', 'codm', 'hok', 'valorant', 'deltaforce',
     'tiktokdl', 'ytmp4', 'ytmp3', 'instagramdl', 'facebookdl', 'spotifydl', 'capcutdl', 'pindl',
     'mediafiredl', 'githubdl', 'terabox', 'snackvideodl', 'douyindl', 'threaddl', 'aio', 'dl',
     'brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme', 'temagc',
@@ -1533,7 +1533,7 @@ function createAntiSwgc(options = {}) {
   const TOKO_URL = 'https://diamondku-store.my.id';
   const TOKO_NAMA = 'Diamondku Store';
   const TOKO_CACHE_MS = 60000;
-  const TOKO_CMDS = ['list', 'listkat', 'listproduk', 'listhalaman', 'listgrup', 'listvarian', 'lanjutitem', 'lanjutitem', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'toko', 'harga', 'order', 'cekorder', 'rekap', 'bayar', 'setbayar', 'testimoni', 'settestimoni', 'caraorder', 'garansi', 'setgaransi', 'notifpromo', 'notiforder', 'sambutanorder', 'proses', 'done', 'cekproses', 'antrian',
+  const TOKO_CMDS = ['list', 'listkat', 'listproduk', 'listhalaman', 'listgrup', 'listvarian', 'lanjutitem', 'lanjutitem', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'toko', 'harga', 'order', 'cekorder', 'rekap', 'bayar', 'setbayar', 'addbayar', 'testimoni', 'settestimoni', 'caraorder', 'garansi', 'setgaransi', 'notifpromo', 'notiforder', 'sambutanorder', 'proses', 'done', 'cekproses', 'antrian',
     'ff', 'ml', 'mlbb', 'pubg', 'mcgg', 'fc', 'bs', 'netflix', 'capcut', 'canva', 'am',
     'roblox', 'codm', 'hok', 'valorant', 'deltaforce'];
   // Shortcut langsung ke detail produk. .tt/.ig/.yt TIDAK diambil alih
@@ -2759,26 +2759,51 @@ function createAntiSwgc(options = {}) {
       langkah: 'Lihat antrian: *.cekproses*',
     });
   }
-  // 4) .bayar — metode dari web + teks/gambar QRIS yang owner atur
+  // 4) .bayar — QRIS + nomor DANA/GoPay yang owner atur lewat .addbayar
+  // Setting: st.bayar = { qrisData, qrisMime, qrisLink, dana, gopay }.
+  // Setting lama .setbayar (bayarGambarData/bayarGambar/bayarTeks) tetap
+  // dibaca sebagai QRIS/teks tambahan biar tidak hilang sesudah update.
+  function tokoBayarSetting() {
+    const st = tokoSettingStore();
+    if (!st.bayar || typeof st.bayar !== 'object') st.bayar = {};
+    const b = st.bayar;
+    if (!b.qrisData && st.bayarGambarData) { b.qrisData = st.bayarGambarData; b.qrisMime = st.bayarGambarMime || 'image/jpeg'; }
+    if (!b.qrisLink && st.bayarGambar) b.qrisLink = st.bayarGambar;
+    return b;
+  }
   function tokoTeksBayar(data) {
     const st = tokoSettingStore();
-    const metode = tokoPembayaranWeb(data);
+    const b = tokoBayarSetting();
     const isi = [];
-    if (metode.length) isi.push(metode.map((p) => p.name).join(' / '));
+    if (b.qrisData || b.qrisLink) isi.push('📷 *QRIS* — scan gambar di atas');
+    if (b.dana) isi.push('💙 *DANA:* ' + b.dana);
+    if (b.gopay) isi.push('💚 *GoPay:* ' + b.gopay);
     if (st.bayarTeks) isi.push(String(st.bayarTeks).trim());
+    if (!isi.length) {
+      const metode = tokoPembayaranWeb(data);
+      if (metode.length) isi.push(metode.map((p) => p.name).join(' / '));
+    }
     return kartuTeks({
       ikon: '💳', judul: 'BAYAR', isi: isi.join('\n'),
       langkah: 'Bukti bayar kirim di grup ini.',
     });
   }
-  function tokoCaraSetBayar() {
-    return kartuTeks({ ikon: '💳', judul: '.SETBAYAR — ATUR PEMBAYARAN', baris: [['Status', 'khusus owner']], isi:
-      '• Reply gambar QRIS, ketik *.setbayar* — gambarnya disimpan bot, dikirim tiap *.bayar*\n' +
-      '• *.setbayar <link gambar>* — simpan link gambar QRIS\n' +
-      '• *.setbayar <teks>* — simpan teks pembayaran (nomor DANA/bank dll)\n' +
-      '• *.setbayar hapus* — hapus setting pembayaran bot\n\n' +
-      'Metode pembayaran dari web (QRIS/DANA/GoPay/bank) tetap tampil otomatis di *.bayar*.', langkah: '*Langkah berikutnya:* reply gambar QRIS lalu ketik *.setbayar*.' });
+  function tokoCaraAddBayar() {
+    const b = tokoBayarSetting();
+    const status = [
+      '📷 QRIS: ' + ((b.qrisData || b.qrisLink) ? 'sudah diatur ✓' : 'belum diatur'),
+      '💙 DANA: ' + (b.dana || 'belum diatur'),
+      '💚 GoPay: ' + (b.gopay || 'belum diatur'),
+    ].join('\n');
+    return kartuTeks({ ikon: '💳', judul: '.ADDBAYAR — ATUR PEMBAYARAN', baris: [['Status', 'khusus owner']], isi:
+      status + '\n\n' +
+      '• Reply gambar QRIS, ketik *.addbayar qris*\n' +
+      '• *.addbayar dana <nomor>* — contoh: .addbayar dana 081234567890\n' +
+      '• *.addbayar gopay <nomor>*\n' +
+      '• *.addbayar hapus qris/dana/gopay/semua*\n' +
+      '• *.addbayar lihat* — cek yang sudah diatur', langkah: 'Hasilnya tampil di *.bayar*.' });
   }
+  function tokoCaraSetBayar() { return tokoCaraAddBayar(); }
   // 5) Notif flash sale baru ke grup yang owner nyalakan (default OFF)
   function tokoFlashAktifList(data, sekarang = Date.now()) {
     const prods = Array.isArray(data?.products) ? data.products : [];
@@ -3058,7 +3083,7 @@ function createAntiSwgc(options = {}) {
         await replyBanner(tokoTeksRekap(parseInt(arg, 10) || 1));
         return true;
       }
-      if (cmd === 'setbayar' || cmd === 'settestimoni' || cmd === 'setgaransi') {
+      if (cmd === 'addbayar' || cmd === 'setbayar' || cmd === 'settestimoni' || cmd === 'setgaransi') {
         if (!isOwner) { await reply(teksDitolak('KHUSUS OWNER', 'perintah ini khusus owner bot.')); return true; }
         const st = tokoSettingStore();
         const isi = arg.trim();
@@ -3076,30 +3101,70 @@ function createAntiSwgc(options = {}) {
           await reply(teksSelesai('TEKS GARANSI DISIMPAN', 'teks garansi tersimpan', 'tampil di *.garansi*', 'cek hasilnya pakai *.garansi*.'));
           return true;
         }
-        // setbayar: reply gambar QRIS / link gambar / teks / hapus
-        if (/^(hapus|off|reset)$/i.test(isi)) {
-          delete st.bayarTeks; delete st.bayarGambar; delete st.bayarGambarData; delete st.bayarGambarMime;
-          tokoSimpan(); await reply(teksSelesai('SETTING PEMBAYARAN DIHAPUS', 'setting pembayaran bot dihapus', '*.bayar* balik pakai metode dari web', 'cek hasilnya pakai *.bayar*.'));
-          return true;
-        }
+        // .addbayar qris (reply gambar/link) / dana <nomor> / gopay <nomor>
+        // / hapus qris|dana|gopay|semua / lihat. .setbayar lama tetap jalan.
+        const bSet = tokoBayarSetting();
         const ciBayar = ctxInfo(msg);
         const adaGambarReply = !!(ciBayar.quotedMessage && ciBayar.quotedMessage.imageMessage);
-        if (!isi && adaGambarReply) {
+        const kata = isi.split(/\s+/).filter(Boolean);
+        const subBayar = (kata[0] || '').toLowerCase();
+        const sisaBayar = kata.slice(1).join(' ').trim();
+        const simpanQrisGambar = async () => {
           try {
             const { buf, node } = await unduhMediaNode(sock, jid, ciBayar.quotedMessage, ciBayar.stanzaId, ciBayar.participant);
             if (!buf || buf.length > 1500 * 1024) throw new Error('gambar terlalu besar (maks 1,5 MB)');
-            st.bayarGambarData = buf.toString('base64');
-            st.bayarGambarMime = String(node?.mimetype || 'image/jpeg');
-            delete st.bayarGambar;
+            bSet.qrisData = buf.toString('base64');
+            bSet.qrisMime = String(node?.mimetype || 'image/jpeg');
+            delete bSet.qrisLink;
+            st.bayarGambarData = bSet.qrisData; st.bayarGambarMime = bSet.qrisMime; delete st.bayarGambar;
             tokoSimpan();
-            await reply(teksSelesai('GAMBAR QRIS DISIMPAN', 'gambar QRIS tersimpan di bot', 'tiap *.bayar*, gambar ini yang dikirim', 'tes hasilnya pakai *.bayar*.'));
+            await reply(teksSelesai('QRIS DISIMPAN', 'gambar QRIS tersimpan', 'tampil di *.bayar*', 'cek: *.bayar*'));
           } catch (e) {
-            await reply(teksError('GAMBAR QRIS GAGAL DISIMPAN', String(e?.message || e), 'pakai alternatif *.setbayar <link gambar>* atau *.setbayar <teks pembayaran>*.'));
+            await reply(teksError('QRIS GAGAL DISIMPAN', String(e?.message || e), 'coba reply gambarnya lagi, ketik *.addbayar qris*.'));
           }
+        };
+        if (cmd === 'addbayar') {
+          if (!isi || /^(lihat|status|cek|help|cara|\?)$/i.test(isi)) { await reply(tokoCaraAddBayar()); return true; }
+          if (subBayar === 'qris') {
+            if (adaGambarReply) { await simpanQrisGambar(); return true; }
+            if (/^https:\/\//i.test(sisaBayar) && !/\s/.test(sisaBayar)) {
+              bSet.qrisLink = sisaBayar; delete bSet.qrisData; delete bSet.qrisMime;
+              st.bayarGambar = sisaBayar; delete st.bayarGambarData; delete st.bayarGambarMime;
+              tokoSimpan(); await reply(teksSelesai('QRIS DISIMPAN', 'link QRIS tersimpan', 'tampil di *.bayar*', 'cek: *.bayar*')); return true;
+            }
+            await reply(teksFormatSalah('.ADDBAYAR QRIS', 'reply gambar QRIS, ketik *.addbayar qris*', 'atau *.addbayar qris <link gambar>*')); return true;
+          }
+          if (subBayar === 'dana' || subBayar === 'gopay') {
+            const nama = subBayar === 'dana' ? 'DANA' : 'GoPay';
+            if ((sisaBayar.replace(/\D/g, '').length) < 8) {
+              await reply(teksFormatSalah('.ADDBAYAR ' + nama.toUpperCase(), '*.addbayar ' + subBayar + ' <nomor>*', 'contoh: *.addbayar ' + subBayar + ' 081234567890*')); return true;
+            }
+            bSet[subBayar] = sisaBayar.slice(0, 80); tokoSimpan();
+            await reply(teksSelesai(nama.toUpperCase() + ' DISIMPAN', nama + ': ' + bSet[subBayar], 'tampil di *.bayar*', 'cek: *.bayar*')); return true;
+          }
+          if (subBayar === 'hapus' || subBayar === 'off' || subBayar === 'reset') {
+            const target = (kata[1] || '').toLowerCase();
+            if (target === 'qris') { delete bSet.qrisData; delete bSet.qrisMime; delete bSet.qrisLink; delete st.bayarGambarData; delete st.bayarGambarMime; delete st.bayarGambar; }
+            else if (target === 'dana') delete bSet.dana;
+            else if (target === 'gopay') delete bSet.gopay;
+            else if (target === 'semua' || target === 'all') { st.bayar = {}; delete st.bayarTeks; delete st.bayarGambarData; delete st.bayarGambarMime; delete st.bayarGambar; }
+            else { await reply(teksFormatSalah('.ADDBAYAR HAPUS', '*.addbayar hapus qris* / *dana* / *gopay* / *semua*')); return true; }
+            tokoSimpan(); await reply(teksSelesai('PEMBAYARAN DIHAPUS', target + ' dihapus', 'cek: *.addbayar lihat*')); return true;
+          }
+          if (adaGambarReply && !isi) { await simpanQrisGambar(); return true; }
+          await reply(tokoCaraAddBayar()); return true;
+        }
+        // setbayar lama: reply gambar QRIS / link gambar / teks / hapus
+        if (/^(hapus|off|reset)$/i.test(isi)) {
+          delete st.bayarTeks; delete st.bayarGambar; delete st.bayarGambarData; delete st.bayarGambarMime;
+          delete bSet.qrisData; delete bSet.qrisMime; delete bSet.qrisLink;
+          tokoSimpan(); await reply(teksSelesai('SETTING PEMBAYARAN DIHAPUS', 'QRIS/teks pembayaran dihapus', 'nomor DANA/GoPay tetap, hapus pakai *.addbayar hapus semua*', 'cek: *.bayar*'));
           return true;
         }
-        if (!isi) { await reply(tokoCaraSetBayar()); return true; }
+        if (!isi && adaGambarReply) { await simpanQrisGambar(); return true; }
+        if (!isi) { await reply(tokoCaraAddBayar()); return true; }
         if (/^https:\/\//i.test(isi) && !/\s/.test(isi)) {
+          bSet.qrisLink = isi; delete bSet.qrisData; delete bSet.qrisMime;
           st.bayarGambar = isi; delete st.bayarGambarData; delete st.bayarGambarMime; tokoSimpan();
           await reply(teksSelesai('LINK QRIS DISIMPAN', isi, 'dikirim tiap *.bayar*', 'tes hasilnya pakai *.bayar*.'));
           return true;
@@ -3435,20 +3500,20 @@ function createAntiSwgc(options = {}) {
         return true;
       }
       if (cmd === 'bayar') {
-        const stBayar = tokoSettingStore();
+        const stBayar = tokoBayarSetting();
         const teksBayar = tokoTeksBayar(data) + tokoCatatanStale(hasil);
-        if (stBayar.bayarGambarData) {
+        if (stBayar.qrisData) {
           try {
             await sock.sendMessage(jid, {
-              image: Buffer.from(stBayar.bayarGambarData, 'base64'),
+              image: Buffer.from(stBayar.qrisData, 'base64'),
               caption: teksBayar.length <= 1000 ? teksBayar : kartuTeks({ ikon: '💳', judul: 'CARA BAYAR ' + TOKO_NAMA.toUpperCase(), baris: [['Status', 'detail pembayaran dikirim sesudah gambar QRIS ini']], langkah: '*Langkah berikutnya:* bayar, lalu kirim bukti transfer di grup ini.' }),
             }, { quoted: msg });
             if (teksBayar.length > 1000) await reply(teksBayar);
             return true;
           } catch (e) { log('toko: kirim QRIS tersimpan gagal:', e?.message); }
         }
-        if (stBayar.bayarGambar) {
-          await tokoKirim(sock, jid, msg, { image: stBayar.bayarGambar, caption: teksBayar.length <= 1000 ? teksBayar : kartuTeks({ ikon: '💳', judul: 'CARA BAYAR ' + TOKO_NAMA.toUpperCase(), baris: [['Status', 'detail pembayaran dikirim sesudah gambar QRIS ini']], langkah: '*Langkah berikutnya:* bayar, lalu kirim bukti transfer di grup ini.' }), text: teksBayar });
+        if (stBayar.qrisLink) {
+          await tokoKirim(sock, jid, msg, { image: stBayar.qrisLink, caption: teksBayar.length <= 1000 ? teksBayar : kartuTeks({ ikon: '💳', judul: 'CARA BAYAR ' + TOKO_NAMA.toUpperCase(), baris: [['Status', 'detail pembayaran dikirim sesudah gambar QRIS ini']], langkah: '*Langkah berikutnya:* bayar, lalu kirim bukti transfer di grup ini.' }), text: teksBayar });
           return true;
         }
         await replyBanner(teksBayar);
@@ -6792,7 +6857,7 @@ function createAntiSwgc(options = {}) {
       }
       // perintah toko bot sendiri (.promo/.produk dll) bukan promosi member:
       // jangan sampai dihapus guard antipromo/antilink sebelum handler jalan
-      if (/^[.!#/](list|produk|promo|flashsale|admin|ceksinkron|kategori|toko|harga|order|cekorder|rekap|bayar|setbayar|testimoni|settestimoni|caraorder|garansi|setgaransi|notifpromo|notiforder|sambutanorder|proses|done|cekproses|antrian|ff|ml|mlbb|pubg|mcgg|fc|bs|netflix|capcut|canva|am|roblox|codm|hok|valorant|deltaforce)\b/i.test(text.trim())) return false;
+      if (/^[.!#/](list|produk|promo|flashsale|admin|ceksinkron|kategori|toko|harga|order|cekorder|rekap|bayar|setbayar|addbayar|testimoni|settestimoni|caraorder|garansi|setgaransi|notifpromo|notiforder|sambutanorder|proses|done|cekproses|antrian|ff|ml|mlbb|pubg|mcgg|fc|bs|netflix|capcut|canva|am|roblox|codm|hok|valorant|deltaforce)\b/i.test(text.trim())) return false;
       // ANTIBOT: pesan khas bot MD lain dari member biasa dihapus.
       // Perintah bot kita + format order pelanggan tidak pernah kena:
       // keduanya teks biasa, dan teks perintah dikenal dilewati di sini.
