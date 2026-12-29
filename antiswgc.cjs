@@ -415,16 +415,46 @@ function createAntiSwgc(options = {}) {
     bannerCache = null;
     return bannerCache;
   }
+  // Thumbnail kartu WAJIB kecil. Banner asli 1280x720/83KB yang
+  // ditempel utuh bikin pesan 83KB dan WhatsApp menolaknya
+  // diam-diam: sendMessage tidak error, reaksi ✅ keluar, tapi
+  // pesan tidak pernah tampil (kasus .h 29 Des). Kecilkan sekali
+  // pakai ffmpeg panel lalu cache; gagal kecilkan = tanpa kartu,
+  // teks tetap terkirim.
+  let thumbCache; // undefined = belum dicek, null = tidak bisa
+  function thumbnailKecil() {
+    if (thumbCache !== undefined) return thumbCache;
+    const banner = bannerBot();
+    if (!banner) { thumbCache = null; return thumbCache; }
+    if (banner.length <= 25000) { thumbCache = banner; return thumbCache; }
+    try {
+      const { execFileSync } = require('child_process');
+      const kecil = execFileSync('ffmpeg',
+        ['-v', 'error', '-i', 'pipe:0', '-vf', 'scale=320:-2', '-q:v', '8', '-f', 'mjpeg', 'pipe:1'],
+        { input: banner, timeout: 10000, maxBuffer: 1024 * 1024 });
+      if (kecil && kecil.length > 100 && kecil.length <= 40000 &&
+          kecil[0] === 0xff && kecil[1] === 0xd8) {
+        thumbCache = kecil;
+        return thumbCache;
+      }
+      logError('thumbnail banner hasil kecilkan tidak wajar (' +
+        (kecil ? kecil.length : 0) + ' byte), balasan pakai teks saja.');
+    } catch (e) {
+      logError('thumbnail banner gagal dikecilkan, balasan pakai teks saja:', e && e.message);
+    }
+    thumbCache = null;
+    return thumbCache;
+  }
   // Kartu link kecil: thumbnail banner di kiri, judul + link
   // kecil di kanannya, teks balasan di bawah kartu.
   function kartuBanner() {
-    const banner = bannerBot();
-    if (!banner) return null;
+    const thumbnail = thumbnailKecil();
+    if (!thumbnail) return null;
     return {
       title: 'BOT ANTISWGC',
       body: 'Penjaga Grup WhatsApp',
       mediaType: 1,
-      thumbnail: banner,
+      thumbnail,
       sourceUrl: 'https://diamondku-store.my.id',
       renderLargerThumbnail: false,
       showAdAttribution: false,
@@ -442,11 +472,18 @@ function createAntiSwgc(options = {}) {
             externalAdReply: kartu,
           },
         }, { quoted: quotedOverride || msg });
-      } catch (e) { log('banner gagal terkirim, pakai teks:', e && e.message); }
+      } catch (e) { logError('kartu banner gagal terkirim, pakai teks:', e && e.message); }
     }
-    return sock.sendMessage(jid,
-      { text: caption, ...(mentions ? { mentions } : {}) },
-      { quoted: quotedOverride || msg }).catch(() => {});
+    try {
+      return await sock.sendMessage(jid,
+        { text: caption, ...(mentions ? { mentions } : {}) },
+        { quoted: quotedOverride || msg });
+    } catch (e) {
+      // Jangan ditelan: reaksi ✅ tanpa pesan bikin user bingung.
+      // Lempar biar handler atas lapor bug ke grup + log console.
+      logError('balasan gagal terkirim:', e && e.message);
+      throw e;
+    }
   }
   // List interaktif tanpa header gambar besar (buatList index.js
   // header-nya banner besar): body teks + tombol filter, kartu
