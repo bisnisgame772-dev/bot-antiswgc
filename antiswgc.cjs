@@ -1826,18 +1826,17 @@ function createAntiSwgc(options = {}) {
     };
     return tokoKategori(data).slice().sort((a, b) => peringkat(a) - peringkat(b));
   }
-  // Gaya list toko pilihan B acc user 29 Des 2026
-  // (preview-satu-bubble-b.png): SATU bubble, TIDAK dipisah
+  // Gaya list toko acc user 29 Des 2026
+  // (preview-filter-produk.png): SATU bubble, TIDAK dipisah
   // per kategori (versi pecah ditolak keras user: ribet).
-  // WA satu bubble hanya sekali pindah body putih -> footer
-  // gelap, tidak bisa berselang putih-gelap-putih. Jadi:
-  // body putih keluar = judul + semua nama kategori tebal
-  // *bold* markdown berurutan; footer gelap kecil ke dalam =
-  // produk berkelompok per kategori, tiap kelompok diawali
-  // nama kategori bold sans unicode (bold markdown di footer
-  // tidak dirender tebal WA), produk nama asli persis web
-  // menjorok NBSP, URL toko di akhir footer. TANPA garis
-  // kotak, TANPA monospace, TANPA small-caps produk.
+  // Body putih keluar hanya judul (daftar kategori putih di
+  // atas sisaan susunan B dibuang atas permintaan user);
+  // footer gelap kecil ke dalam = produk berkelompok per
+  // kategori, tiap kelompok diawali nama kategori bold sans
+  // unicode (bold markdown di footer tidak dirender tebal
+  // WA), produk nama asli persis web menjorok NBSP, URL
+  // toko di akhir footer. TANPA garis kotak, TANPA
+  // monospace, TANPA small-caps produk.
   function tokoBoldUnicode(teks) {
     // Hanya A-Z/a-z/0-9 yang dipetakan; tanda baca dan
     // karakter yang sudah bergaya unicode dibiarkan.
@@ -1861,14 +1860,13 @@ function createAntiSwgc(options = {}) {
   function tokoUrlFooter() {
     return '🌐 ' + TOKO_URL.replace(/^https?:\/\//, '');
   }
-  // Satu bubble pilihan B: isi=body putih (judul + kategori
-  // tebal), footer=kelompok produk gelap + URL, teks=fallback
-  // polos satu pesan berselang *KATEGORI* + produk.
+  // Satu bubble: isi=body putih hanya judul, footer=kelompok
+  // produk gelap + URL, teks=fallback polos satu pesan
+  // berselang *KATEGORI* + produk.
   function tokoBagianList(data, catatan = '') {
     const kats = tokoKategoriUrut(data);
     const cat = String(catatan || '').trim();
-    const isi = 'LIST PRODUK — DIAMONDKU' +
-      (kats.length ? '\n\n' + kats.map((kat) => '*' + tokoNamaKategori(kat) + '*').join('\n') : '');
+    const isi = 'LIST PRODUK — DIAMONDKU';
     const kelompok = kats.map((kat) => {
       const baris = tokoBarisProdukKategori(kat);
       return tokoBoldUnicode(tokoNamaKategori(kat)) + (baris ? '\n' + baris : '');
@@ -1899,9 +1897,13 @@ function createAntiSwgc(options = {}) {
   function tokoTeksList(data, catatan = '') {
     return tokoBagianList(data, catatan).teks;
   }
-  // Filter interaktif .list: pelanggan ketuk kategori -> ketuk produk ->
-  // detail. Row id-nya perintah internal .listkat/.listproduk + id web,
-  // jadi tidak bentrok row menu kategori bot (.menu <id>).
+  // Filter interaktif .list/.produk: tombol Pilih Produk langsung
+  // berisi semua produk flat tanpa section/judul kategori dan
+  // tanpa paginasi sesi, urut persis kategori di footer (Top Up
+  // Game -> Aplikasi Premium -> kategori lain urutan web).
+  // Ketuk produk -> detail. Row id perintah internal
+  // .listproduk + id web. Jalur .listkat lama tetap ditangani
+  // buat pesan list lama yang sudah terkirim.
   function tokoPotongRow(teks, maks) {
     const s = String(teks ?? '');
     return s.length > maks ? s.slice(0, maks - 1).trimEnd() + '…' : s;
@@ -1916,6 +1918,23 @@ function createAntiSwgc(options = {}) {
         id: '.listkat ' + encodeURIComponent(String(kat.id ?? '')),
       })),
     }];
+  }
+  function tokoSectionsSemuaProduk(data, sekarang = Date.now()) {
+    // Semua produk satu daftar panjang ke bawah, flat: satu
+    // section title kosong (tidak ada judul kategori di picker),
+    // tanpa baris Produk berikutnya/sesi. Urutan baris sama
+    // persis kelompok footer dari tokoKategoriUrut.
+    const rows = tokoKategoriUrut(data).flatMap((kat) => kat.produk || []).map((p) => {
+      const mulai = p?.is_closed ? null : tokoHargaMulai(data, p, sekarang);
+      const ket = p?.is_closed ? 'tutup sementara'
+        : mulai != null ? 'mulai ' + tokoRupiah(mulai) : 'lihat harga';
+      return {
+        title: tokoPotongRow(p.name, 24),
+        description: tokoPotongRow((String(p.name || '').length > 24 ? p.name + ' • ' : '') + ket, 72),
+        id: '.listproduk ' + encodeURIComponent(String(p.id ?? '')),
+      };
+    });
+    return [{ title: '', rows }];
   }
   function tokoSectionsProduk(data, kat, halaman = 1, sekarang = Date.now()) {
     // Batas list WhatsApp 10 row: kategori >10 produk dipaginasi
@@ -2026,8 +2045,8 @@ function createAntiSwgc(options = {}) {
   // .produk tanpa nama: NAMA PRODUK DOANG per kategori, ringkas.
   // Harga/varian hanya muncul di detail produknya.
   function tokoTeksSemuaProduk(data) {
-    // Sama persis gaya .list pilihan B: satu bubble, kategori
-    // tebal putih keluar di body, produk gelap di footer.
+    // Sama persis gaya .list: satu bubble, judul putih di
+    // body, produk gelap berkelompok di footer.
     return tokoTeksList(data);
   }
   function tokoCaraProduk() {
@@ -3048,12 +3067,12 @@ function createAntiSwgc(options = {}) {
       const data = hasil.data;
       const sekarang = Date.now();
       if (cmd === 'list' || cmd === 'listkat' || cmd === 'listproduk' || cmd === 'listhalaman' || cmd === 'listgrup' || cmd === 'listvarian' || cmd === 'lanjutitem') {
-        // Final acc user: .list -> Pilih Kategori (8 kategori + jumlah
-        // produk) -> ketuk kategori (.listkat) -> sheet produk kategori
-        // itu (9 + Produk berikutnya bila >10) -> ketuk produk
-        // (.listproduk) -> detail + .order. Teks bullet jadi isi list
-        // dan fallback bila interaktif gagal; .list teks = teks saja.
-        // .listhalaman campur lama tetap ditangani buat pesan lama.
+        // Final acc user: .list -> Pilih Produk langsung semua
+        // produk flat tanpa kategori/sesi -> ketuk produk
+        // (.listproduk) -> detail + .order. Teks bullet jadi isi
+        // list dan fallback bila interaktif gagal; .list teks =
+        // teks saja. .listkat/.listhalaman lama tetap ditangani
+        // buat pesan list lama yang sudah terkirim.
         const catatanBasi = hasil?.stale
           ? '\n⚠️ data terakhir per ' + tokoJam(hasil.diambilPada)
           : '';
@@ -3129,9 +3148,11 @@ function createAntiSwgc(options = {}) {
           return true;
         }
         if (cmd === 'listhalaman') {
+          // Pesan lama sesi campur: sekarang langsung semua
+          // produk flat, tanpa sesi berikutnya.
           const bagianHal = tokoBagianList(data, catatanBasi);
           await tokoKirimList(sock, jid, msg,
-            tokoSectionsCampur(data, parseInt(arg, 10) || 1, sekarang),
+            tokoSectionsSemuaProduk(data, sekarang),
             { judul: 'Pilih Produk', isi: bagianHal.isi, footer: bagianHal.footer },
             bagianHal.teks);
           return true;
@@ -3158,8 +3179,8 @@ function createAntiSwgc(options = {}) {
           await tokoKirim(sock, jid, msg, { texts: tokoPotong(bagianA.teks) });
           return true;
         }
-        await tokoKirimList(sock, jid, msg, tokoSectionsKategori(data),
-          { judul: 'Pilih Kategori', isi: bagianA.isi, footer: bagianA.footer },
+        await tokoKirimList(sock, jid, msg, tokoSectionsSemuaProduk(data, sekarang),
+          { judul: 'Pilih Produk', isi: bagianA.isi, footer: bagianA.footer },
           bagianA.teks);
         return true;
       }
@@ -3250,17 +3271,17 @@ function createAntiSwgc(options = {}) {
         await reply(teksError('PRODUK TIDAK KETEMU', 'produk *' + kataCari + '* tidak ketemu di katalog web. Kategori yang ada: ' + kats, 'ketik *.produk* buat lihat semua, atau *.list*.\n🌐 ' + TOKO_URL) + tokoCatatanStale(hasil));
         return true;
       }
-      // .produk tanpa nama: teks nama produk bullet + filter kategori
-      // persis .list (Pilih Kategori -> produk kategori -> detail).
-      // .produk teks memaksa versi teks saja.
+      // .produk tanpa nama: teks nama produk bullet + filter
+      // Pilih Produk flat persis .list. .produk teks memaksa
+      // versi teks saja.
       const bagianProduk = tokoBagianList(data,
         hasil?.stale ? '⚠️ data terakhir per ' + tokoJam(hasil.diambilPada) : '');
       if (/^(teks|text|all|semua)$/i.test(arg.trim())) {
         await tokoKirim(sock, jid, msg, { texts: tokoPotong(bagianProduk.teks) });
         return true;
       }
-      await tokoKirimList(sock, jid, msg, tokoSectionsKategori(data),
-        { judul: 'Pilih Kategori', isi: bagianProduk.isi, footer: bagianProduk.footer },
+      await tokoKirimList(sock, jid, msg, tokoSectionsSemuaProduk(data, sekarang),
+        { judul: 'Pilih Produk', isi: bagianProduk.isi, footer: bagianProduk.footer },
         bagianProduk.teks);
       return true;
     } catch (e) {
