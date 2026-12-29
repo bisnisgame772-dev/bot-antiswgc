@@ -610,42 +610,89 @@ function createAntiSwgc(options = {}) {
     }
     return [...new Set(out)];
   }
-  // List interaktif tanpa header gambar besar (buatList index.js
-  // header-nya banner besar): body teks + tombol filter, kartu
-  // thumbnail kecil di contextInfo. Gagal -> pemanggil pakai
-  // buatList/teks cadangan seperti sebelumnya.
+  // List interaktif persis cara SC MD (lib/tombol.js sendStyleV1 +
+  // relayGenerated) yang terbukti work di bot lain:
+  // - interactiveMessage LANGSUNG, TANPA viewOnceMessage wrapper
+  //   dan tanpa messageContextInfo deviceListMetadata. Wrapper
+  //   viewOnce bikin WA Business menolak/menyembunyikan pesan
+  //   diam-diam: relayMessage selesai tanpa error, reaksi ✅
+  //   keluar, tapi .list tidak pernah tampil (kasus grup order
+  //   29 Des, di WA biasa tampil di WA Business tidak).
+  // - header title/subtitle/hasMediaAttachment, body teks utuh,
+  //   footer, contextInfo kutipan (stanzaId/participant/
+  //   quotedMessage/remoteJid/fromMe), TANPA kartu
+  //   externalAdReply di list (SC MD hanya pakai itu untuk
+  //   thumbnailUrl, bukan thumbnail buffer + sourceUrl).
+  // - tombol single_select, row header/title/description/id,
+  //   messageParamsJson '{}', relay additionalNodes biz
+  //   interactive native_flow v9 mixed.
+  // Tombol filter adalah jalur utama .list/.produk/.menu; teks
+  // polos hanya cadangan terakhir pemanggil bila list ini
+  // benar-benar gagal terkirim (throw/timeout).
+  function contextInfoKutip(msg, mentions) {
+    const contextInfo = {};
+    if (mentions && mentions.length) contextInfo.mentionedJid = mentions;
+    if (msg?.key && msg?.message) {
+      contextInfo.stanzaId = msg.key.id;
+      contextInfo.participant = msg.key.participant || msg.key.remoteJid;
+      contextInfo.quotedMessage = msg.message;
+      contextInfo.remoteJid = msg.key.remoteJid;
+      contextInfo.fromMe = Boolean(msg.key.fromMe);
+    }
+    return contextInfo;
+  }
+  function sectionsNative(sections) {
+    return (sections || []).map((section) => ({
+      title: section.title,
+      ...(section.highlightLabel ? { highlight_label: section.highlightLabel } : {}),
+      rows: (section.rows || []).map((row) => ({
+        header: row.header || '',
+        title: row.title,
+        description: row.description || '',
+        id: row.id || row.rowId || row.command,
+      })),
+    }));
+  }
   let baileysPromise;
   async function kirimListSendiri(sock, jid, msg, sections, opts = {}) {
     if (!baileysPromise) baileysPromise = import('@whiskeysockets/baileys');
     const baileys = await baileysPromise;
-    const { proto, generateWAMessageFromContent } = baileys;
+    const { proto, generateWAMessageFromContent, prepareWAMessageMedia } = baileys;
     if (!proto || !generateWAMessageFromContent || typeof sock.relayMessage !== 'function') {
       throw new Error('proto Baileys tidak tersedia');
     }
-    const kartu = kartuBanner();
+    let headerMedia = {};
+    if (opts.headerGambar && prepareWAMessageMedia) {
+      try {
+        headerMedia = await prepareWAMessageMedia(
+          { image: opts.headerGambar }, { upload: sock.waUploadToServer });
+      } catch (e) { log('list: header gambar gagal, list tetap tanpa gambar:', e?.message); }
+    }
     const IM = proto.Message.InteractiveMessage;
     const interactiveMessage = IM.create({
-      header: IM.Header.create({ hasMediaAttachment: false }),
+      header: IM.Header.create({
+        title: opts.headerTitle || '',
+        subtitle: opts.headerSubtitle || '',
+        hasMediaAttachment: Boolean(headerMedia?.imageMessage || headerMedia?.videoMessage || headerMedia?.documentMessage),
+        ...headerMedia,
+      }),
       body: IM.Body.create({ text: opts.isi || '🤖 *BOT ANTISWGC*\nPilih di bawah.' }),
       footer: IM.Footer.create({ text: opts.footer || '' }),
+      contextInfo: contextInfoKutip(msg, opts.mentions),
       nativeFlowMessage: IM.NativeFlowMessage.create({
         buttons: [{
           name: 'single_select',
-          buttonParamsJson: JSON.stringify({ title: '📂 ' + (opts.judul || 'Buka Menu'), sections }),
+          buttonParamsJson: JSON.stringify({
+            title: '📂 ' + (opts.judul || 'Buka Menu'),
+            sections: sectionsNative(sections),
+          }),
         }],
-        messageParamsJson: '',
+        messageParamsJson: '{}',
       }),
-      contextInfo: {
-        mentionedJid: [msg?.key?.participant || msg?.key?.remoteJid].filter(Boolean),
-        ...(kartu ? { externalAdReply: kartu } : {}),
-      },
     });
-    const pesan = generateWAMessageFromContent(jid, {
-      viewOnceMessage: { message: {
-        messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
-        interactiveMessage,
-      } },
-    }, { quoted: msg, userJid: sock.user?.id });
+    const pesan = generateWAMessageFromContent(jid,
+      { interactiveMessage },
+      { quoted: msg, userJid: sock.user?.id });
     await sock.relayMessage(jid, pesan.message, {
       messageId: pesan.key.id,
       additionalNodes: [{
@@ -1868,10 +1915,12 @@ function createAntiSwgc(options = {}) {
       }
     } catch (e) { log('toko: kirim balasan gagal:', e?.message); }
   }
-  // Kirim list interaktif filter toko; gagal/timeout -> teks varian A.
+  // Kirim list interaktif filter toko: tombol filter jalur utama
+  // .list/.produk (payload persis SC MD di kirimListSendiri).
+  // Teks polos hanya cadangan terakhir bila list benar-benar
+  // gagal terkirim, bukan pengganti filter.
   async function tokoKirimList(sock, jid, msg, sections, opts, teksFallback) {
     try {
-      // Sendiri dulu (tanpa header banner besar), buatList cadangan.
       try {
         await Promise.race([
           kirimListSendiri(sock, jid, msg, sections, opts),
@@ -1989,34 +2038,37 @@ function createAntiSwgc(options = {}) {
       if (!proto || !generateWAMessageFromContent || typeof sock.relayMessage !== 'function') {
         throw new Error('proto Baileys tidak tersedia');
       }
-      let header = { hasMediaAttachment: false };
+      let headerMedia = {};
       if (gambarUrl) {
         try {
           const gambar = await tokoUnduhGambar(gambarUrl);
-          const media = await prepareWAMessageMedia({ image: gambar }, { upload: sock.waUploadToServer });
-          header = { ...media, hasMediaAttachment: true };
-        } catch (e) { logWarn('[toko] foto header filter gagal, pakai teks saja. Alasan:', e?.message); }
+          headerMedia = await prepareWAMessageMedia({ image: gambar }, { upload: sock.waUploadToServer });
+        } catch (e) { logWarn('[toko] foto header filter gagal, list tetap tanpa foto. Alasan:', e?.message); }
       }
       const IM = proto.Message.InteractiveMessage;
       const interactiveMessage = IM.create({
-        header: IM.Header.create(header),
+        header: IM.Header.create({
+          title: '',
+          subtitle: '',
+          hasMediaAttachment: Boolean(headerMedia?.imageMessage),
+          ...headerMedia,
+        }),
         body: IM.Body.create({ text: bagian.teks1 }),
         footer: IM.Footer.create({ text: TOKO_URL.replace(/^https?:\/\//, '') }),
+        contextInfo: contextInfoKutip(msg),
         nativeFlowMessage: IM.NativeFlowMessage.create({
           buttons: [{
             name: 'single_select',
-            buttonParamsJson: JSON.stringify({ title: 'Lihat Lanjutannya', sections }),
+            buttonParamsJson: JSON.stringify({ title: 'Lihat Lanjutannya', sections: sectionsNative(sections) }),
           }],
-          messageParamsJson: '',
+          messageParamsJson: '{}',
         }),
-        contextInfo: { mentionedJid: [msg?.key?.participant || msg?.key?.remoteJid].filter(Boolean) },
       });
-      const pesan = generateWAMessageFromContent(jid, {
-        viewOnceMessage: { message: {
-          messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
-          interactiveMessage,
-        } },
-      }, { quoted: msg, userJid: sock.user?.id });
+      // Persis SC MD: interactiveMessage langsung, tanpa
+      // viewOnceMessage wrapper yang ditolak WA Business.
+      const pesan = generateWAMessageFromContent(jid,
+        { interactiveMessage },
+        { quoted: msg, userJid: sock.user?.id });
       await sock.relayMessage(jid, pesan.message, {
         messageId: pesan.key.id,
         additionalNodes: [{ tag: 'biz', attrs: {}, content: [{
@@ -6949,10 +7001,16 @@ function createAntiSwgc(options = {}) {
       }));
       let terkirim = false;
       try {
-        // Sendiri dulu (tanpa header banner besar), buatList cadangan.
+        // Filter interaktif jalur utama, payload persis SC MD
+        // (header gambar banner + tombol single_select).
+        // buatList index.js hanya cadangan bila list sendiri
+        // benar-benar gagal; teks polos cadangan terakhir.
         try {
           await Promise.race([
-            kirimListSendiri(sock, groupJid, msg, nativeSections, { judul, isi, footer: footerMenu }),
+            kirimListSendiri(sock, groupJid, msg, nativeSections, {
+              judul, isi, footer: footerMenu,
+              headerTitle: 'BOT ANTISWGC', headerGambar: bannerBot(),
+            }),
             new Promise((_, reject) => setTimeout(() => reject(new Error('list timeout 15 detik')), 15000)),
           ]);
           terkirim = true;
@@ -6968,14 +7026,10 @@ function createAntiSwgc(options = {}) {
           terkirim = true;
         }
       } catch (e) {
-        log('menu list gagal terkirim:', e.message);
-        try {
-          await buatList(sock, groupJid, nativeSections, msg, { judul, isi, footer: '' });
-          terkirim = true;
-        } catch (e2) { log('menu list tanpa footer juga gagal:', e2.message); }
+        log('menu list gagal terkirim, pakai teks polos:', e.message);
       }
       if (!terkirim) {
-        await replyBanner(kartuTeks({ ikon:'📋', judul:String(judul||'MENU').replace(/^\S+\s/,''), isi:(isi+'\n\n'+sections.map((sec)=>'*'+sec.title+'*\n'+sec.rows.map((r)=>'• *'+r.rowId+'* — '+r.title+(r.description?'\n  '+r.description:'')).join('\n')).join('\n\n')), langkah:'ketik salah satu perintah di atas persis seperti tertulis.' }));
+        await reply(kartuTeks({ ikon:'📋', judul:String(judul||'MENU').replace(/^\S+\s/,''), isi:(isi+'\n\n'+sections.map((sec)=>'*'+sec.title+'*\n'+sec.rows.map((r)=>'• *'+r.rowId+'* — '+r.title+(r.description?'\n  '+r.description:'')).join('\n')).join('\n\n')), langkah:'ketik salah satu perintah di atas persis seperti tertulis.' }));
       }
       return true;
     }
