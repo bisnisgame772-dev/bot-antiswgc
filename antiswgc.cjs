@@ -486,6 +486,18 @@ function createAntiSwgc(options = {}) {
       throw e;
     }
   }
+  // .h hidetag WAJIB teks polos persis SC MD, TANPA kartu
+  // thumbnail. Audit 29 Des: sesudah thumbnail dikecilkan pun
+  // .h halo di WA asli tetap cuma reaksi ✅, pesan tidak keluar
+  // dan tidak ada yang ke-tag. WhatsApp menolak pesan berkartu
+  // externalAdReply diam-diam: sendMessage selesai tanpa error,
+  // jadi fallback teks di catch kirimBanner tidak pernah jalan.
+  // Satu-satunya fallback yang wajib jalan adalah tidak
+  // memakai kartu sama sekali untuk .h: teks verbatim +
+  // mentions semua member tersembunyi, tanpa kutipan.
+  async function kirimHidetagTeks(sock, jid, teks, mentions) {
+    return sock.sendMessage(jid, { text: teks, mentions, __verbatim: true });
+  }
   // ---- .h hidetag meniru cara kerja SC MD referensi ----
   // Teks bersih tanpa daftar @tag terlihat, mentions semua member
   // tersembunyi di payload. Media yang dilampirkan/di-reply dikirim
@@ -8465,7 +8477,7 @@ function createAntiSwgc(options = {}) {
             if (terkirim) {
               if (teksH && !captionDipakai) {
                 await tidurMs(1000);
-                await kirimBanner(sock, groupJid, msg, teksH, all, msg, true);
+                await kirimHidetagTeks(sock, groupJid, teksH, all);
               }
               return true;
             }
@@ -8487,7 +8499,7 @@ function createAntiSwgc(options = {}) {
               });
               if (teksH) {
                 await tidurMs(1000);
-                await kirimBanner(sock, groupJid, msg, teksH, all, msg, true);
+                await kirimHidetagTeks(sock, groupJid, teksH, all);
               }
             } catch (err) {
               await reply('❌ Gagal mengirim audio: ' + String(err?.message || err));
@@ -8517,13 +8529,11 @@ function createAntiSwgc(options = {}) {
             }
             return true;
           }
-          // Teks saja: kartu thumbnail kecil + teks bersih persis
-          // ketikan/reply (verbatim, tidak dipendekkan), mentions
-          // semua member tersembunyi.
-          const kutipH = hasQuoted
-            ? { key: { remoteJid: groupJid, id: ciH.stanzaId, participant: ciH.participant }, message: quotedH }
-            : msg;
-          await kirimBanner(sock, groupJid, msg, teksH || '📢 Perhatian!', all, kutipH, true);
+          // Teks saja: polos persis SC MD, tanpa kartu thumbnail
+          // dan tanpa kutipan (kartu ditolak WA diam-diam, .h
+          // tidak keluar). Teks bersih verbatim ketikan/reply,
+          // mentions semua member tersembunyi.
+          await kirimHidetagTeks(sock, groupJid, teksH || '📢 Perhatian!', all);
           return true;
         }
         case 'tagall': {
