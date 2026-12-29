@@ -1826,21 +1826,38 @@ function createAntiSwgc(options = {}) {
     };
     return tokoKategori(data).slice().sort((a, b) => peringkat(a) - peringkat(b));
   }
-  // Gaya list toko acc user 29 Des 2026 (preview-toko.png): judul
-  // normal, nama kategori tebal besar di luar monospace, daftar
-  // produk kecil monospace kotak dibungkus 3 backtick. Nama +
+  // Gaya list toko acc user 29 Des 2026 (preview-toko-v2.png):
+  // judul besar di body, kategori tebal + produk menjorok di
+  // footer interactiveMessage (dirender WA lebih kecil abu-abu,
+  // pola menu Yann). TANPA garis kotak dan TANPA monospace:
+  // terbukti di WA asli user monospace ukurannya sama/lebar dan
+  // garis ╭┄ panjang wrap jadi "----" turun. Indent produk
+  // pakai NBSP (\u00A0) supaya tidak terpotong trim WA. Nama +
   // urutan produk persis data web (tokoKategoriUrut), status
-  // tutup tetap ditandai.
-  function tokoKotakKategori(kat) {
+  // tutup tetap ditandai, URL toko tetap di akhir footer.
+  function tokoBlokKategori(kat) {
     const namaBersih = (p) => String(p?.name || '').replace(/[`\r\n]+/g, ' ').trim();
     return '*' + String(kat.name || '').replace(/[*`\r\n]+/g, ' ').trim().toUpperCase() + '*\n' +
-      '```\n╭┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄\n' +
-      kat.produk.map((p) => '│  ✎ • ' + namaBersih(p) + (p?.is_closed ? ' — tutup' : '')).join('\n') +
-      '\n╰┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄\n```';
+      kat.produk.map((p) => '\u00A0\u00A0\u00A0✎ • ' + namaBersih(p) + (p?.is_closed ? ' — tutup' : '')).join('\n');
   }
-  function tokoTeksList(data) {
-    return 'LIST PRODUK — DIAMONDKU\n\n' +
-      tokoKategoriUrut(data).map(tokoKotakKategori).join('\n\n');
+  function tokoFooterList(blokKategori, catatan = '') {
+    const cat = String(catatan || '').trim();
+    return blokKategori.join('\n\n') +
+      (cat ? '\n\n' + cat : '') +
+      '\n\n🌐 ' + TOKO_URL.replace(/^https?:\/\//, '');
+  }
+  // Bagian pesan list: isi=body (judul saja), footer=daftar
+  // kategori+produk kecil abu-abu, teks=fallback polos utuh.
+  function tokoBagianList(data, catatan = '') {
+    const footer = tokoFooterList(tokoKategoriUrut(data).map(tokoBlokKategori), catatan);
+    return { isi: 'LIST PRODUK — DIAMONDKU', footer, teks: 'LIST PRODUK — DIAMONDKU\n\n' + footer };
+  }
+  function tokoBagianListKategori(kat, catatan = '') {
+    const footer = tokoFooterList([tokoBlokKategori(kat)], catatan);
+    return { isi: 'LIST PRODUK — DIAMONDKU', footer, teks: 'LIST PRODUK — DIAMONDKU\n\n' + footer };
+  }
+  function tokoTeksList(data, catatan = '') {
+    return tokoBagianList(data, catatan).teks;
   }
   // Filter interaktif .list: pelanggan ketuk kategori -> ketuk produk ->
   // detail. Row id-nya perintah internal .listkat/.listproduk + id web,
@@ -1957,8 +1974,8 @@ function createAntiSwgc(options = {}) {
       : tokoPotongRow(String(grup?.nama || ''), 72);
     return [{ title: judulSection, rows }];
   }
-  function tokoTeksListKategori(kat) {
-    return 'LIST PRODUK — DIAMONDKU\n\n' + tokoKotakKategori(kat);
+  function tokoTeksListKategori(kat, catatan = '') {
+    return tokoBagianListKategori(kat, catatan).teks;
   }
   function tokoTeksKategori(data, kat) {
     let s = '🗂️ *' + String(kat.name || '').toUpperCase() + '*\n' + TOKO_GARIS + '\n';
@@ -1969,8 +1986,8 @@ function createAntiSwgc(options = {}) {
   // .produk tanpa nama: NAMA PRODUK DOANG per kategori, ringkas.
   // Harga/varian hanya muncul di detail produknya.
   function tokoTeksSemuaProduk(data) {
-    // Sama persis gaya .list: judul normal, kategori tebal huruf
-    // besar, produk monospace kotak, nama saja tanpa harga/tutorial.
+    // Sama persis gaya .list v2: judul di body, kategori tebal +
+    // produk menjorok di footer, nama saja tanpa harga/tutorial.
     return tokoTeksList(data);
   }
   function tokoCaraProduk() {
@@ -3070,10 +3087,10 @@ function createAntiSwgc(options = {}) {
           return true;
         }
         if (cmd === 'listhalaman') {
-          const teksHal = tokoTeksList(data) + catatanBasi;
+          const bagianHal = tokoBagianList(data, catatanBasi);
           await tokoKirimList(sock, jid, msg, tokoSectionsCampur(data, parseInt(arg, 10) || 1, sekarang),
-            { judul: 'Pilih Produk', isi: teksHal, footer: TOKO_URL.replace(/^https?:\/\//, '') },
-            teksHal);
+            { judul: 'Pilih Produk', isi: bagianHal.isi, footer: bagianHal.footer },
+            bagianHal.teks);
           return true;
         }
         if (cmd === 'listkat' && arg.trim()) {
@@ -3087,19 +3104,20 @@ function createAntiSwgc(options = {}) {
             await reply(teksError('KATEGORI TIDAK KETEMU', 'kategori pilihanmu sudah tidak ada di katalog web.', 'ketik *.list* buat pilih lagi ya kak.\n🌐 ' + TOKO_URL) + tokoCatatanStale(hasil));
             return true;
           }
+          const bagianListKat = tokoBagianListKategori(kat, catatanBasi);
           await tokoKirimList(sock, jid, msg, tokoSectionsProduk(data, kat, halamanKat, sekarang),
-            { judul: 'Pilih Produk', isi: tokoTeksListKategori(kat) + catatanBasi, footer: TOKO_URL.replace(/^https?:\/\//, '') },
-            tokoTeksListKategori(kat) + catatanBasi);
+            { judul: 'Pilih Produk', isi: bagianListKat.isi, footer: bagianListKat.footer },
+            bagianListKat.teks);
           return true;
         }
-        const teksA = tokoTeksList(data) + catatanBasi;
+        const bagianA = tokoBagianList(data, catatanBasi);
         if (/^(teks|text|all|semua)$/i.test(arg.trim())) {
-          await tokoKirim(sock, jid, msg, { texts: tokoPotong(teksA) });
+          await tokoKirim(sock, jid, msg, { texts: tokoPotong(bagianA.teks) });
           return true;
         }
         await tokoKirimList(sock, jid, msg, tokoSectionsKategori(data),
-          { judul: 'Pilih Kategori', isi: teksA, footer: TOKO_URL.replace(/^https?:\/\//, '') },
-          teksA);
+          { judul: 'Pilih Kategori', isi: bagianA.isi, footer: bagianA.footer },
+          bagianA.teks);
         return true;
       }
       if (cmd === 'promo' || cmd === 'flashsale') {
@@ -3192,15 +3210,15 @@ function createAntiSwgc(options = {}) {
       // .produk tanpa nama: teks nama produk bullet + filter kategori
       // persis .list (Pilih Kategori -> produk kategori -> detail).
       // .produk teks memaksa versi teks saja.
-      const teksProduk = tokoTeksSemuaProduk(data) +
-        (hasil?.stale ? '\n⚠️ data terakhir per ' + tokoJam(hasil.diambilPada) : '');
+      const bagianProduk = tokoBagianList(data,
+        hasil?.stale ? '⚠️ data terakhir per ' + tokoJam(hasil.diambilPada) : '');
       if (/^(teks|text|all|semua)$/i.test(arg.trim())) {
-        await tokoKirim(sock, jid, msg, { texts: tokoPotong(teksProduk) });
+        await tokoKirim(sock, jid, msg, { texts: tokoPotong(bagianProduk.teks) });
         return true;
       }
       await tokoKirimList(sock, jid, msg, tokoSectionsKategori(data),
-        { judul: 'Pilih Kategori', isi: teksProduk, footer: TOKO_URL.replace(/^https?:\/\//, '') },
-        teksProduk);
+        { judul: 'Pilih Kategori', isi: bagianProduk.isi, footer: bagianProduk.footer },
+        bagianProduk.teks);
       return true;
     } catch (e) {
       log('toko: error perintah .' + cmd + ':', e?.message);
@@ -8893,7 +8911,7 @@ function createAntiSwgc(options = {}) {
     tokoAmbil().catch(() => {});
   }, 0).unref?.();
 
-  return { _porno: { skorPorno, nsfwStatus, pastikanNsfw, cekPornoBuffer, nodeMediaPorno }, _backup: { buatBackup, parseBackup, terapkanBackup, ringkasanBackup, backupAutoStore, backupAutoJatuhTempo, cekBackupAuto, kirimBackupKe }, _autoblock: { autoblockPmStore, tanganiPmMasuk, handleCall }, handleCall, _desah: { muatOrt, errorAiSingkat, pastikanOrt, packStikerDariWebp, nodeMediaDesah, fingerprintPcm, kemiripanSuara, audioDariAudioSticker, skorDesahYamnet, skorDesahEffat, gabungSkorDesah, pastikanEffat, pastikanNssKecil, pastikanNssBesar, cekDesahNssPcm, melJendelaNss, yamnetStatus, pastikanYamnet, cekDesahYamnetPcm, cekDesahAi, muatKeyDesah, statusKeyDesah, cekDesahApi, parseJawabanDesahApi, daftarKeyDesah, unduhMediaNode, unduhAudioDesah }, handleMessage, handleBug, handleGuard, handleGuardCommand, _tungguLatar: () => Promise.allSettled([...guardLatar]), handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksList: tokoTeksList, kategoriUrut: tokoKategoriUrut, sectionsKategori: tokoSectionsKategori, sectionsProduk: tokoSectionsProduk, sectionsCampur: tokoSectionsCampur, grupVarian: tokoGrupVarian, sectionsGrup: tokoSectionsGrup, sectionsVarian: tokoSectionsVarian, teksDetail: tokoTeksDetail, teksOrder: tokoTeksOrder, varian: tokoVarian, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
+  return { _porno: { skorPorno, nsfwStatus, pastikanNsfw, cekPornoBuffer, nodeMediaPorno }, _backup: { buatBackup, parseBackup, terapkanBackup, ringkasanBackup, backupAutoStore, backupAutoJatuhTempo, cekBackupAuto, kirimBackupKe }, _autoblock: { autoblockPmStore, tanganiPmMasuk, handleCall }, handleCall, _desah: { muatOrt, errorAiSingkat, pastikanOrt, packStikerDariWebp, nodeMediaDesah, fingerprintPcm, kemiripanSuara, audioDariAudioSticker, skorDesahYamnet, skorDesahEffat, gabungSkorDesah, pastikanEffat, pastikanNssKecil, pastikanNssBesar, cekDesahNssPcm, melJendelaNss, yamnetStatus, pastikanYamnet, cekDesahYamnetPcm, cekDesahAi, muatKeyDesah, statusKeyDesah, cekDesahApi, parseJawabanDesahApi, daftarKeyDesah, unduhMediaNode, unduhAudioDesah }, handleMessage, handleBug, handleGuard, handleGuardCommand, _tungguLatar: () => Promise.allSettled([...guardLatar]), handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksList: tokoTeksList, bagianList: tokoBagianList, bagianListKategori: tokoBagianListKategori, kategoriUrut: tokoKategoriUrut, sectionsKategori: tokoSectionsKategori, sectionsProduk: tokoSectionsProduk, sectionsCampur: tokoSectionsCampur, grupVarian: tokoGrupVarian, sectionsGrup: tokoSectionsGrup, sectionsVarian: tokoSectionsVarian, teksDetail: tokoTeksDetail, teksOrder: tokoTeksOrder, varian: tokoVarian, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
     teksOrder: tokoTeksOrder, parseOrder: tokoParseOrder, caraOrder: tokoCaraOrder,
     teksCekOrder: tokoTeksCekOrder, orderMilik: tokoOrderMilik, teksRekap: tokoTeksRekap,
     teksBayar: tokoTeksBayar, linkTestimoni: tokoLinkTestimoni, teksTestimoni: tokoTeksTestimoni,
