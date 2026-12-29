@@ -1490,7 +1490,7 @@ function createAntiSwgc(options = {}) {
     'jadwalbuka', 'jadwaltutup', 'tesfitur', 'cekapi', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro',
     'resetrulesgrup', 'delppgc', 'clearchat', 'cekidgc', 'botmode', 'banchat', 'unbanchat',
     'antibangrup', 'antiswgc', 'antibug', 'antivirtex', 'swgc', 'update',
-    'toko', 'list', 'listkat', 'listproduk', 'listhalaman', 'listgrup', 'listvarian', 'lanjutitem', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'harga', 'order', 'cekorder', 'rekap', 'bayar', 'setbayar', 'testimoni', 'settestimoni', 'caraorder', 'garansi', 'setgaransi', 'notifpromo', 'sambutanorder', 'proses', 'done', 'cekproses', 'antrian', 'ff', 'ml', 'mlbb', 'pubg', 'mcgg', 'fc', 'bs', 'netflix', 'capcut', 'canva', 'am',
+    'toko', 'list', 'listkat', 'listproduk', 'listhalaman', 'listgrup', 'listvarian', 'lanjutitem', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'harga', 'order', 'cekorder', 'rekap', 'bayar', 'setbayar', 'testimoni', 'settestimoni', 'caraorder', 'garansi', 'setgaransi', 'notifpromo', 'sambutanorder', 'proses', 'done', 'cekproses', 'antrian', 'ff', 'ml', 'mlbb', 'pubg', 'mcgg', 'fc', 'bs', 'netflix', 'capcut', 'canva', 'am', 'roblox', 'codm', 'hok', 'valorant', 'deltaforce',
     'tiktokdl', 'ytmp4', 'ytmp3', 'instagramdl', 'facebookdl', 'spotifydl', 'capcutdl', 'pindl',
     'mediafiredl', 'githubdl', 'terabox', 'snackvideodl', 'douyindl', 'threaddl', 'aio', 'dl',
     'brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme', 'temagc',
@@ -1534,10 +1534,12 @@ function createAntiSwgc(options = {}) {
   const TOKO_NAMA = 'Diamondku Store';
   const TOKO_CACHE_MS = 60000;
   const TOKO_CMDS = ['list', 'listkat', 'listproduk', 'listhalaman', 'listgrup', 'listvarian', 'lanjutitem', 'lanjutitem', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'toko', 'harga', 'order', 'cekorder', 'rekap', 'bayar', 'setbayar', 'testimoni', 'settestimoni', 'caraorder', 'garansi', 'setgaransi', 'notifpromo', 'sambutanorder', 'proses', 'done', 'cekproses', 'antrian',
-    'ff', 'ml', 'mlbb', 'pubg', 'mcgg', 'fc', 'bs', 'netflix', 'capcut', 'canva', 'am'];
+    'ff', 'ml', 'mlbb', 'pubg', 'mcgg', 'fc', 'bs', 'netflix', 'capcut', 'canva', 'am',
+    'roblox', 'codm', 'hok', 'valorant', 'deltaforce'];
   // Shortcut langsung ke detail produk. .tt/.ig/.yt TIDAK diambil alih
   // (sudah jadi singkatan download), tapi .produk tt / .produk ig tetap nyambung.
-  const TOKO_SHORTCUT = ['ff', 'ml', 'mlbb', 'pubg', 'mcgg', 'fc', 'bs', 'netflix', 'capcut', 'canva', 'am'];
+  const TOKO_SHORTCUT = ['ff', 'ml', 'mlbb', 'pubg', 'mcgg', 'fc', 'bs', 'netflix', 'capcut', 'canva', 'am',
+    'roblox', 'codm', 'hok', 'valorant', 'deltaforce'];
   // Singkatan -> nama produk persis di web (dinormalisasi). Yang ambigu
   // (wa, joki, saluran) sengaja tidak dipetakan: tampilkan pilihan.
   const TOKO_ALIAS = {
@@ -1546,6 +1548,11 @@ function createAntiSwgc(options = {}) {
     pubg: 'pubg mobile', pubgm: 'pubg mobile', mcgg: 'mcgg',
     fc: 'fc mobile', fcmobile: 'fc mobile', eafc: 'fc mobile',
     bs: 'blood strike', bloodstrike: 'blood strike',
+    roblox: 'roblox', robux: 'roblox',
+    codm: 'call of duty mobile', cod: 'call of duty mobile', callofduty: 'call of duty mobile',
+    hok: 'honor of kings', honorofkings: 'honor of kings',
+    valorant: 'valorant', valo: 'valorant',
+    deltaforce: 'delta force', df: 'delta force',
     ig: 'suntik followers ig', instagram: 'suntik followers ig',
     tt: 'followers tiktok', tiktok: 'followers tiktok',
     am: 'alight motion', alightmotion: 'alight motion', applemusic: 'apple music',
@@ -1743,6 +1750,18 @@ function createAntiSwgc(options = {}) {
     if (targetAlias) {
       const cocok = prods.find((p) => tokoNormal(p.name) === targetAlias);
       if (cocok) return { jenis: 'produk', produk: cocok };
+    }
+    // shortcut otomatis semua produk web: nama gabung satu kata
+    // (.mobilelegends .callofdutymobile) dan kata pertama nama
+    // (.roblox .valorant .canva). Kata pertama yang dipakai banyak
+    // produk (suntik, joki) = ambigu, tampilkan pilihan.
+    const gabung = prods.filter((p) => tokoNormal(p.name).replace(/ /g, '') === qPadat);
+    if (gabung.length === 1) return { jenis: 'produk', produk: gabung[0] };
+    if (gabung.length > 1) return { jenis: 'banyak', daftar: gabung.slice(0, 10) };
+    if (!q.includes(' ')) {
+      const kataPertama = prods.filter((p) => tokoNormal(p.name).split(' ')[0] === q);
+      if (kataPertama.length === 1) return { jenis: 'produk', produk: kataPertama[0] };
+      if (kataPertama.length > 1) return { jenis: 'banyak', daftar: kataPertama.slice(0, 10) };
     }
     // alias ambigu: wa/whatsapp bisa banyak produk, tampilkan pilihan
     if (qPadat === 'wa' || qPadat === 'whatsapp') {
@@ -6611,7 +6630,7 @@ function createAntiSwgc(options = {}) {
       }
       // perintah toko bot sendiri (.promo/.produk dll) bukan promosi member:
       // jangan sampai dihapus guard antipromo/antilink sebelum handler jalan
-      if (/^[.!#/](list|produk|promo|flashsale|admin|ceksinkron|kategori|toko|harga|order|cekorder|rekap|bayar|setbayar|testimoni|settestimoni|caraorder|garansi|setgaransi|notifpromo|sambutanorder|proses|done|cekproses|antrian|ff|ml|mlbb|pubg|mcgg|fc|bs|netflix|capcut|canva|am)\b/i.test(text.trim())) return false;
+      if (/^[.!#/](list|produk|promo|flashsale|admin|ceksinkron|kategori|toko|harga|order|cekorder|rekap|bayar|setbayar|testimoni|settestimoni|caraorder|garansi|setgaransi|notifpromo|sambutanorder|proses|done|cekproses|antrian|ff|ml|mlbb|pubg|mcgg|fc|bs|netflix|capcut|canva|am|roblox|codm|hok|valorant|deltaforce)\b/i.test(text.trim())) return false;
       // ANTIBOT: pesan khas bot MD lain dari member biasa dihapus.
       // Perintah bot kita + format order pelanggan tidak pernah kena:
       // keduanya teks biasa, dan teks perintah dikenal dilewati di sini.
@@ -7108,6 +7127,17 @@ function createAntiSwgc(options = {}) {
     const isFeature = GUARD_FEATURES.includes(feature);
     const KNOWN = SEMUA_PERINTAH.includes(cmd);
     if (!KNOWN) {
+      // Shortcut otomatis produk web: .roblox .valorant
+      // .mobilelegends .mobile legends langsung detail produk,
+      // tanpa lewat filter. Ambigu = pilihan dari tokoTangani.
+      try {
+        const hasilKat = await tokoAmbil();
+        const kata = arg ? cmd + ' ' + arg : cmd;
+        const rAuto = tokoCari(hasilKat.data, kata);
+        if (rAuto.jenis === 'produk' || rAuto.jenis === 'banyak') {
+          return tokoTangani(sock, msg, 'produk', kata, isOwner, { isAdmin: false, inGroup: !!inGroup });
+        }
+      } catch (e) { log('toko: shortcut otomatis gagal:', e?.message); }
       // Kode salah: langsung kasih list kode yang paling mendekati
       // (tanpa reaksi emoji, itu diatur index.js lewat perintahDikenal).
       const semua = SEMUA_PERINTAH;
