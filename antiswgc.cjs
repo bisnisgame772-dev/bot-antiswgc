@@ -756,7 +756,8 @@ function createAntiSwgc(options = {}) {
     let t = String(teks ?? '').trim();
     if (!t) return '✅ *SELESAI*';
     // Daftar produk .list/.produk acc user: apa adanya.
-    if (t.startsWith('💎 *DIAMONDKU STORE*') || t.startsWith('🛍️ *PRODUK DIAMONDKU STORE*')) return t;
+    if (t.startsWith('💎 *DIAMONDKU STORE*') || t.startsWith('🛍️ *PRODUK DIAMONDKU STORE*') ||
+        t.startsWith('LIST PRODUK — DIAMONDKU')) return t;
     // Menu utama monospace kotak acc user: apa adanya, garis
     // ╭│╰-nya jangan dibuang penjaga.
     if (t.startsWith('MENU — BOT ANTISWGC')) return t;
@@ -1680,8 +1681,15 @@ function createAntiSwgc(options = {}) {
     while (sisa.length > maks) {
       let i = sisa.lastIndexOf('\n', maks);
       if (i < maks * 0.5) i = maks;
-      bagian.push(sisa.slice(0, i).trim());
+      let potong = sisa.slice(0, i).trim();
       sisa = sisa.slice(i).trim();
+      // Potongan di tengah kotak monospace: tutup bungkusnya di
+      // potongan ini, buka lagi di potongan berikutnya.
+      if (((potong.match(/```/g) || []).length % 2) === 1) {
+        potong += '\n```';
+        sisa = '```\n' + sisa;
+      }
+      bagian.push(potong);
     }
     if (sisa) bagian.push(sisa);
     return bagian.length ? bagian : [''];
@@ -1717,14 +1725,21 @@ function createAntiSwgc(options = {}) {
     };
     return tokoKategori(data).slice().sort((a, b) => peringkat(a) - peringkat(b));
   }
+  // Gaya list toko acc user 29 Des 2026 (preview-toko.png): judul
+  // normal, nama kategori tebal besar di luar monospace, daftar
+  // produk kecil monospace kotak dibungkus 3 backtick. Nama +
+  // urutan produk persis data web (tokoKategoriUrut), status
+  // tutup tetap ditandai.
+  function tokoKotakKategori(kat) {
+    const namaBersih = (p) => String(p?.name || '').replace(/[`\r\n]+/g, ' ').trim();
+    return '*' + String(kat.name || '').replace(/[*`\r\n]+/g, ' ').trim().toUpperCase() + '*\n' +
+      '```\n╭┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄\n' +
+      kat.produk.map((p) => '│  ✎ • ' + namaBersih(p) + (p?.is_closed ? ' — tutup' : '')).join('\n') +
+      '\n╰┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄\n```';
+  }
   function tokoTeksList(data) {
-    let s = '💎 *' + TOKO_NAMA.toUpperCase() + '*';
-    for (const kat of tokoKategoriUrut(data)) {
-      s += '\n' + TOKO_GARIS_TIPIS + '\n*' + String(kat.name || '').toUpperCase() + '*\n' +
-        kat.produk.map((p) => '• ' + p.name + (p?.is_closed ? ' — tutup' : '')).join('\n');
-    }
-    s += '\n' + TOKO_GARIS_TIPIS + '\n' + TOKO_URL.replace(/^https?:\/\//, '');
-    return s;
+    return 'LIST PRODUK — DIAMONDKU\n\n' +
+      tokoKategoriUrut(data).map(tokoKotakKategori).join('\n\n');
   }
   // Filter interaktif .list: pelanggan ketuk kategori -> ketuk produk ->
   // detail. Row id-nya perintah internal .listkat/.listproduk + id web,
@@ -1842,10 +1857,7 @@ function createAntiSwgc(options = {}) {
     return [{ title: judulSection, rows }];
   }
   function tokoTeksListKategori(kat) {
-    return '💎 *' + TOKO_NAMA.toUpperCase() + '*\n' + TOKO_GARIS_TIPIS + '\n' +
-      '*' + String(kat.name || '').toUpperCase() + '*\n' +
-      kat.produk.map((p) => '• ' + p.name + (p?.is_closed ? ' — tutup' : '')).join('\n') +
-      '\n' + TOKO_GARIS_TIPIS + '\n' + TOKO_URL.replace(/^https?:\/\//, '');
+    return 'LIST PRODUK — DIAMONDKU\n\n' + tokoKotakKategori(kat);
   }
   function tokoTeksKategori(data, kat) {
     let s = '🗂️ *' + String(kat.name || '').toUpperCase() + '*\n' + TOKO_GARIS + '\n';
@@ -1856,15 +1868,9 @@ function createAntiSwgc(options = {}) {
   // .produk tanpa nama: NAMA PRODUK DOANG per kategori, ringkas.
   // Harga/varian hanya muncul di detail produknya.
   function tokoTeksSemuaProduk(data) {
-    // Sama persis format .list final: kategori tebal huruf besar,
-    // produk bullet, garis 13 karakter, nama saja tanpa harga/tutorial.
-    let s = '🛍️ *PRODUK ' + TOKO_NAMA.toUpperCase() + '*';
-    for (const kat of tokoKategoriUrut(data)) {
-      s += '\n' + TOKO_GARIS_TIPIS + '\n*' + String(kat.name || '').toUpperCase() + '*\n' +
-        kat.produk.map((p) => '• ' + p.name + (p?.is_closed ? ' — tutup' : '')).join('\n');
-    }
-    s += '\n' + TOKO_GARIS_TIPIS + '\n' + TOKO_URL.replace(/^https?:\/\//, '');
-    return s;
+    // Sama persis gaya .list: judul normal, kategori tebal huruf
+    // besar, produk monospace kotak, nama saja tanpa harga/tutorial.
+    return tokoTeksList(data);
   }
   function tokoCaraProduk() {
     return kartuTeks({ ikon: '🛍️', judul: '.PRODUK — LIHAT PRODUK & HARGA', baris: [['Status', 'harga sinkron langsung dari web Diamondku']], isi:
