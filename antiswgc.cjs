@@ -797,6 +797,7 @@ function createAntiSwgc(options = {}) {
     // Detail produk + lanjutan item: daftar lengkap, cuma buang
     // baris label status/akibat dan panah langkah.
     const detailProduk = (t.startsWith('🛍️ *') && t.includes('─────────────')) ||
+      (t.startsWith('*') && t.includes('✎ •')) ||
       (t.startsWith('• ') && /— \*?Rp/.test(t));
     let baris = t.split('\n').map((l) => l.trimEnd());
     baris = baris.filter((l) => {
@@ -1686,6 +1687,17 @@ function createAntiSwgc(options = {}) {
     if (stokHabis) baris += ' (stok habis)';
     return baris;
   }
+  // Baris item teks ke dalam (footer gelap): menjorok NBSP,
+  // harga polos tanpa bold markdown (tidak dirender di footer).
+  function tokoBarisVarianKedalam(v, flash) {
+    const h = tokoHargaVarian(v, flash);
+    const stokHabis = v?.stock_enabled && Number(v?.stock_quantity) <= 0;
+    let baris = '\u00A0\u00A0\u00A0✎ • ' + String(v.name || 'Varian').replace(/[`\r\n]+/g, ' ').trim() + ' — ';
+    if (h.adaDiskon) baris += '~' + tokoRupiah(h.normal) + '~ ' + tokoRupiah(h.total);
+    else baris += tokoRupiah(h.total);
+    if (stokHabis) baris += ' (stok habis)';
+    return baris;
+  }
   function tokoHargaMulai(data, produk, sekarang = Date.now()) {
     const varian = tokoVarian(data, produk?.id);
     if (!varian.length) return null;
@@ -2060,8 +2072,8 @@ function createAntiSwgc(options = {}) {
   function tokoTeksDetail(data, p, sekarang) {
     const flash = tokoFlash(data, p.id, sekarang);
     const varian = tokoVarian(data, p.id);
-    let s = '🛍️ *' + p.name + '*\n' + TOKO_GARIS_TIPIS + '\n';
-    s += labelTeks('Status') + ' ' + (p.is_closed ? 'tutup sementara' : 'bisa diorder di grup ini atau di web') + '\n';
+    let s = '*' + p.name + '*\n';
+    s += (p.is_closed ? 'tutup sementara' : 'bisa diorder di grup ini atau di web') + '\n';
     if (p.description) s += String(p.description).trim() + '\n';
     if (p.is_closed) {
       s += '\n⛔ *TUTUP SEMENTARA*\nProduk ini lagi gangguan/tutup sementara, belum bisa diorder.\n' +
@@ -2083,11 +2095,10 @@ function createAntiSwgc(options = {}) {
     const grupVarian = tokoGrupVarian(data, p);
     const pintasDetail = TOKO_SHORTCUT.find((k) => TOKO_ALIAS[k] === tokoNormal(p.name)) || p.name.toLowerCase();
     grupVarian.forEach((g) => {
-      s += '\n' + TOKO_GARIS_TIPIS + '\n*' + String(g.nama) + '*\n';
-      s += g.varian.map((v) => tokoBarisVarian(v, flash)).join('\n');
+      s += '\n' + tokoBoldUnicode(String(g.nama).toUpperCase()) + '\n';
+      s += g.varian.map((v) => tokoBarisVarianKedalam(v, flash)).join('\n');
     });
-    s += '\n' + TOKO_GARIS_TIPIS +
-      '\n➜ Order di grup ini: *.order ' + pintasDetail + '* (contoh *.order ' + pintasDetail + ' 86 dm*)' +
+    s += '\n\n➜ Order di grup ini: *.order ' + pintasDetail + '* (contoh *.order ' + pintasDetail + ' 86 dm*)' +
       '\n🌐 ' + TOKO_URL.replace(/^https?:\/\//, '') +
       '\nKetik .order <produk> buat order';
     return s;
@@ -2185,79 +2196,81 @@ function createAntiSwgc(options = {}) {
       return false;
     }
   }
-  // Detail produk bagi 2 + filter lanjut (acc user 28 Des 2026,
-  // preview 58): awalnya cuma pesan 1 (foto produk + caption
-  // kelompok persis web, caption <=980, kelompok kecil tidak
-  // terpotong) ditutup "Masih ada X item lagi" + tombol filter
-  // Lihat Lanjutannya. Klik filter -> sheet header foto produk
-  // (BUKAN banner bot) -> Lanjut Item 2 -> pesan 2 sisa item
-  // lengkap satu pesan utuh. Tidak klik = pesan 2 tidak keluar.
-  // Produk item sedikit lengkap satu pesan tanpa filter.
+  // Detail item teks ke dalam (acc user 29 Des 2026, preview
+  // preview-item-ml-full.png): judul nama produk putih keluar
+  // di body interactiveMessage, kepala kelompok tebal gelap +
+  // semua item kecil gelap menjorok di footer. Bukan caption
+  // foto <=980 lagi yang motong di tengah awal.
+  // Aturan sesi user: sesi 1 diisi semaksimal limit WA format
+  // ini, sesi 2 hanya sisa sesudah limit (mis. limit 100 item
+  // -> sesi 1 item 1-100, sesi 2 item 101-116); kalau semua
+  // muat, satu sesi saja tanpa tombol lanjut.
+  // Limit footer interactive pasti tidak terbukti dari kode/
+  // referensi; footer .list 935 karakter terbukti tampil di
+  // WA asli user. Batas aman yang dipakai: 8192 karakter
+  // footer, supaya ML 116 item full satu sesi untuk
+  // dibuktikan screenshot WA asli user. Sesi 2 hanya bila
+  // footer melewati batas aman itu.
+  const TOKO_FOOTER_MAKS = 8192;
   function tokoDetailBagian(data, p, sekarang) {
     const flash = tokoFlash(data, p.id, sekarang);
     const grupVarian = tokoGrupVarian(data, p);
     const pintasDetail = TOKO_SHORTCUT.find((k) => TOKO_ALIAS[k] === tokoNormal(p.name)) || p.name.toLowerCase();
-    const penutup = '\n' + TOKO_GARIS_TIPIS +
-      '\n➜ Order di grup ini: *.order ' + pintasDetail + '* (contoh *.order ' + pintasDetail + ' 86 dm*)' +
+    const penutup = '\n\n➜ Order di grup ini: *.order ' + pintasDetail + '* (contoh *.order ' + pintasDetail + ' 86 dm*)' +
       '\n🌐 ' + TOKO_URL.replace(/^https?:\/\//, '') +
       '\nKetik .order <produk> buat order';
-    let kepala = '🛍️ *' + p.name + '*\n' + TOKO_GARIS_TIPIS + '\n';
-    kepala += labelTeks('Status') + ' bisa diorder di grup ini atau di web\n';
-    if (p.description) kepala += String(p.description).trim() + '\n';
-    if (flash) kepala += '🔥 *FLASH SALE -' + Number(flash.discount_percent) + '%* — berakhir ' +
-      tokoSisa(Number(flash.ends_at) - sekarang) + '\n';
-    const totalItem = grupVarian.reduce((n, g) => n + g.varian.length, 0);
-    // Susun baris per section; section kecil utuh, section besar
-    // boleh terpotong di tengah (Item Normal).
-    const blokSection = grupVarian.map((g) => ({
+    let isi = '*' + p.name + '*';
+    if (p.description) isi += '\n' + String(p.description).trim();
+    if (flash) isi += '\n🔥 *FLASH SALE -' + Number(flash.discount_percent) + '%* — berakhir ' +
+      tokoSisa(Number(flash.ends_at) - sekarang);
+    const blok = grupVarian.map((g) => ({
       nama: g.nama,
-      judul: '\n' + TOKO_GARIS_TIPIS + '\n*' + String(g.nama) + '*',
-      baris: g.varian.map((v) => tokoBarisVarian(v, flash)),
+      judul: tokoBoldUnicode(String(g.nama).toUpperCase()),
+      baris: g.varian.map((v) => tokoBarisVarianKedalam(v, flash)),
     }));
-    const teksPenuh = kepala + blokSection.map((b) => b.judul + '\n' + b.baris.join('\n')).join('') + penutup;
-    if (teksPenuh.length <= 980) return { teks1: teksPenuh, teks2: null, sisa: 0, totalItem };
-    // Isi pesan 1 sampai caption <=980 termasuk penanda sisa.
-    let teks1 = kepala;
+    const totalItem = blok.reduce((n, b) => n + b.baris.length, 0);
+    const footerPenuh = blok.map((b) => b.judul + '\n' + b.baris.join('\n')).join('\n\n') + penutup;
+    if (footerPenuh.length <= TOKO_FOOTER_MAKS) {
+      return { isi1: isi, footer1: footerPenuh, isi2: null, footer2: null,
+        teks1: isi + '\n\n' + footerPenuh, teks2: null, sisa: 0, tampil: totalItem, totalItem };
+    }
+    // Sesi 1 semaksimal batas aman termasuk penanda sisa +
+    // petunjuk order; sesi 2 sisa item saja, tidak mengulang.
+    const cadangan = 240;
+    let footer1 = '';
     let tampil = 0;
     const sisaBlok = [];
     let berhenti = false;
-    for (const blok of blokSection) {
-      if (berhenti) { sisaBlok.push(blok); continue; }
-      const utuh = blok.judul + '\n' + blok.baris.join('\n');
-      const cadangan = 95; // ruang penanda "Masih ada X item lagi"
-      if (teks1.length + utuh.length + cadangan <= 980) {
-        teks1 += utuh; tampil += blok.baris.length; continue;
-      }
-      // Section besar: masukkan baris sebanyak muat; section kecil
-      // yang tidak muat utuh dipindah utuh ke pesan 2.
-      const kecil = blok.baris.length <= 10;
+    for (const b of blok) {
+      if (berhenti) { sisaBlok.push(b); continue; }
       let masuk = 0;
-      let calon = teks1 + blok.judul;
-      if (!kecil) {
-        for (const baris of blok.baris) {
-          if (calon.length + 1 + baris.length + cadangan > 980) break;
-          calon += '\n' + baris; masuk++;
-        }
+      let calon = (footer1 ? footer1 + '\n\n' : '') + b.judul;
+      for (const baris of b.baris) {
+        if (calon.length + 1 + baris.length + cadangan > TOKO_FOOTER_MAKS) break;
+        calon += '\n' + baris; masuk++;
       }
       if (masuk > 0) {
-        teks1 = calon; tampil += masuk;
-        sisaBlok.push({ nama: blok.nama, judul: null, baris: blok.baris.slice(masuk), lanjutan: true });
+        footer1 = calon; tampil += masuk;
+        if (masuk < b.baris.length) {
+          sisaBlok.push({ nama: b.nama, judul: tokoBoldUnicode((String(b.nama) + ' (lanjutan)').toUpperCase()), baris: b.baris.slice(masuk) });
+          berhenti = true;
+        }
       } else {
-        sisaBlok.push(blok);
+        sisaBlok.push(b); berhenti = true;
       }
-      berhenti = true;
     }
     const sisa = totalItem - tampil;
-    if (sisa <= 0) return { teks1: teksPenuh, teks2: null, sisa: 0, totalItem };
-    teks1 += '\n' + TOKO_GARIS_TIPIS + '\n➜ *Masih ada ' + sisa + ' item lagi* — ketuk *Lihat Lanjutannya* di bawah.';
-    const sectionLanjut = sisaBlok[0]?.nama || 'Item Normal';
-    let teks2 = '🛍️ *' + p.name + ' — ' + String(sectionLanjut) + ' (lanjutan)*\n' + TOKO_GARIS_TIPIS;
-    for (const blok of sisaBlok) {
-      if (blok.judul) teks2 += blok.judul;
-      teks2 += '\n' + blok.baris.join('\n');
+    if (sisa <= 0) {
+      return { isi1: isi, footer1: footerPenuh, isi2: null, footer2: null,
+        teks1: isi + '\n\n' + footerPenuh, teks2: null, sisa: 0, tampil: totalItem, totalItem };
     }
-    teks2 += penutup;
-    return { teks1, teks2, sisa, totalItem, sectionLanjut };
+    footer1 += '\n\n➜ *Masih ada ' + sisa + ' item lagi* — ketuk *Lihat Lanjutannya* di bawah.' + penutup;
+    const sectionLanjut = sisaBlok[0]?.nama || 'Item Normal';
+    const isi2 = '*' + p.name + ' — ' + String(sectionLanjut) + ' (lanjutan)*';
+    const footer2 = sisaBlok.map((b) => b.judul + '\n' + b.baris.join('\n')).join('\n\n') + penutup;
+    return { isi1: isi, footer1, isi2, footer2,
+      teks1: isi + '\n\n' + footer1, teks2: isi2 + '\n\n' + footer2,
+      sisa, tampil, totalItem, sectionLanjut };
   }
   function tokoSectionsLanjut(produk, bagian) {
     return [{
@@ -2269,12 +2282,16 @@ function createAntiSwgc(options = {}) {
       }],
     }];
   }
-  // List interaktif header foto produk, dibuat sendiri dari modul ini
-  // (buatList index.js header-nya selalu banner bot). Baileys dimuat
-  // dinamis dari node_modules panel; gagal -> buatList bila ada,
-  // terakhir foto+caption teks dengan petunjuk ketik .lanjutitem.
-  async function tokoKirimListProduk(sock, jid, msg, produk, bagian) {
-    const sections = tokoSectionsLanjut(produk, bagian);
+  // Detail interaktif header foto produk (foto tidak lagi
+  // caption <=980): body judul putih, footer item ke dalam.
+  // Ada sisa -> tombol Lihat Lanjutannya (Lanjut Item 2);
+  // muat semua -> tombol Pilih Varian (grup varian web).
+  async function tokoKirimListProduk(sock, jid, msg, data, produk, bagian, sesi = 1) {
+    const adaSisa = sesi === 1 && bagian.sisa > 0;
+    const sections = adaSisa ? tokoSectionsLanjut(produk, bagian) : tokoSectionsGrup(data, produk);
+    const judul = adaSisa ? 'Lihat Lanjutannya' : 'Pilih Varian';
+    const isi = sesi === 2 ? bagian.isi2 : bagian.isi1;
+    const footer = sesi === 2 ? bagian.footer2 : bagian.footer1;
     const gambarUrl = /^https:\/\//i.test(String(produk?.image_url || '')) ? String(produk.image_url) : '';
     try {
       const baileys = await import('@whiskeysockets/baileys');
@@ -2287,7 +2304,7 @@ function createAntiSwgc(options = {}) {
         try {
           const gambar = await tokoUnduhGambar(gambarUrl);
           headerMedia = await prepareWAMessageMedia({ image: gambar }, { upload: sock.waUploadToServer });
-        } catch (e) { logWarn('[toko] foto header filter gagal, list tetap tanpa foto. Alasan:', e?.message); }
+        } catch (e) { logWarn('[toko] foto header detail gagal, list tetap tanpa foto. Alasan:', e?.message); }
       }
       const IM = proto.Message.InteractiveMessage;
       const interactiveMessage = IM.create({
@@ -2297,19 +2314,17 @@ function createAntiSwgc(options = {}) {
           hasMediaAttachment: Boolean(headerMedia?.imageMessage),
           ...headerMedia,
         }),
-        body: IM.Body.create({ text: bagian.teks1 }),
-        footer: IM.Footer.create({ text: TOKO_URL.replace(/^https?:\/\//, '') + '\nKetik .order <produk> buat order' }),
+        body: IM.Body.create({ text: isi }),
+        footer: IM.Footer.create({ text: footer }),
         contextInfo: contextInfoKutip(msg),
         nativeFlowMessage: IM.NativeFlowMessage.create({
           buttons: [{
             name: 'single_select',
-            buttonParamsJson: JSON.stringify({ title: 'Lihat Lanjutannya', sections: sectionsNative(sections) }),
+            buttonParamsJson: JSON.stringify({ title: '📂 ' + judul, sections: sectionsNative(sections) }),
           }],
           messageParamsJson: '{}',
         }),
       });
-      // Persis SC MD: interactiveMessage langsung, tanpa
-      // viewOnceMessage wrapper yang ditolak WA Business.
       const pesan = generateWAMessageFromContent(jid,
         { interactiveMessage },
         { quoted: msg, userJid: sock.user?.id });
@@ -2328,19 +2343,16 @@ function createAntiSwgc(options = {}) {
       try {
         await Promise.race([
           buatList(sock, jid, sections, msg, {
-            judul: 'Lihat Lanjutannya', isi: bagian.teks1,
-            footer: TOKO_URL.replace(/^https?:\/\//, '') + '\nKetik .order <produk> buat order',
-            gambarProduk: gambarUrl,
+            judul, isi, footer, gambarProduk: gambarUrl,
           }),
           new Promise((_, reject) => setTimeout(() => reject(new Error('list timeout 15 detik')), 15000)),
         ]);
         return true;
       } catch (e) { log('toko: buatList cadangan gagal:', e?.message); }
     }
-    const teksCadangan = bagian.teks1 + '\n➜ Ketik *.lanjutitem ' + produk.name.toLowerCase() + '* buat lihat sisanya.';
-    await tokoKirim(sock, jid, msg, gambarUrl
-      ? { image: gambarUrl, caption: teksCadangan.slice(0, 980) }
-      : { texts: [teksCadangan] });
+    const teksCadangan = isi + '\n\n' + footer +
+      (adaSisa ? '\n➜ Ketik *.lanjutitem ' + produk.name.toLowerCase() + '* buat lihat sisanya.' : '');
+    await tokoKirim(sock, jid, msg, { texts: [teksCadangan] });
     return false;
   }
   async function tokoKirimDetail(sock, jid, msg, data, produk, sekarang, hasil) {
@@ -2350,25 +2362,11 @@ function createAntiSwgc(options = {}) {
       return;
     }
     const bagian = tokoDetailBagian(data, produk, sekarang);
-    if (hasil?.stale) bagian.teks1 += '\n⚠️ data terakhir per ' + tokoJam(hasil.diambilPada);
-    if (!bagian.teks2) {
-      const gambar = /^https:\/\//i.test(String(produk?.image_url || '')) ? String(produk.image_url) : '';
-      await tokoKirim(sock, jid, msg, gambar
-        ? { image: gambar, caption: bagian.teks1 }
-        : { texts: [bagian.teks1] });
-      return;
-    }
-    await tokoKirimListProduk(sock, jid, msg, produk, bagian);
+    if (hasil?.stale) bagian.footer1 += '\n⚠️ data terakhir per ' + tokoJam(hasil.diambilPada);
+    await tokoKirimListProduk(sock, jid, msg, data, produk, bagian, 1);
   }
   function tokoDetailBalasan(data, p, sekarang, hasil) {
     const teks = tokoTeksDetail(data, p, sekarang) + tokoCatatanStale(hasil);
-    const gambar = /^https:\/\//i.test(String(p?.image_url || '')) ? String(p.image_url) : '';
-    if (gambar && !p?.is_closed) {
-      if (teks.length <= 980) return { image: gambar, caption: teks };
-      let potongDi = teks.lastIndexOf('\n', 980);
-      if (potongDi < 920) { const lanjut = teks.indexOf('\n', potongDi + 1); if (lanjut > -1 && lanjut <= 1000) potongDi = lanjut; }
-      return { image: gambar, caption: teks.slice(0, potongDi).trim(), text: teks.slice(potongDi).trim() };
-    }
     return { texts: tokoPotong(teks) };
   }
   // Teks status order .proses/.done (khusus admin grup/owner).
@@ -3096,7 +3094,8 @@ function createAntiSwgc(options = {}) {
             await tokoKirimDetail(sock, jid, msg, data, produkL, sekarang, hasil);
             return true;
           }
-          await sock.sendMessage(jid, { text: bagianL.teks2 + tokoCatatanStale(hasil) }, { quoted: msg });
+          if (hasil?.stale) bagianL.footer2 += tokoCatatanStale(hasil);
+          await tokoKirimListProduk(sock, jid, msg, data, produkL, bagianL, 2);
           return true;
         }
         if (cmd === 'listproduk') {
