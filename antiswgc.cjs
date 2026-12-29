@@ -1698,6 +1698,29 @@ function createAntiSwgc(options = {}) {
     if (stokHabis) baris += ' (stok habis)';
     return baris;
   }
+  // Sesudah pelanggan memilih kelompok varian: langsung
+  // tampilkan variannya, TANPA filter Pilih Varian lagi
+  // (acc user 29 Des 2026, kebanyakan filter). Pesan teks
+  // biasa: judul produk + kelompok putih keluar, varian
+  // huruf kecil small-caps menjorok ke dalam.
+  function tokoTeksGrupVarian(data, produk, grup, sekarang = Date.now()) {
+    const flash = tokoFlash(data, produk?.id, sekarang);
+    const pintas = TOKO_SHORTCUT.find((k) => TOKO_ALIAS[k] === tokoNormal(produk?.name)) ||
+      String(produk?.name || '').toLowerCase();
+    const baris = (grup?.varian || []).map((v) => {
+      const h = tokoHargaVarian(v, flash);
+      const stokHabis = v?.stock_enabled && Number(v?.stock_quantity) <= 0;
+      let s = String(v.name || 'Varian').replace(/[`\r\n]+/g, ' ').trim() + ' — ';
+      s += h.adaDiskon ? '~' + tokoRupiah(h.normal) + '~ ' + tokoRupiah(h.total) : tokoRupiah(h.total);
+      if (stokHabis) s += ' (stok habis)';
+      return '\u00A0\u00A0\u00A0✎ • ' + sc(s);
+    });
+    return '*' + String(produk?.name || '') + ' — ' + String(grup?.nama || '') + '*\n\n' +
+      baris.join('\n') +
+      '\n\n➜ Order di grup ini: *.order ' + pintas + '* (contoh *.order ' + pintas + ' 86 dm*)' +
+      '\n🌐 ' + TOKO_URL.replace(/^https?:\/\//, '') +
+      '\nKetik .order <produk> buat order';
+  }
   function tokoHargaMulai(data, produk, sekarang = Date.now()) {
     const varian = tokoVarian(data, produk?.id);
     if (!varian.length) return null;
@@ -2165,7 +2188,7 @@ function createAntiSwgc(options = {}) {
       }
       const teksList = balasan?.texts || [balasan?.text || ''];
       for (const t of teksList) {
-        for (const bagian of tokoPotong(t)) await sock.sendMessage(jid, { text: bagian }, { quoted: msg });
+        for (const bagian of tokoPotong(t, balasan?.maksPotong || 3400)) await sock.sendMessage(jid, { text: bagian }, { quoted: msg });
       }
     } catch (e) { log('toko: kirim balasan gagal:', e?.message); }
   }
@@ -3137,13 +3160,19 @@ function createAntiSwgc(options = {}) {
             await tokoKirimDetail(sock, jid, msg, data, produkG, sekarang, hasil);
             return true;
           }
-          const halamanGrup = parseInt(bagian[2], 10) || 1;
-          const isiGrup = kartuTeks({ ikon: '🛍️', judul: produkG.name + ' — ' + String(grupPilih.nama), baris: [['Status', grupPilih.varian.length + ' varian, urutannya sama persis kayak di web']], langkah: '*Langkah berikutnya:* ketuk *Pilih Varian* di bawah.' });
-          await tokoKirimList(sock, jid, msg,
-            tokoSectionsVarian(data, produkG, grupPilih, halamanGrup, sekarang),
-            { judul: 'Pilih Varian', isi: isiGrup, footer: TOKO_URL.replace(/^https?:\/\//, '') },
-            isiGrup + '\n' + grupPilih.varian.slice(0, 20)
-              .map((v) => tokoBarisVarian(v, tokoFlash(data, produkG.id, sekarang))).join('\n'));
+          // Sudah pilih kelompok: langsung variannya, tanpa
+          // filter Pilih Varian lagi. Sesi 1 semaksimal batas
+          // aman, sesi 2 hanya sisa sesudahnya.
+          let teksGrup = tokoTeksGrupVarian(data, produkG, grupPilih, sekarang);
+          if (hasil?.stale) {
+            teksGrup = teksGrup.replace('\nKetik .order <produk> buat order',
+              '\n⚠️ data terakhir per ' + tokoJam(hasil.diambilPada) +
+              '\nKetik .order <produk> buat order');
+          }
+          await tokoKirim(sock, jid, msg, {
+            texts: tokoPotong(teksGrup, TOKO_FOOTER_MAKS),
+            maksPotong: TOKO_FOOTER_MAKS,
+          });
           return true;
         }
         if (cmd === 'listhalaman') {

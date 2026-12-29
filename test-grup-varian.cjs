@@ -171,20 +171,26 @@ async function tes(nama, fn) {
     }
   });
 
-  await tes('pesan filter lama Item Normal: 9 varian urutan web + berikutnya', async () => {
+  await tes('pilih kelompok: langsung variannya, tanpa filter lagi', async () => {
+    terkirim.length = 0; lists.length = 0;
+    await bot.handleGuard(sock, ketuk('.listgrup ml pilihan-spesial'));
+    assert.strictEqual(lists.length, 0, 'tidak ada filter/tombol lagi');
+    assert.strictEqual(terkirim.length, 1, 'tepat satu pesan');
+    const t = teksTerkirim();
+    assert.ok(t.startsWith('*Mobile Legends — Pilihan Spesial*'), t);
+    assert.strictEqual(t.split('\n').filter((b) => b.includes('✎ • ')).length, 3, '3 varian langsung tampil');
+    assert.ok(!t.includes('ketuk Pilih Varian') && !t.includes('Pilih Varian di bawah'), t);
+    assert.ok(t.trimEnd().endsWith('Ketik .order <produk> buat order'), 'petunjuk order paling bawah');
+    // Kelompok besar juga langsung full, tanpa filter/sesi halaman.
+    terkirim.length = 0; lists.length = 0;
     await bot.handleGuard(sock, ketuk('.listgrup ml item-normal'));
-    const l = lists[lists.length - 1];
-    assert.strictEqual(l.opts.judul, 'Pilih Varian');
-    assert.strictEqual(l.sections[0].title, 'Item Normal • halaman 1 dari 12');
-    assert.strictEqual(l.sections[0].rows.length, 10);
-    assert.strictEqual(l.sections[0].rows[0].title, '5 (2 + 3) Diamonds');
-    assert.strictEqual(l.sections[0].rows[0].description, 'Rp1.730');
-    assert.deepStrictEqual(l.sections[0].rows[9],
-      { title: 'Varian berikutnya', description: 'halaman 2 dari 12', id: '.listgrup ml item-normal 2' });
-    await bot.handleGuard(sock, ketuk('.listgrup ml item-normal 12'));
-    const l12 = lists[lists.length - 1];
-    assert.strictEqual(l12.sections[0].rows.length, 9, 'halaman terakhir 108-99=9');
-    assert.ok(!l12.sections[0].rows.some((r) => r.title === 'Varian berikutnya'));
+    assert.strictEqual(lists.length, 0, 'Item Normal tanpa filter lagi');
+    assert.strictEqual(terkirim.length, 1, 'Item Normal satu pesan full');
+    const tn = teksTerkirim();
+    assert.strictEqual(tn.split('\n').filter((b) => b.includes('✎ • ')).length, 108, '108 varian langsung tampil');
+    assert.ok(tn.indexOf('5 (2 + 3)') < tn.indexOf('3 (0 + 3)'), 'urutan web');
+    assert.ok(!tn.includes('Varian berikutnya') && !tn.includes('ketuk Pilih Varian'), tn);
+    assert.ok(tn.trimEnd().endsWith('Ketik .order <produk> buat order'));
   });
 
   await tes('ketuk varian -> format order terisi varian + harga', async () => {
@@ -194,12 +200,12 @@ async function tes(nama, fn) {
     assert.ok(t.includes('📦 Produk: Mobile Legends'), t);
     assert.ok(t.includes('💎 Varian: 86 Diamond'), t);
     assert.ok(t.includes('💰 Harga 86 Diamond: *Rp24.000*'), t);
-    terkirim.length = 0;
+    terkirim.length = 0; lists.length = 0;
     await bot.handleGuard(sock, ketuk('.listgrup ml g-wdp'));
-    const l = lists[lists.length - 1];
-    assert.strictEqual(l.sections[0].rows.length, 5, 'grup kecil satu halaman');
-    await bot.handleGuard(sock, ketuk(l.sections[0].rows[0].id));
-    assert.ok(teksTerkirim().includes('💎 Varian: Weekly Diamond Pass⚡'), teksTerkirim());
+    assert.strictEqual(lists.length, 0, 'WDP tanpa filter lagi');
+    assert.strictEqual(terkirim.length, 1, 'WDP satu pesan');
+    assert.strictEqual(teksTerkirim().split('\n').filter((b) => b.includes('✎ • ')).length, 5, '5 varian WDP langsung tampil');
+    assert.ok(!teksTerkirim().includes('ketuk Pilih Varian'), teksTerkirim());
   });
 
   await tes('FF persis preview 55 + FC grup web lalu Item Normal', async () => {
