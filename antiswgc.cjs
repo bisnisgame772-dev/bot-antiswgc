@@ -398,6 +398,48 @@ function createAntiSwgc(options = {}) {
     isi: sebab || '',
     langkah: langkah && /\.\w+/.test(langkah) ? langkah : '',
   });
+  // Menu utama gaya monospace kotak (acc user 29 Des 2026, preview
+  // persis): judul normal, kotak INFO dibungkus 3 backtick biar
+  // hurufnya monospace dan titik dua sejajar, label MENU pakai
+  // 1 backtick (kotak abu-abu), daftar kategori monospace lagi.
+  // INFO USER dinamis dari pengirim; nama dibersihkan dari
+  // backtick/baris baru biar bungkus monospace tidak rusak.
+  function teksMenuMonospace({ namaUser = 'User', statusUser = 'Member', mode = 'PUBLIC' } = {}) {
+    const nama = String(namaUser || 'User').replace(/[`\r\n]+/g, ' ').trim().slice(0, 24) || 'User';
+    const status = String(statusUser || 'Member').replace(/[`\r\n]+/g, ' ').trim() || 'Member';
+    const modeBot = String(mode || 'PUBLIC').toUpperCase() === 'SELF' ? 'SELF' : 'PUBLIC';
+    const cats = MENU_CATS.map((c) => c.id);
+    return [
+      'MENU — BOT ANTISWGC',
+      '',
+      '```',
+      '╭┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄╮',
+      '│  ---- « INFO BOT » ----',
+      '│  ╭┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄',
+      '│  │ ♡ Name   : BOT ANTISWGC',
+      '│  │ ♡ Owner  : nopal',
+      '│  │ ♡ Prefix : .',
+      '│  │ ♡ Mode   : ' + modeBot,
+      '│  ╰┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄',
+      '╰┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄╯',
+      '',
+      '╭┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄╮',
+      '│  --- « INFO USER » ---',
+      '│  ╭┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄',
+      '│  │ ♡ Name   : ' + nama,
+      '│  │ ♡ Status : ' + status,
+      '│  │ ♡ Limit  : ∞',
+      '│  ╰┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄',
+      '╰┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄╯',
+      '```',
+      '',
+      '╭─ • `MENU  [' + cats.length + ']`',
+      '```',
+      ...cats.map((id) => '│  ✎ .' + id),
+      '╰┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄',
+      '```',
+    ].join('\n');
+  }
 
   // Banner bot buat balasan utama: kartu thumbnail kecil
   // (externalAdReply) di atas teks, bukan gambar besar.
@@ -715,6 +757,9 @@ function createAntiSwgc(options = {}) {
     if (!t) return '✅ *SELESAI*';
     // Daftar produk .list/.produk acc user: apa adanya.
     if (t.startsWith('💎 *DIAMONDKU STORE*') || t.startsWith('🛍️ *PRODUK DIAMONDKU STORE*')) return t;
+    // Menu utama monospace kotak acc user: apa adanya, garis
+    // ╭│╰-nya jangan dibuang penjaga.
+    if (t.startsWith('MENU — BOT ANTISWGC')) return t;
     // Detail produk + lanjutan item: daftar lengkap, cuma buang
     // baris label status/akibat dan panah langkah.
     const detailProduk = (t.startsWith('🛍️ *') && t.includes('─────────────')) ||
@@ -1348,7 +1393,7 @@ function createAntiSwgc(options = {}) {
     'setnamegc', 'setdescgc', 'setppgc', 'delete', 'pinpesan', 'setrules', 'setwelcome', 'setgoodbye',
     'setintro', 'jadwalgc', 'absen', 'note', 'poll'];
   const SEMUA_PERINTAH = [...GUARD_FEATURES, ...ADMIN_CMDS,
-    'rules', 'infogc', 'listadmin', 'listonline', 'listinaktif', 'totalchat', 'rankgrup',
+    'rules', 'infogc', 'listadmin', 'listonline', 'listinaktif', 'totalchat', 'rankgrup', 'download', 'maker', 'game', 'grup',
     'afk', 'ultah', 'vote', 'hadir', 'listabsen', 'guard', 'fitur', 'menu', 'help', 'ping', 'menulist',
     'addowner', 'delowner', 'listowner', 'status', 'backup', 'sewa', 'premium', 'broadcast',
     'jadwalbuka', 'jadwaltutup', 'tesfitur', 'cekapi', 'acc', 'resetwelcome', 'resetgoodbye', 'resetintro',
@@ -6849,7 +6894,7 @@ function createAntiSwgc(options = {}) {
       await reply(kartuTeks({ ikon:'❓', judul:'PERINTAH TIDAK DITEMUKAN', baris:[['Status','perintah *.'+cmd+'* belum dijalankan'],['Mungkin','maksudmu salah satu ini']], isi:dekat.join('\n'), langkah:'ketik salah satu perintah di atas, atau *.menu* buat lihat semua kategori.' }));
       return true;
     }
-    if (!inGroup && !['menu', 'help', 'ping', 'menulist', 'fitur', 'suitpvp', 'autoblockpm', 'unblock', 'backupauto', 'restorebackup', 'backup', ...TOKO_CMDS].includes(cmd)) { await reply(teksDitolak('KHUSUS DI GRUP','perintah ini hanya jalan di dalam grup.','buka grup tempat bot jadi admin, lalu ketik perintahnya di sana.')); return true; }
+    if (!inGroup && !['menu', 'help', 'ping', 'menulist', 'fitur', 'download', 'maker', 'game', 'grup', 'suitpvp', 'autoblockpm', 'unblock', 'backupauto', 'restorebackup', 'backup', ...TOKO_CMDS].includes(cmd)) { await reply(teksDitolak('KHUSUS DI GRUP','perintah ini hanya jalan di dalam grup.','buka grup tempat bot jadi admin, lalu ketik perintahnya di sana.')); return true; }
 
     if (['addowner', 'delowner', 'listowner'].includes(cmd)) {
       if (!isOwner) { await reply(teksDitolak('KHUSUS OWNER', 'perintah ini khusus owner bot.')); return true; }
@@ -6882,7 +6927,7 @@ function createAntiSwgc(options = {}) {
     const g = groupData(groupJid);
     const e = g.extra;
     // menu/ping tidak butuh metadata grup, jangan sampai nyangkut di situ
-    const skipMeta = !inGroup || ['menu', 'help', 'ping', 'menulist', 'fitur', ...TOKO_CMDS.filter((c) => !['proses', 'done', 'cekproses', 'antrian', 'rekap', 'notifpromo', 'sambutanorder'].includes(c))].includes(cmd);
+    const skipMeta = !inGroup || ['menu', 'help', 'ping', 'menulist', 'fitur', 'download', 'maker', 'game', 'grup', ...TOKO_CMDS.filter((c) => !['proses', 'done', 'cekproses', 'antrian', 'rekap', 'notifpromo', 'sambutanorder'].includes(c))].includes(cmd);
     const { isAdmin, botAdmin, metadata, participants } = skipMeta
       ? { isAdmin: false, botAdmin: false, metadata: null, participants: [] }
       : await senderIsAdmin(sock, groupJid, sender, msg.key.participantAlt);
@@ -6901,14 +6946,15 @@ function createAntiSwgc(options = {}) {
       return [...new Set(list)];
     };
 
-    if (cmd === 'menu' || cmd === 'help' || cmd === 'menulist' || cmd === 'fitur') {
+    if (cmd === 'menu' || cmd === 'help' || cmd === 'menulist' || cmd === 'fitur' || ['download', 'maker', 'game', 'grup'].includes(cmd)) {
       // Folder kategori: pilih kategori -> pilih fitur -> aktifkan manual
       const row = (title, description, rowId) => ({ title, description, rowId });
       let sections;
       let judul = 'BOT ANTISWGC';
       let footerMenu = '';
+      let menuUtama = false;
       let isi = kartuTeks({ ikon:'🤖', judul:'BOT ANTISWGC', baris:[['Status','bot siap menjaga grup ini'],['Cara','pilih kategori dulu, lalu pilih fiturnya']], langkah:'ketuk tombol *Pilih* di bawah; fitur tidak aktif sendiri sebelum admin menyalakannya.' });
-      const cat = MENU_CATS.find((c) => c.id === arg.toLowerCase());
+      const cat = MENU_CATS.find((c) => c.id === (['download', 'maker', 'game', 'grup'].includes(cmd) ? cmd : arg.toLowerCase()));
       if (cat && cat.id === 'toko') {
         await reply(tokoDaftarFitur());
         return true;
@@ -6990,7 +7036,8 @@ function createAntiSwgc(options = {}) {
           if (cek && cek.isAdmin) statusUser = 'Admin Grup';
         }
         judul = 'Pilih';
-        isi = kartuTeks({ ikon:'🤖', judul:'BOT ANTISWGC', isi:'Pilih kategori di bawah.' });
+        menuUtama = true;
+        isi = teksMenuMonospace({ namaUser, statusUser, mode: e.botmode === 'self' ? 'SELF' : 'PUBLIC' });
         footerMenu = '';
         sections = [{ title: '📋 PILIH KATEGORI', rows: MENU_CATS.map((c) =>
           row(c.title, (c.features.length ? c.features.length + ' fitur tersedia' : c.desc), '.menu ' + c.id)) }];
@@ -7029,7 +7076,8 @@ function createAntiSwgc(options = {}) {
         log('menu list gagal terkirim, pakai teks polos:', e.message);
       }
       if (!terkirim) {
-        await reply(kartuTeks({ ikon:'📋', judul:String(judul||'MENU').replace(/^\S+\s/,''), isi:(isi+'\n\n'+sections.map((sec)=>'*'+sec.title+'*\n'+sec.rows.map((r)=>'• *'+r.rowId+'* — '+r.title+(r.description?'\n  '+r.description:'')).join('\n')).join('\n\n')), langkah:'ketik salah satu perintah di atas persis seperti tertulis.' }));
+        if (menuUtama) await reply(isi);
+        else await reply(kartuTeks({ ikon:'📋', judul:String(judul||'MENU').replace(/^\S+\s/,''), isi:(isi+'\n\n'+sections.map((sec)=>'*'+sec.title+'*\n'+sec.rows.map((r)=>'• *'+r.rowId+'* — '+r.title+(r.description?'\n  '+r.description:'')).join('\n')).join('\n\n')), langkah:'ketik salah satu perintah di atas persis seperti tertulis.' }));
       }
       return true;
     }
