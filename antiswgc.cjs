@@ -1887,10 +1887,13 @@ function createAntiSwgc(options = {}) {
     const cat = String(catatan || '').trim();
     const isi = 'LIST PRODUK — DIAMONDKU\n\n*' + tokoNamaKategori(kat) + '*';
     const baris = tokoBarisProdukKategori(kat);
+    // Petunjuk order hanya sesudah memilih kategori, baris
+    // paling bawah footer (sesudah URL), teks pendek saja.
+    const petunjuk = 'Ketik .order <produk> buat order';
     const footer = (baris ? baris + '\n\n' : '') +
-      (cat ? cat + '\n\n' : '') + tokoUrlFooter();
+      (cat ? cat + '\n\n' : '') + tokoUrlFooter() + '\n' + petunjuk;
     const teks = isi + (baris ? '\n' + baris : '') +
-      (cat ? '\n\n' + cat : '') + '\n\n' + tokoUrlFooter();
+      (cat ? '\n\n' + cat : '') + '\n\n' + tokoUrlFooter() + '\n' + petunjuk;
     return { isi, footer, teks };
   }
   function tokoTeksList(data, catatan = '') {
@@ -2066,7 +2069,8 @@ function createAntiSwgc(options = {}) {
     });
     s += '\n' + TOKO_GARIS_TIPIS +
       '\n➜ Order di grup ini: *.order ' + pintasDetail + '* (contoh *.order ' + pintasDetail + ' 86 dm*)' +
-      '\n🌐 ' + TOKO_URL.replace(/^https?:\/\//, '');
+      '\n🌐 ' + TOKO_URL.replace(/^https?:\/\//, '') +
+      '\nKetik .order <produk> buat order';
     return s;
   }
   // Daftar fitur kategori Toko (menu step 2: nama fitur saja, satu per baris)
@@ -2176,7 +2180,8 @@ function createAntiSwgc(options = {}) {
     const pintasDetail = TOKO_SHORTCUT.find((k) => TOKO_ALIAS[k] === tokoNormal(p.name)) || p.name.toLowerCase();
     const penutup = '\n' + TOKO_GARIS_TIPIS +
       '\n➜ Order di grup ini: *.order ' + pintasDetail + '* (contoh *.order ' + pintasDetail + ' 86 dm*)' +
-      '\n🌐 ' + TOKO_URL.replace(/^https?:\/\//, '');
+      '\n🌐 ' + TOKO_URL.replace(/^https?:\/\//, '') +
+      '\nKetik .order <produk> buat order';
     let kepala = '🛍️ *' + p.name + '*\n' + TOKO_GARIS_TIPIS + '\n';
     kepala += labelTeks('Status') + ' bisa diorder di grup ini atau di web\n';
     if (p.description) kepala += String(p.description).trim() + '\n';
@@ -2274,7 +2279,7 @@ function createAntiSwgc(options = {}) {
           ...headerMedia,
         }),
         body: IM.Body.create({ text: bagian.teks1 }),
-        footer: IM.Footer.create({ text: TOKO_URL.replace(/^https?:\/\//, '') }),
+        footer: IM.Footer.create({ text: TOKO_URL.replace(/^https?:\/\//, '') + '\nKetik .order <produk> buat order' }),
         contextInfo: contextInfoKutip(msg),
         nativeFlowMessage: IM.NativeFlowMessage.create({
           buttons: [{
@@ -2305,7 +2310,7 @@ function createAntiSwgc(options = {}) {
         await Promise.race([
           buatList(sock, jid, sections, msg, {
             judul: 'Lihat Lanjutannya', isi: bagian.teks1,
-            footer: TOKO_URL.replace(/^https?:\/\//, ''),
+            footer: TOKO_URL.replace(/^https?:\/\//, '') + '\nKetik .order <produk> buat order',
             gambarProduk: gambarUrl,
           }),
           new Promise((_, reject) => setTimeout(() => reject(new Error('list timeout 15 detik')), 15000)),
