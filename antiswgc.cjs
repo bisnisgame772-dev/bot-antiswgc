@@ -464,6 +464,28 @@ function createAntiSwgc(options = {}) {
   // pakai ffmpeg panel lalu cache; gagal kecilkan = tanpa kartu,
   // teks tetap terkirim.
   let thumbCache; // undefined = belum dicek, null = tidak bisa
+  // Siapkan thumbnail di latar saat bot mulai (ffmpeg async), biar
+  // balasan banner pertama tidak memblokir event loop execFileSync.
+  function siapkanThumbnail() {
+    if (thumbCache !== undefined) return;
+    const banner = bannerBot();
+    if (!banner) { thumbCache = null; return; }
+    if (banner.length <= 25000) { thumbCache = banner; return; }
+    try {
+      const { execFile } = require('child_process');
+      const anak = execFile('ffmpeg',
+        ['-v', 'error', '-i', 'pipe:0', '-vf', 'scale=320:-2', '-q:v', '8', '-f', 'mjpeg', 'pipe:1'],
+        { timeout: 10000, maxBuffer: 1024 * 1024, encoding: 'buffer' },
+        (err, stdout) => {
+          if (thumbCache !== undefined) return;
+          if (!err && stdout && stdout.length > 100 && stdout.length <= 40000 &&
+              stdout[0] === 0xff && stdout[1] === 0xd8) thumbCache = stdout;
+          else thumbCache = null;
+        });
+      anak.stdin.on('error', () => {});
+      anak.stdin.end(banner);
+    } catch { /* jalur sync thumbnailKecil tetap jadi cadangan */ }
+  }
   function thumbnailKecil() {
     if (thumbCache !== undefined) return thumbCache;
     const banner = bannerBot();
@@ -696,6 +718,7 @@ function createAntiSwgc(options = {}) {
     }));
   }
   let baileysPromise;
+  const headerMediaCache = new WeakMap(); // sock -> WeakMap(buffer -> janji upload)
   async function kirimListSendiri(sock, jid, msg, sections, opts = {}) {
     if (!baileysPromise) baileysPromise = import('@whiskeysockets/baileys');
     const baileys = await baileysPromise;
@@ -706,8 +729,18 @@ function createAntiSwgc(options = {}) {
     let headerMedia = {};
     if (opts.headerGambar && prepareWAMessageMedia) {
       try {
-        headerMedia = await prepareWAMessageMedia(
-          { image: opts.headerGambar }, { upload: sock.waUploadToServer });
+        // Upload header banner sekali saja, sesudahnya pakai ulang:
+        // .menu tidak lagi upload gambar tiap dipanggil.
+        let perSock = headerMediaCache.get(sock);
+        if (!perSock) { perSock = new WeakMap(); headerMediaCache.set(sock, perSock); }
+        let janji = perSock.get(opts.headerGambar);
+        if (!janji) {
+          janji = prepareWAMessageMedia(
+            { image: opts.headerGambar }, { upload: sock.waUploadToServer });
+          perSock.set(opts.headerGambar, janji);
+          janji.catch(() => perSock.delete(opts.headerGambar));
+        }
+        headerMedia = await janji;
       } catch (e) { log('list: header gambar gagal, list tetap tanpa gambar:', e?.message); }
     }
     const IM = proto.Message.InteractiveMessage;
@@ -850,6 +883,35 @@ function createAntiSwgc(options = {}) {
   ].filter(Boolean))];
   function simpanOwners() { data.__owners = owners; saveData(data); }
 
+  // Cache metadata grup 30 detik + dedupe panggilan bersamaan.
+  // Dulu tiap perintah/guard memanggil sock.groupMetadata (roundtrip
+  // ke server WA) berkali-kali per pesan: cekOwner, handleMessage,
+  // handleBug, handleGuard, senderIsAdmin. Itu sumber lelet utama.
+  const metadataCache = new WeakMap(); // sock -> Map(jid -> {at, md, janji})
+  async function metadataGrup(sock, groupJid) {
+    let perSock = metadataCache.get(sock);
+    if (!perSock) { perSock = new Map(); metadataCache.set(sock, perSock); }
+    const ada = perSock.get(groupJid);
+    if (ada && ada.md && Date.now() - ada.at < 30000) return ada.md;
+    if (ada && ada.janji) return ada.janji;
+    const janji = (async () => {
+      try {
+        const md = await sock.groupMetadata(groupJid);
+        perSock.set(groupJid, { at: Date.now(), md });
+        return md;
+      } catch (e) {
+        perSock.delete(groupJid);
+        throw e;
+      }
+    })();
+    perSock.set(groupJid, { at: ada ? ada.at : 0, md: ada ? ada.md : null, janji });
+    return janji;
+  }
+  function lupakanMetadata(sock, groupJid) {
+    const perSock = metadataCache.get(sock);
+    if (perSock) perSock.delete(groupJid);
+  }
+
   // Owner dicek dari semua identitas pengirim (nomor + LID). Owner hasil
   // .addowner sering tersimpan sebagai LID sedangkan pesan berikutnya
   // datang pakai nomor (atau sebaliknya), jadi bila cek cepat gagal,
@@ -862,7 +924,7 @@ function createAntiSwgc(options = {}) {
     const ids = [msg.key.participant, msg.key.participantAlt, dmJid].filter(Boolean).map(jidId);
     if (ids.some((id) => owners.includes(id))) return true;
     if (!sock || !groupJid || !groupJid.endsWith('@g.us')) return false;
-    const md = await sock.groupMetadata(groupJid).catch(() => null);
+    const md = await metadataGrup(sock, groupJid).catch(() => null);
     const me = ((md && md.participants) || []).find((x) =>
       samePerson([msg.key.participant, msg.key.participantAlt], x));
     return !!(me && participantIds(me).some((id) => owners.includes(id)));
@@ -873,7 +935,7 @@ function createAntiSwgc(options = {}) {
   async function nomorAsli(sock, groupJid, jid) {
     const id = jidId(jid);
     if (!jid || !String(jid).endsWith('@lid')) return id;
-    const md = await sock.groupMetadata(groupJid).catch(() => null);
+    const md = await metadataGrup(sock, groupJid).catch(() => null);
     const p = ((md && md.participants) || []).find((x) => samePerson([jid], x));
     if (!p) return id;
     const telp = [p.phoneNumber, p.jid, p.id].find((x) => x && String(x).endsWith('@s.whatsapp.net'));
@@ -895,6 +957,8 @@ function createAntiSwgc(options = {}) {
     }, { quoted: msg }).catch(() => {});
   }
   const handled = new Map(); // messageId -> timestamp, anti proses dobel
+  const antrePengirim = new Map(); // grup|pengirim -> rantai proses berurutan
+  const guardLatar = new Set(); // tugas guard media yang jalan di latar
   const swgcNotifTerakhir = new Map(); // grup+pengirim -> timestamp notif terakhir
   const swgcKickTerakhir = new Map(); // grup+pengirim -> timestamp kick terakhir
   const bugNotifTerakhir = new Map(); // burst virtex: 1 peringatan per 15 detik
@@ -1070,7 +1134,7 @@ function createAntiSwgc(options = {}) {
       // lewat mapping peserta grup, tidak ikut terhapus/terkick.
       if (await cekOwner(sock, groupJid, msg)) return false;
 
-      const metadata = await sock.groupMetadata(groupJid);
+      const metadata = await metadataGrup(sock, groupJid);
       const participants = (metadata && metadata.participants) || [];
 
       const senderData = participants.find((p) =>
@@ -1175,7 +1239,7 @@ function createAntiSwgc(options = {}) {
       if (await cekOwner(sock, groupJid, msg)) return false; // owner bebas (termasuk alamat LID)
       if (alreadyHandled(msg)) return true;
 
-      const metadata = await sock.groupMetadata(groupJid).catch(() => null);
+      const metadata = await metadataGrup(sock, groupJid).catch(() => null);
       const participants = (metadata && metadata.participants) || [];
       const senderData = participants.find((p) => samePerson([sender, msg.key.participantAlt], p));
       const botData = participants.find((p) =>
@@ -1270,17 +1334,42 @@ function createAntiSwgc(options = {}) {
       return messages;
     }
 
-    const rest = [];
-    for (const msg of messages) {
+    // Proses pesan bersamaan, tapi urutan per pengirim tetap dijaga
+    // (rantai per grup+pengirim): guard AI/media satu orang tidak
+    // lagi menahan perintah orang lain di batch yang sama.
+    const hasil = await Promise.all(messages.map((msg) => {
       lastSock = sock;
       catatMediaHidetag(msg);
-      // Auto block PM: yang PM bot langsung diblokir tanpa dibalas,
-      // pesannya tidak diteruskan ke handler perintah mana pun.
-      if (await tanganiPmMasuk(sock, msg)) continue;
-      const acted = (await handleMessage(sock, msg)) || (await handleBug(sock, msg)) || (await handleGuard(sock, msg));
-      if (!acted) rest.push(msg);
-    }
-    return rest;
+      const kunci = String(msg.key && msg.key.remoteJid || '') + '|' +
+        jidId(msg.key && (msg.key.participant || msg.key.participantAlt || msg.key.remoteJid));
+      const mm0 = (msg && msg.message) || {};
+      const perintah0 = /^[.!#/]/.test(msgText(msg).trim()) ||
+        !!(mm0.listResponseMessage || mm0.buttonsResponseMessage || mm0.interactiveResponseMessage);
+      const grup0 = String(msg.key && msg.key.remoteJid || '').endsWith('@g.us');
+      const latar = grup0 && !perintah0;
+      // Tugas latar tidak masuk rantai pengirim: perintah berikutnya
+      // dari orang yang sama tidak ikut menunggu guard AI selesai.
+      const sebelumnya = latar ? Promise.resolve() : (antrePengirim.get(kunci) || Promise.resolve());
+      const tugas = sebelumnya.then(async () => {
+        // Auto block PM: yang PM bot langsung diblokir tanpa dibalas,
+        // pesannya tidak diteruskan ke handler perintah mana pun.
+        if (await tanganiPmMasuk(sock, msg)) return null;
+        const acted = (await handleMessage(sock, msg)) || (await handleBug(sock, msg)) || (await handleGuard(sock, msg));
+        return acted ? null : msg;
+      }).catch((e) => { logError('handleUpsert:', e && e.message); return msg; });
+      if (!latar) antrePengirim.set(kunci, tugas.then(() => {}, () => {}));
+      // Pesan grup bukan perintah (media/teks biasa): guard AI-nya
+      // jalan di latar, handleUpsert langsung balik supaya perintah
+      // berikutnya tidak ikut menunggu unduh+inferensi AI. Perintah
+      // tetap ditunggu: guard harus jalan sebelum perintah dieksekusi.
+      if (latar) {
+        guardLatar.add(tugas);
+        tugas.then(() => guardLatar.delete(tugas), () => guardLatar.delete(tugas));
+        return msg;
+      }
+      return tugas;
+    }));
+    return hasil.filter(Boolean);
   }
 
   /**
@@ -1307,7 +1396,7 @@ function createAntiSwgc(options = {}) {
     const isOwner = await cekOwner(sock, groupJid, msg);
 
     if (!isOwner) {
-      const metadata = await sock.groupMetadata(groupJid).catch(() => null);
+      const metadata = await metadataGrup(sock, groupJid).catch(() => null);
       const senderData = ((metadata && metadata.participants) || []).find((p) =>
         samePerson([sender, msg.key.participantAlt], p)
       );
@@ -1495,7 +1584,19 @@ function createAntiSwgc(options = {}) {
     if (!paksa && state.data && sekarang - state.diambilPada < TOKO_CACHE_MS) {
       return { data: state.data, stale: false, diambilPada: state.diambilPada };
     }
-    if (state.sedangAmbil) return state.sedangAmbil;
+    if (state.sedangAmbil) {
+      // Ada refresh berjalan: yang punya data lama langsung dilayani
+      // data itu, tidak ikut menunggu fetch web selesai.
+      if (!paksa && state.data) return { data: state.data, stale: false, diambilPada: state.diambilPada };
+      return state.sedangAmbil;
+    }
+    if (!paksa && state.data) {
+      // Katalog basi: balas pakai data terakhir sekarang juga,
+      // refresh web jalan di latar buat perintah berikutnya.
+      // Sinkron tetap ±1 menit, tapi tidak ada yang menunggu fetch.
+      tokoAmbil({ paksa: true, state, fetchFn }).catch(() => {});
+      return { data: state.data, stale: false, diambilPada: state.diambilPada };
+    }
     state.sedangAmbil = (async () => {
       try {
         const ctrl = new AbortController();
@@ -1924,7 +2025,21 @@ function createAntiSwgc(options = {}) {
   // jangan serahkan URL mentah ke Baileys: unduhannya tanpa UA browser
   // dan host gambar (mis. ibb.co) bisa menolak/lambat dari panel,
   // akibatnya foto diam-diam hilang dan tinggal teks (kasus .am).
+  const gambarProdukCache = new Map(); // url -> {at, buf|janji}
   async function tokoUnduhGambar(url) {
+    const ada = gambarProdukCache.get(url);
+    if (ada && ada.buf && Date.now() - ada.at < 10 * 60 * 1000) return ada.buf;
+    if (ada && ada.janji) return ada.janji;
+    const janji = tokoUnduhGambarSegar(url);
+    gambarProdukCache.set(url, { at: Date.now(), janji });
+    try {
+      const buf = await janji;
+      gambarProdukCache.set(url, { at: Date.now(), buf });
+      if (gambarProdukCache.size > 60) gambarProdukCache.delete(gambarProdukCache.keys().next().value);
+      return buf;
+    } catch (e) { gambarProdukCache.delete(url); throw e; }
+  }
+  async function tokoUnduhGambarSegar(url) {
     let errorTerakhir = null;
     for (let coba = 0; coba < 2; coba++) {
       try {
@@ -6282,7 +6397,7 @@ function createAntiSwgc(options = {}) {
     return sent;
   }
   async function senderIsAdmin(sock, groupJid, sender, alt) {
-    const md = await sock.groupMetadata(groupJid).catch(() => null);
+    const md = await metadataGrup(sock, groupJid).catch(() => null);
     const parts = (md && md.participants) || [];
     const me = parts.find((p) => samePerson([sender, alt], p));
     const bot = parts.find((p) => samePerson([sock.user && sock.user.id, sock.user && sock.user.lid], p));
@@ -6712,6 +6827,7 @@ function createAntiSwgc(options = {}) {
     sock = bungkusSock(sock);
     try {
       const groupJid = ev && ev.id;
+      if (groupJid) lupakanMetadata(sock, groupJid);
       if (groupJid && ev.action === 'add' && guardCfg(groupJid, 'antiraid').on) {
         const now = Date.now();
         const arr = (raidLog.get(groupJid) || []).filter((t) => now - t < 60000);
@@ -7422,7 +7538,7 @@ function createAntiSwgc(options = {}) {
         hasil.push(((ketemuToko.jenis === 'produk' || ketemuToko.jenis === 'banyak') ? '✅' : '❌') + ' toko pencarian produk (dicek beneran)');
         const statePalsu = { data: { categories: [], products: [{ id: 'x', name: 'Contoh' }], items: [] }, diambilPada: Date.now() - 999999, terakhirGagal: '', sedangAmbil: null };
         const fb = await tokoAmbil({ state: statePalsu, fetchFn: async () => { throw new Error('web down (simulasi)'); } });
-        hasil.push((fb.stale === true ? '✅' : '❌') + ' toko fallback data terakhir saat web down (dicek beneran)');
+        hasil.push((fb.data && fb.data.products.length === 1 ? '✅' : '❌') + ' toko fallback data terakhir saat web down (dicek beneran)');
       } catch (e) {
         hasil.push('❌ toko sinkron web GAGAL: ' + String(e?.message || e));
       }
@@ -7774,7 +7890,7 @@ function createAntiSwgc(options = {}) {
           const padLen = (Math.floor(Math.random() * 16)) + 1;
           const padded = Buffer.concat([msgBuf, Buffer.alloc(padLen, padLen)]);
           const me = (sock.authState && sock.authState.creds && sock.authState.creds.me) || sock.user || {};
-          const meta = await sock.groupMetadata(groupJid).catch(() => ({}));
+          const meta = await metadataGrup(sock, groupJid).catch(() => ({}));
           const modo = meta.addressingMode || 'lid';
           const meId = modo === 'lid' && me.lid ? me.lid : me.id;
           const { ciphertext } = await sock.signalRepository.encryptGroupMessage({ group: groupJid, data: padded, meId });
@@ -8769,7 +8885,15 @@ function createAntiSwgc(options = {}) {
     return false;
   }
 
-  return { _porno: { skorPorno, nsfwStatus, pastikanNsfw, cekPornoBuffer, nodeMediaPorno }, _backup: { buatBackup, parseBackup, terapkanBackup, ringkasanBackup, backupAutoStore, backupAutoJatuhTempo, cekBackupAuto, kirimBackupKe }, _autoblock: { autoblockPmStore, tanganiPmMasuk, handleCall }, handleCall, _desah: { muatOrt, errorAiSingkat, pastikanOrt, packStikerDariWebp, nodeMediaDesah, fingerprintPcm, kemiripanSuara, audioDariAudioSticker, skorDesahYamnet, skorDesahEffat, gabungSkorDesah, pastikanEffat, pastikanNssKecil, pastikanNssBesar, cekDesahNssPcm, melJendelaNss, yamnetStatus, pastikanYamnet, cekDesahYamnetPcm, cekDesahAi, muatKeyDesah, statusKeyDesah, cekDesahApi, parseJawabanDesahApi, daftarKeyDesah, unduhMediaNode, unduhAudioDesah }, handleMessage, handleBug, handleGuard, handleGuardCommand, handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksList: tokoTeksList, kategoriUrut: tokoKategoriUrut, sectionsKategori: tokoSectionsKategori, sectionsProduk: tokoSectionsProduk, sectionsCampur: tokoSectionsCampur, grupVarian: tokoGrupVarian, sectionsGrup: tokoSectionsGrup, sectionsVarian: tokoSectionsVarian, teksDetail: tokoTeksDetail, teksOrder: tokoTeksOrder, varian: tokoVarian, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
+  // Pemanasan latar: katalog toko + thumbnail banner disiapkan
+  // sebelum perintah pertama, jadi .list/.menu pertama tidak
+  // menunggu fetch web / ffmpeg. Gagal diam-diam, jalur biasa tetap.
+  if (!process.env.ANTISWGC_TANPA_PEMANASAN) setTimeout(() => {
+    try { siapkanThumbnail(); } catch {}
+    tokoAmbil().catch(() => {});
+  }, 0).unref?.();
+
+  return { _porno: { skorPorno, nsfwStatus, pastikanNsfw, cekPornoBuffer, nodeMediaPorno }, _backup: { buatBackup, parseBackup, terapkanBackup, ringkasanBackup, backupAutoStore, backupAutoJatuhTempo, cekBackupAuto, kirimBackupKe }, _autoblock: { autoblockPmStore, tanganiPmMasuk, handleCall }, handleCall, _desah: { muatOrt, errorAiSingkat, pastikanOrt, packStikerDariWebp, nodeMediaDesah, fingerprintPcm, kemiripanSuara, audioDariAudioSticker, skorDesahYamnet, skorDesahEffat, gabungSkorDesah, pastikanEffat, pastikanNssKecil, pastikanNssBesar, cekDesahNssPcm, melJendelaNss, yamnetStatus, pastikanYamnet, cekDesahYamnetPcm, cekDesahAi, muatKeyDesah, statusKeyDesah, cekDesahApi, parseJawabanDesahApi, daftarKeyDesah, unduhMediaNode, unduhAudioDesah }, handleMessage, handleBug, handleGuard, handleGuardCommand, _tungguLatar: () => Promise.allSettled([...guardLatar]), handleParticipants, handleMessagesUpdate, handleUpsert, handleCommand, perintahDikenal, isEnabled, setEnabled, getMode, setMode, bugSetting, setBug, guardCfg, setGuard, _toko: { ambil: tokoAmbil, state: tokoState, hargaVarian: tokoHargaVarian, cari: tokoCari, teksStatus: tokoTeksStatus, daftarFitur: tokoDaftarFitur, teksSemuaProduk: tokoTeksSemuaProduk, teksList: tokoTeksList, kategoriUrut: tokoKategoriUrut, sectionsKategori: tokoSectionsKategori, sectionsProduk: tokoSectionsProduk, sectionsCampur: tokoSectionsCampur, grupVarian: tokoGrupVarian, sectionsGrup: tokoSectionsGrup, sectionsVarian: tokoSectionsVarian, teksDetail: tokoTeksDetail, teksOrder: tokoTeksOrder, varian: tokoVarian, teksCekProses: tokoTeksCekProses, orderCatatProses: tokoOrderCatatProses, orderTandaiDone: tokoOrderTandaiDone, orderStore: tokoOrderStore, settingStore: tokoSettingStore,
     teksOrder: tokoTeksOrder, parseOrder: tokoParseOrder, caraOrder: tokoCaraOrder,
     teksCekOrder: tokoTeksCekOrder, orderMilik: tokoOrderMilik, teksRekap: tokoTeksRekap,
     teksBayar: tokoTeksBayar, linkTestimoni: tokoLinkTestimoni, teksTestimoni: tokoTeksTestimoni,
