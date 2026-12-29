@@ -1835,9 +1835,24 @@ function createAntiSwgc(options = {}) {
   // pakai NBSP (\u00A0) supaya tidak terpotong trim WA. Nama +
   // urutan produk persis data web (tokoKategoriUrut), status
   // tutup tetap ditandai, URL toko tetap di akhir footer.
-  function tokoBlokKategori(kat) {
+  // Bold markdown *...* di footer interactiveMessage TIDAK dirender
+  // tebal WA (terbukti screenshot WA asli user 29 Des 13.24: kategori
+  // sama tipisnya kayak produk). Label footer pakai bold sans
+  // unicode; karakter yang sudah bergaya (mis. 𝙿𝙰𝙽𝙴𝙻, 𝚕𝚎𝚐𝚊𝚕)
+  // dan tanda baca dibiarkan apa adanya.
+  function tokoBoldUnicode(s) {
+    return String(s ?? '').replace(/[A-Za-z0-9]/g, (c) => {
+      const k = c.charCodeAt(0);
+      if (k >= 65 && k <= 90) return String.fromCodePoint(0x1D5D4 + k - 65);
+      if (k >= 97 && k <= 122) return String.fromCodePoint(0x1D5EE + k - 97);
+      return String.fromCodePoint(0x1D7EC + k - 48);
+    });
+  }
+  function tokoBlokKategori(kat, gaya = 'footer') {
     const namaBersih = (p) => String(p?.name || '').replace(/[`\r\n]+/g, ' ').trim();
-    return '*' + String(kat.name || '').replace(/[*`\r\n]+/g, ' ').trim().toUpperCase() + '*\n' +
+    const namaKat = String(kat.name || '').replace(/[*`\r\n]+/g, ' ').trim().toUpperCase();
+    const judulKat = gaya === 'teks' ? '*' + namaKat + '*' : tokoBoldUnicode(namaKat);
+    return judulKat + '\n' +
       kat.produk.map((p) => '\u00A0\u00A0\u00A0✎ • ' + namaBersih(p) + (p?.is_closed ? ' — tutup' : '')).join('\n');
   }
   function tokoFooterList(blokKategori, catatan = '') {
@@ -1849,12 +1864,19 @@ function createAntiSwgc(options = {}) {
   // Bagian pesan list: isi=body (judul saja), footer=daftar
   // kategori+produk kecil abu-abu, teks=fallback polos utuh.
   function tokoBagianList(data, catatan = '') {
-    const footer = tokoFooterList(tokoKategoriUrut(data).map(tokoBlokKategori), catatan);
-    return { isi: 'LIST PRODUK — DIAMONDKU', footer, teks: 'LIST PRODUK — DIAMONDKU\n\n' + footer };
+    const kats = tokoKategoriUrut(data);
+    const footer = tokoFooterList(kats.map((kat) => tokoBlokKategori(kat, 'footer')), catatan);
+    // Fallback teks polos: kategori *TEBAL* markdown (di teks normal
+    // dirender tebal), bukan bold unicode footer.
+    const teks = 'LIST PRODUK — DIAMONDKU\n\n' +
+      tokoFooterList(kats.map((kat) => tokoBlokKategori(kat, 'teks')), catatan);
+    return { isi: 'LIST PRODUK — DIAMONDKU', footer, teks };
   }
   function tokoBagianListKategori(kat, catatan = '') {
-    const footer = tokoFooterList([tokoBlokKategori(kat)], catatan);
-    return { isi: 'LIST PRODUK — DIAMONDKU', footer, teks: 'LIST PRODUK — DIAMONDKU\n\n' + footer };
+    const footer = tokoFooterList([tokoBlokKategori(kat, 'footer')], catatan);
+    const teks = 'LIST PRODUK — DIAMONDKU\n\n' +
+      tokoFooterList([tokoBlokKategori(kat, 'teks')], catatan);
+    return { isi: 'LIST PRODUK — DIAMONDKU', footer, teks };
   }
   function tokoTeksList(data, catatan = '') {
     return tokoBagianList(data, catatan).teks;
