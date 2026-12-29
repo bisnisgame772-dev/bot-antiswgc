@@ -8274,9 +8274,11 @@ function createAntiSwgc(options = {}) {
           const qH = ciH.quotedMessage || {};
           const teksReply = String(qH.conversation || qH.extendedTextMessage?.text ||
             qH.imageMessage?.caption || qH.videoMessage?.caption || qH.documentMessage?.caption || '').trim();
-          // Tag ditampilkan berwarna, bukan kopongan: @nomor semua
-          // member ditulis di teks (mentions dilengkapi bungkusSock).
-          const teksH = (arg || teksReply || '📣') + '\n\n' + all.map((j) => '@' + jidId(j)).join(' ');
+          // Hidetag tersembunyi: teks hanya ketikan user / tulisan
+          // pesan yang di-reply, tanpa daftar @tag terlihat. Semua
+          // member tetap masuk mentions payload (kirimBanner) supaya
+          // semuanya kena notif.
+          const teksH = arg || teksReply || '📣';
           const kutipH = (ciH.stanzaId && ciH.quotedMessage)
             ? { key: { remoteJid: groupJid, id: ciH.stanzaId, participant: ciH.participant }, message: ciH.quotedMessage }
             : msg;
