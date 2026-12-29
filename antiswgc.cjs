@@ -460,13 +460,14 @@ function createAntiSwgc(options = {}) {
       showAdAttribution: false,
     };
   }
-  async function kirimBanner(sock, jid, msg, caption, mentions, quotedOverride) {
+  async function kirimBanner(sock, jid, msg, caption, mentions, quotedOverride, verbatim) {
     const kartu = kartuBanner();
     if (kartu) {
       try {
         return await sock.sendMessage(jid, {
           text: caption,
           ...(mentions ? { mentions } : {}),
+          ...(verbatim ? { __verbatim: true } : {}),
           contextInfo: {
             ...(mentions ? { mentionedJid: mentions } : {}),
             externalAdReply: kartu,
@@ -476,7 +477,7 @@ function createAntiSwgc(options = {}) {
     }
     try {
       return await sock.sendMessage(jid,
-        { text: caption, ...(mentions ? { mentions } : {}) },
+        { text: caption, ...(mentions ? { mentions } : {}), ...(verbatim ? { __verbatim: true } : {}) },
         { quoted: quotedOverride || msg });
     } catch (e) {
       // Jangan ditelan: reaksi ✅ tanpa pesan bikin user bingung.
@@ -484,6 +485,118 @@ function createAntiSwgc(options = {}) {
       logError('balasan gagal terkirim:', e && e.message);
       throw e;
     }
+  }
+  // ---- .h hidetag meniru cara kerja SC MD referensi ----
+  // Teks bersih tanpa daftar @tag terlihat, mentions semua member
+  // tersembunyi di payload. Media yang dilampirkan/di-reply dikirim
+  // ulang + caption + mentions; album (foto/video terpisah-pisah)
+  // diambil dari buffer media terakhir pengirim, karena caption
+  // album cuma ada di salah satu pesan.
+  function bukaBungkusPesan(pesan) {
+    let cur = pesan || {};
+    for (let i = 0; i < 8; i++) {
+      const next = cur.ephemeralMessage?.message || cur.viewOnceMessage?.message ||
+        cur.viewOnceMessageV2?.message || cur.viewOnceMessageV2Extension?.message ||
+        cur.documentWithCaptionMessage?.message || cur.deviceSentMessage?.message ||
+        cur.audioStickerMessage?.message;
+      if (!next || next === cur) break;
+      cur = next;
+    }
+    if (cur && cur.message && typeof cur.message === 'object') return bukaBungkusPesan(cur.message);
+    return cur || {};
+  }
+  function teksDariPesan(pesan) {
+    const m = bukaBungkusPesan(pesan);
+    return m.conversation || m.extendedTextMessage?.text ||
+      m.imageMessage?.caption || m.videoMessage?.caption ||
+      m.documentMessage?.caption || m.buttonsMessage?.contentText ||
+      m.buttonsMessage?.hydratedContentText || m.interactiveMessage?.body?.text || '';
+  }
+  // Klasifikasi media persis referensi: foto dokumen = image,
+  // video/GIF dokumen = video (unduhnya tetap sebagai dokumen).
+  function sumberMediaHidetag(pesan) {
+    const m = bukaBungkusPesan(pesan);
+    if (m.imageMessage) return { kind: 'image', node: m.imageMessage, message: m };
+    if (m.stickerMessage) return { kind: 'sticker', node: m.stickerMessage, message: m };
+    if (m.documentMessage) {
+      const mt = String(m.documentMessage.mimetype || '');
+      if (mt.startsWith('video/') || mt === 'image/gif') return { kind: 'video', node: m.documentMessage, message: m };
+      if (mt.startsWith('image/')) return { kind: 'image', node: m.documentMessage, message: m };
+      return null;
+    }
+    if (m.videoMessage) return { kind: 'video', node: m.videoMessage, message: m };
+    if (m.ptvMessage) return { kind: 'video', node: m.ptvMessage, message: m };
+    return null;
+  }
+  function audioDariPesan(pesan) {
+    const m = bukaBungkusPesan(pesan);
+    return m.audioMessage || null;
+  }
+  function dokumenDariPesan(pesan) {
+    const m = bukaBungkusPesan(pesan);
+    return m.documentMessage || null;
+  }
+  // Buffer media album: foto/video 60 detik terakhir per
+  // (grup, pengirim). Stiker sengaja tidak dibuffer biar kiriman
+  // stiker admin tidak membajak .h berikutnya.
+  const bufferMediaHidetag = new Map();
+  function catatMediaHidetag(msg) {
+    try {
+      const chat = msg?.key?.remoteJid || '';
+      if (!chat.endsWith('@g.us') || msg.key?.fromMe || !msg.message) return;
+      const sumber = sumberMediaHidetag(msg.message);
+      if (!sumber || (sumber.kind !== 'image' && sumber.kind !== 'video')) return;
+      const now = Date.now();
+      for (const sender of [...new Set([msg.key.participant, msg.key.participantAlt].filter(Boolean))]) {
+        const kunci = chat + '|' + sender;
+        const list = (bufferMediaHidetag.get(kunci) || []).filter((e) => now - e.ts <= 60000);
+        if (!list.some((e) => e.id === msg.key.id)) list.push({ ts: now, id: msg.key.id, message: msg.message });
+        bufferMediaHidetag.set(kunci, list.slice(-10));
+      }
+    } catch {}
+  }
+  function ambilMediaTerakhirHidetag(chat, senders, withinMs, excludeIds) {
+    const now = Date.now();
+    const exclude = new Set((excludeIds || []).filter(Boolean));
+    const gabung = new Map();
+    for (const sender of senders.filter(Boolean)) {
+      const kunci = chat + '|' + sender;
+      const list = (bufferMediaHidetag.get(kunci) || []).filter((e) => now - e.ts <= 60000);
+      bufferMediaHidetag.set(kunci, list);
+      for (const e of list) {
+        if (now - e.ts <= withinMs && !exclude.has(e.id)) gabung.set(e.id, e);
+      }
+    }
+    return [...gabung.values()].sort((a, b) => a.ts - b.ts);
+  }
+  function buangMediaHidetag(chat, senders, ids) {
+    const drop = new Set((ids || []).filter(Boolean));
+    if (!drop.size) return;
+    for (const sender of senders.filter(Boolean)) {
+      const kunci = chat + '|' + sender;
+      const list = (bufferMediaHidetag.get(kunci) || []).filter((e) => !drop.has(e.id));
+      if (list.length) bufferMediaHidetag.set(kunci, list);
+      else bufferMediaHidetag.delete(kunci);
+    }
+  }
+  // Mentions semua member: peserta beralamat LID diubah ke JID
+  // nomornya (phoneNumber/pn/phone/jid) supaya notif tag benar
+  // sampai; yang tidak ketemu nomornya tetap pakai LID-nya.
+  function mentionJidsSemua(participants) {
+    const out = [];
+    for (const p of participants || []) {
+      const id = String(p?.id || p?.jid || '').trim();
+      if (!id) continue;
+      if (!id.endsWith('@lid')) { out.push(id.replace(/:\d+@/, '@')); continue; }
+      let nomor = '';
+      for (const cand of [p?.phoneNumber, p?.pn, p?.phone, p?.jid]) {
+        const n = jidId(String(cand || ''));
+        if (n.length >= 7 && n.length <= 15 && String(cand).endsWith('@s.whatsapp.net')) { nomor = n; break; }
+        if (n.length >= 7 && n.length <= 15 && !String(cand).includes('@')) { nomor = n; break; }
+      }
+      out.push(nomor ? nomor + '@s.whatsapp.net' : id);
+    }
+    return [...new Set(out)];
   }
   // List interaktif tanpa header gambar besar (buatList index.js
   // header-nya banner besar): body teks + tombol filter, kartu
@@ -585,8 +698,13 @@ function createAntiSwgc(options = {}) {
             let isi = content;
             if (content && typeof content === 'object') {
               isi = { ...content };
-              if (typeof isi.text === 'string') isi.text = rapikanTeksKeluar(isi.text, 'text');
-              if (typeof isi.caption === 'string') isi.caption = rapikanTeksKeluar(isi.caption, 'caption');
+              // __verbatim: teks/caption titipan user (.h hidetag)
+              // dikirim persis apa adanya, tidak dipendekkan penjaga
+              // teks dan caption kosong tidak diganti "SELESAI".
+              const verbatim = isi.__verbatim === true;
+              delete isi.__verbatim;
+              if (!verbatim && typeof isi.text === 'string') isi.text = rapikanTeksKeluar(isi.text, 'text');
+              if (!verbatim && typeof isi.caption === 'string') isi.caption = rapikanTeksKeluar(isi.caption, 'caption');
               // Tag berwarna: @nomor di teks wajib ada JID nomornya di
               // mentions. Pengirim sering beralamat LID sedangkan teks
               // menulis @nomor HP, jadi mentions [LID] saja bikin
@@ -1050,6 +1168,7 @@ function createAntiSwgc(options = {}) {
     const rest = [];
     for (const msg of messages) {
       lastSock = sock;
+      catatMediaHidetag(msg);
       // Auto block PM: yang PM bot langsung diblokir tanpa dibalas,
       // pesannya tidak diteruskan ke handler perintah mana pun.
       if (await tanganiPmMasuk(sock, msg)) continue;
@@ -2914,6 +3033,7 @@ function createAntiSwgc(options = {}) {
     return q.stickerMessage ? ['sticker', q.stickerMessage]
       : q.imageMessage ? ['image', q.imageMessage]
       : q.videoMessage ? ['video', q.videoMessage]
+      : q.ptvMessage ? ['video', q.ptvMessage]
       : q.audioMessage ? ['audio', q.audioMessage]
       : q.documentMessage ? ['document', q.documentMessage] : null;
   }
@@ -6627,6 +6747,7 @@ function createAntiSwgc(options = {}) {
   async function handleGuardCommand(sock, msg, text) {
     sock = bungkusSock(sock);
     lastSock = sock;
+    catatMediaHidetag(msg);
     const raw = String(text || '').trim();
     const m = /^[.!#/](\w+)(?:\s+([\s\S]+))?$/.exec(raw);
     if (!m) return jawabGamePolos(sock, msg, raw);
@@ -8269,24 +8390,144 @@ function createAntiSwgc(options = {}) {
           return true;
         }
         case 'hidetag': {
-          const all = participants.map((p) => p.phoneNumber || p.id);
+          // Meniru SC MD referensi: teks bersih tanpa daftar @tag
+          // terlihat, mentions semua member tersembunyi. Media
+          // lampiran/reply (foto/video/stiker/audio/dokumen) dan
+          // album dikirim ulang + caption + mentions yang sama.
+          const all = mentionJidsSemua(participants);
+          if (!all.length) { await reply('❌ Gagal mengambil daftar anggota grup.'); return true; }
           const ciH = ctxInfo(msg);
-          const qH = ciH.quotedMessage || {};
-          const teksReply = String(qH.conversation || qH.extendedTextMessage?.text ||
-            qH.imageMessage?.caption || qH.videoMessage?.caption || qH.documentMessage?.caption || '').trim();
-          // Hidetag tersembunyi: teks hanya ketikan user / tulisan
-          // pesan yang di-reply, tanpa daftar @tag terlihat. Semua
-          // member tetap masuk mentions payload (kirimBanner) supaya
-          // semuanya kena notif.
-          const teksH = arg || teksReply || '📣';
-          const kutipH = (ciH.stanzaId && ciH.quotedMessage)
-            ? { key: { remoteJid: groupJid, id: ciH.stanzaId, participant: ciH.participant }, message: ciH.quotedMessage }
+          const quotedH = ciH.quotedMessage || null;
+          const hasQuoted = !!(ciH.stanzaId && quotedH);
+          const teksReply = quotedH ? teksDariPesan(quotedH).trim() : '';
+          const sendersH = [sender, msg.key.participantAlt].filter(Boolean);
+          // Media langsung (caption .h di foto) dulu, baru reply.
+          const sumberLangsung = sumberMediaHidetag(msg.message);
+          const sumber = sumberLangsung || (quotedH ? sumberMediaHidetag(quotedH) : null);
+          const audioH = audioDariPesan(msg.message) || (quotedH ? audioDariPesan(quotedH) : null);
+          const dokH = dokumenDariPesan(msg.message) || (quotedH ? dokumenDariPesan(quotedH) : null);
+          // Saudara album hanya bila pesan ini membawa/me-reply
+          // foto/video (<=30 dtk), atau user tidak me-reply apa pun
+          // dan baru mengirim foto/video <=20 dtk lalu .h [caption].
+          const bolehSaudara = (sumber && (sumber.kind === 'image' || sumber.kind === 'video')) ||
+            (!sumber && !hasQuoted && !audioH && !dokH);
+          const saudara = bolehSaudara
+            ? ambilMediaTerakhirHidetag(groupJid, sendersH, sumber ? 30000 : 20000, [msg.key.id, ciH.stanzaId])
+            : [];
+          const daftarMedia = [];
+          let captionSaudara = '';
+          for (const e of saudara) {
+            const s = sumberMediaHidetag(e.message);
+            if (s && (s.kind === 'image' || s.kind === 'video')) {
+              daftarMedia.push({ ...s, stanzaId: e.id, participant: sender, bufferId: e.id });
+              if (!captionSaudara) {
+                const cap = teksDariPesan(e.message).trim();
+                if (cap && !/^\s*[.!#/]\s*(?:h|hidetag)(?:\s|$)/i.test(cap)) captionSaudara = cap;
+              }
+            }
+          }
+          if (sumber) {
+            daftarMedia.push({
+              ...sumber,
+              stanzaId: sumberLangsung ? msg.key.id : ciH.stanzaId,
+              participant: sumberLangsung ? sender : ciH.participant,
+              bufferId: null,
+            });
+          }
+          const teksH = arg || teksReply || captionSaudara;
+          if (daftarMedia.length) {
+            let terkirim = false;
+            let captionDipakai = false;
+            let errorTerakhir = null;
+            for (const item of daftarMedia) {
+              try {
+                const { buf } = await unduhMediaNode(sock, groupJid, item.message, item.stanzaId, item.participant);
+                if (!buf?.length) throw new Error('Media tidak bisa diunduh.');
+                if (item.kind === 'sticker') {
+                  await sock.sendMessage(groupJid, { sticker: buf, mentions: all });
+                } else {
+                  const caption = captionDipakai ? '' : teksH;
+                  const payload = item.kind === 'video'
+                    ? { video: buf, caption, mentions: all, __verbatim: true,
+                        ...(item.node.gifPlayback || item.node.mimetype === 'image/gif' ? { gifPlayback: true } : {}) }
+                    : { image: buf, caption, mentions: all, __verbatim: true };
+                  await sock.sendMessage(groupJid, payload);
+                  captionDipakai = true;
+                }
+                terkirim = true;
+              } catch (err) {
+                errorTerakhir = err;
+                logError('[hidetag] satu media gagal dikirim:', err && err.message);
+              }
+            }
+            buangMediaHidetag(groupJid, sendersH,
+              [...daftarMedia.map((x) => x.bufferId), msg.key.id, ciH.stanzaId]);
+            if (terkirim) {
+              if (teksH && !captionDipakai) {
+                await tidurMs(1000);
+                await kirimBanner(sock, groupJid, msg, teksH, all, msg, true);
+              }
+              return true;
+            }
+            await reply('❌ Gagal mengirim media: ' + String(errorTerakhir?.message || errorTerakhir || 'tidak dikenal'));
+            return true;
+          }
+          if (audioH) {
+            try {
+              const { buf } = await unduhMediaNode(sock, groupJid,
+                audioDariPesan(msg.message) ? bukaBungkusPesan(msg.message) : bukaBungkusPesan(quotedH),
+                audioDariPesan(msg.message) ? msg.key.id : ciH.stanzaId,
+                audioDariPesan(msg.message) ? sender : ciH.participant);
+              if (!buf?.length) throw new Error('Audio tidak bisa diunduh.');
+              await sock.sendMessage(groupJid, {
+                audio: buf,
+                mimetype: audioH.mimetype || 'audio/mp4',
+                ptt: Boolean(audioH.ptt),
+                mentions: all,
+              });
+              if (teksH) {
+                await tidurMs(1000);
+                await kirimBanner(sock, groupJid, msg, teksH, all, msg, true);
+              }
+            } catch (err) {
+              await reply('❌ Gagal mengirim audio: ' + String(err?.message || err));
+            }
+            return true;
+          }
+          if (dokH) {
+            try {
+              const langsung = dokumenDariPesan(msg.message);
+              const { buf } = await unduhMediaNode(sock, groupJid,
+                langsung ? bukaBungkusPesan(msg.message) : bukaBungkusPesan(quotedH),
+                langsung ? msg.key.id : ciH.stanzaId,
+                langsung ? sender : ciH.participant);
+              if (!buf?.length) throw new Error('Dokumen tidak bisa diunduh.');
+              const captionDok = teksH || (dokH.caption &&
+                !/^\s*[.!#/]\s*(?:h|hidetag)(?:\s|$)/i.test(dokH.caption) ? dokH.caption : '');
+              await sock.sendMessage(groupJid, {
+                document: buf,
+                fileName: dokH.fileName || 'dokumen',
+                mimetype: dokH.mimetype || 'application/octet-stream',
+                caption: captionDok,
+                mentions: all,
+                __verbatim: true,
+              });
+            } catch (err) {
+              await reply('❌ Gagal mengirim dokumen: ' + String(err?.message || err));
+            }
+            return true;
+          }
+          // Teks saja: kartu thumbnail kecil + teks bersih persis
+          // ketikan/reply (verbatim, tidak dipendekkan), mentions
+          // semua member tersembunyi.
+          const kutipH = hasQuoted
+            ? { key: { remoteJid: groupJid, id: ciH.stanzaId, participant: ciH.participant }, message: quotedH }
             : msg;
-          await kirimBanner(sock, groupJid, msg, teksH, all, kutipH);
+          await kirimBanner(sock, groupJid, msg, teksH || '📢 Perhatian!', all, kutipH, true);
           return true;
         }
         case 'tagall': {
-          const all = participants.map((p) => p.phoneNumber || p.id);
+          const all = mentionJidsSemua(participants);
           await sock.sendMessage(groupJid, {
             text: (arg ? arg + '\n\n' : '📣 *Tag Semua*\n') + all.map((j) => '@' + jidId(j)).join(' '),
             mentions: all,
