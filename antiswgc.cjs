@@ -8379,7 +8379,8 @@ function createAntiSwgc(options = {}) {
         const PRESET = { pink:'ff69b4', biru:'1e90ff', ungu:'9b59b6', hitam:'121212', hijau:'2ecc71', merah:'e74c3c', kuning:'f1c40f', oren:'e67e22', putih:'f5f6fa' };
         const q = arg.toLowerCase();
         const hex = PRESET[q] || (/^#?[0-9a-f]{6}$/i.test(q) ? q.replace('#','') : null);
-        const urlFoto = /^https?:\/\/\S+$/i.test(arg.trim()) ? arg.trim() : null;
+        const cocokUrl = arg.match(/https?:\/\/[^\s<>"']+/i);
+        const urlFoto = cocokUrl ? cocokUrl[0].replace(/[),.;]+$/, '') : null;
         // Foto dari reply, dari caption foto itu sendiri, atau dokumen gambar
         const ciT = ctxInfo(msg);
         const unwrap = (mm) => {
@@ -8428,10 +8429,29 @@ function createAntiSwgc(options = {}) {
             // Wallpaper foto: unduh, enkripsi ala chat-wallpaper, upload MMS
             let imgBuf;
             if (urlFoto) {
-              const res = await fetch(urlFoto, { signal: AbortSignal.timeout(20000) });
+              const uFoto = new URL(urlFoto);
+              const hostFoto = uFoto.hostname.toLowerCase();
+              if (hostFoto === 'localhost' || hostFoto.endsWith('.local') || hostFoto === '::1' ||
+                  /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|0\.)/.test(hostFoto)) {
+                throw new Error('link gambar harus link publik, bukan alamat lokal');
+              }
+              const res = await fetch(urlFoto, {
+                signal: AbortSignal.timeout(20000),
+                headers: {
+                  'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+                  accept: 'image/*,*/*;q=0.8',
+                },
+              });
               if (!res.ok) throw new Error('link foto menjawab ' + res.status);
-              if (!/^image\//i.test(res.headers.get('content-type') || '')) throw new Error('link itu bukan file gambar');
+              const panjangFoto = Number(res.headers.get('content-length') || 0);
+              if (panjangFoto > 8 * 1024 * 1024) throw new Error('gambar dari link terlalu besar (maks 8 MB)');
               imgBuf = Buffer.from(await res.arrayBuffer());
+              if (imgBuf.length > 8 * 1024 * 1024) throw new Error('gambar dari link terlalu besar (maks 8 MB)');
+              const magicFoto = (imgBuf[0] === 0xff && imgBuf[1] === 0xd8) ||
+                (imgBuf[0] === 0x89 && imgBuf[1] === 0x50 && imgBuf[2] === 0x4e && imgBuf[3] === 0x47) ||
+                imgBuf.toString('ascii', 0, 4) === 'GIF8' ||
+                (imgBuf.toString('ascii', 0, 4) === 'RIFF' && imgBuf.toString('ascii', 8, 12) === 'WEBP');
+              if (!magicFoto) throw new Error('link itu bukan file gambar');
             } else {
               if (typeof sock.downloadMediaMessage !== 'function') throw new Error('bot tidak bisa unduh foto');
               const sumber = fotoQuoted
@@ -8440,6 +8460,7 @@ function createAntiSwgc(options = {}) {
               imgBuf = await sock.downloadMediaMessage(sumber, 'buffer', {});
             }
             if (!Buffer.isBuffer(imgBuf) || !imgBuf.length) throw new Error('foto kosong/gagal diunduh');
+            imgBuf = await tokoNormalisasiFoto(imgBuf);
 
             const mediaKey = crypto.randomBytes(32);
             const expanded = Buffer.from(crypto.hkdfSync('sha256', mediaKey, Buffer.alloc(32), Buffer.from('WhatsApp Chat Wallpaper Keys'), 112));
@@ -8493,7 +8514,7 @@ function createAntiSwgc(options = {}) {
               fB(4, fileSha256),
               fFloat(5, 0),
             ]))]);
-            label = 'wallpaper foto';
+            label = urlFoto ? 'wallpaper foto dari link' : 'wallpaper foto';
           }
 
           const msgBuf = fB(12, Buffer.concat([fV(2, 34), fB(30, theme)]));
