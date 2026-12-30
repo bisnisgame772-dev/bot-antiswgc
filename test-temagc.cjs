@@ -107,16 +107,15 @@ function bacaTema(plain) {
       const tema = bacaTema(global.__temaPlains[global.__temaPlains.length - 2]);
       assert.ok(!tema.has(11), 'field 11 tidak boleh ada bareng foto');
       assert.ok(tema.has(13), 'field 13 wallpaper foto ada');
-      // Varian polos tanpa suffix = skema penuh (gelembung + aksen:
-      // tombol play VN/mic ikut berwarna). '@Tonal' cuma gelembung,
-      // aksen tetap bawaan (WA asli user 30 Des).
-      assert.strictEqual(tema.get(3).toString(), 'Tyrian-Purple',
-        'skema penuh polos dari foto ungu, tanpa @Tonal/@Minimal');
-      assert.ok(!tema.get(3).toString().includes('@'), 'tanpa suffix varian');
+      // '@Minimal' = aksen berwarna kayak Ourin (tombol play VN,
+      // ikon foto sekali lihat, mic). '@Tonal' dan varian polos
+      // terbukti di WA asli user 30 Des aksennya tidak berwarna.
+      assert.strictEqual(tema.get(3).toString(), 'Tyrian-Purple@Minimal',
+        'skema @Minimal dari foto ungu');
       // Pesan kedua: skema saja, tanpa wallpaper (WA mengabaikan
       // colorSchemeId yang bareng customImage di WA asli user).
       const tema2 = bacaTema(global.__temaPlains[global.__temaPlains.length - 1]);
-      assert.strictEqual(tema2.get(3).toString(), 'Tyrian-Purple', 'skema terpisah');
+      assert.strictEqual(tema2.get(3).toString(), 'Tyrian-Purple@Minimal', 'skema terpisah');
       assert.ok(!tema2.has(13) && !tema2.has(11), 'pesan skema tanpa wallpaper');
     });
     await tes('link bukan gambar ditolak walau content-type image', async()=>{
@@ -147,7 +146,7 @@ function bacaTema(plain) {
     await tes('.temagc biru: skema gelembung + wallpaper polos', async()=>{
       await cmd('.temagc biru');
       const tema = bacaTema(global.__temaPlains[global.__temaPlains.length - 2]);
-      assert.strictEqual(tema.get(3).toString(), 'Royal-Blue');
+      assert.strictEqual(tema.get(3).toString(), 'Royal-Blue@Minimal');
       assert.ok(tema.has(11), 'field 11 wallpaper polos ada');
       assert.ok(!tema.has(13), 'field 13 foto tidak ada');
     });
