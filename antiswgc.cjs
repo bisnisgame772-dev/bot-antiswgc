@@ -3075,27 +3075,16 @@ function createAntiSwgc(options = {}) {
       '\nOrder: *.order ' + produk.name.toLowerCase() + '*';
     return s;
   }
-  // .promo buat pelanggan: flash sale yang lagi jalan sekarang
-  // format baru yang sama persis pengumuman .notifpromo, lalu
-  // produk diskon varian (tanpa flash) ringkas di bawahnya.
-  // Null = tidak ada promo jalan sama sekali.
+  // .promo buat pelanggan: KHUSUS flash sale yang lagi jalan
+  // sekarang (acc user 30 Des 2026, preview 79), bernomor
+  // 1. 2. 3. dengan jarak baris kosong antar promo. Diskon
+  // varian biasa (tanpa flash, mis. villain crash) TIDAK ikut.
+  // Null = tidak ada flash sale jalan.
   function tokoTeksPromo(data, sekarang = Date.now()) {
-    const baris = [];
-    const produkFlash = new Set();
-    for (const item of tokoFlashAktifList(data, sekarang)) {
-      produkFlash.add(String(item.produk.id));
-      baris.push(tokoTeksNotifFlash(data, item, sekarang));
-    }
-    for (const p of data?.products || []) {
-      if (p?.is_closed || produkFlash.has(String(p.id))) continue;
-      if (!tokoVarian(data, p.id).some((v) => tokoHargaVarian(v, null).diskon > 0)) continue;
-      const mulai = tokoHargaMulai(data, p, sekarang);
-      baris.push('🏷️ *' + p.name + '* — lagi diskon' +
-        (mulai != null ? '\nmulai *' + tokoRupiah(mulai) + '*' : '') +
-        '\nOrder: *.order ' + p.name.toLowerCase() + '*');
-    }
+    const baris = tokoFlashAktifList(data, sekarang)
+      .map((item, i) => (i + 1) + '. ' + tokoTeksNotifFlash(data, item, sekarang));
     if (!baris.length) return null;
-    return '🏷️ *PROMO LAGI JALAN*\n' + TOKO_GARIS + '\n' + baris.join('\n\n');
+    return '🏷️ *PROMO LAGI JALAN*\n' + TOKO_GARIS + '\n\n' + baris.join('\n\n');
   }
   async function tokoCekNotifPromo(sock) {
     sock = bungkusSock(sock);
@@ -3728,7 +3717,7 @@ function createAntiSwgc(options = {}) {
       if (cmd === 'promo' || cmd === 'flashsale') {
         const teksPromo = tokoTeksPromo(data, sekarang);
         if (!teksPromo) {
-          await reply(kartuTeks({ ikon: '🏷️', judul: 'PROMO ' + TOKO_NAMA.toUpperCase(), baris: [['Status', 'belum ada diskon/flash sale yang lagi jalan'], ['Akibat', 'harga normal dari web yang berlaku']], langkah: '*Langkah berikutnya:* ketik *.produk* buat lihat semua produk; promo baru di web otomatis muncul di sini.\n🌐 ' + TOKO_URL }) + tokoCatatanStale(hasil));
+          await reply(kartuTeks({ ikon: '🏷️', judul: 'PROMO ' + TOKO_NAMA.toUpperCase(), baris: [['Status', 'belum ada flash sale yang lagi jalan'], ['Akibat', 'harga normal dari web yang berlaku']], langkah: '*Langkah berikutnya:* ketik *.produk* buat lihat semua produk; promo baru di web otomatis muncul di sini.\n🌐 ' + TOKO_URL }) + tokoCatatanStale(hasil));
         } else {
           await tokoKirim(sock, jid, msg, { texts: tokoPotong(teksPromo + tokoCatatanStale(hasil)) });
         }

@@ -79,22 +79,45 @@ async function tes(nama, fn) {
     assert.ok(teks.includes('~Rp18.000~ *-20%*\n*Rp14.400*'), teks);
   });
 
-  await tes('.promo pelanggan: flash jalan format baru persis pengumuman', () => {
+  await tes('.promo pelanggan: 1 flash bernomor 1. persis preview 79', () => {
     const teks = T.teksPromo(katalog, skrg);
-    assert.ok(teks.includes('🔥 *Flash sale -50%*\n*alight motion*\n~Rp1.000~ *-50%*\n*Rp500*'), teks);
+    assert.ok(teks.startsWith('🏷️ *PROMO LAGI JALAN*\n'), teks);
+    assert.ok(teks.includes('\n\n1. 🔥 *Flash sale -50%*\n*alight motion*\n~Rp1.000~ *-50%*\n*Rp500*'), teks);
+    assert.ok(!teks.includes('2. 🔥'), teks);
     assert.ok(!teks.includes('Rp250'), teks);
-    assert.ok(!teks.includes('FLASH SALE -50% (berakhir'), teks);
   });
 
-  await tes('.promo tanpa flash/diskon jalan = null, diskon varian tetap tampil', () => {
+  await tes('.promo 3 flash bernomor 1. 2. 3. jarak baris kosong antar promo', () => {
+    const kat6 = JSON.parse(JSON.stringify(katalog));
+    kat6.products.push(
+      { id: 'vc', category_id: 'c1', name: 'villain crash', is_closed: false, enabled: true },
+      { id: 'ml', category_id: 'c1', name: 'Mobile Legends', is_closed: false, enabled: true });
+    kat6.items.push(
+      { id: 'vc1', product_id: 'vc', name: 'villain crash 1 bulan', price: 12857, discount_type: 'none', discount_value: 0, enabled: true, sort_order: 1 },
+      { id: 'ml1', product_id: 'ml', name: '3 Diamond', price: 2163, discount_type: 'none', discount_value: 0, enabled: true, sort_order: 1 });
+    kat6.flash_sales.push(
+      { id: 'f-vc', product_id: 'vc', item_id: null, discount_percent: 30, starts_at: skrg - 60000, ends_at: skrg + 2 * 24 * 3600000 },
+      { id: 'f-ml', product_id: 'ml', item_id: null, discount_percent: 20, starts_at: skrg - 60000, ends_at: skrg + 5 * 3600000 });
+    const teks = T.teksPromo(kat6, skrg);
+    assert.ok(teks.includes('1. 🔥 *Flash sale -50%*'), teks);
+    assert.ok(teks.includes('\n\n2. 🔥 *Flash sale -30%*\n*villain crash*'), teks);
+    assert.ok(teks.includes('\n\n3. 🔥 *Flash sale -20%*\n*Mobile Legends*'), teks);
+  });
+
+  await tes('.promo khusus flash sale: diskon varian biasa tidak ikut', () => {
     const kat5 = JSON.parse(JSON.stringify(katalog));
     kat5.flash_sales = [];
-    assert.strictEqual(T.teksPromo(kat5, skrg), null);
     kat5.items[2].discount_type = 'percent';
     kat5.items[2].discount_value = 10;
-    const teks = T.teksPromo(kat5, skrg);
-    assert.ok(teks.includes('lagi diskon'), teks);
-    assert.ok(teks.includes('mulai *Rp500*'), teks);
+    assert.strictEqual(T.teksPromo(kat5, skrg), null);
+    // flash jalan + produk lain cuma diskon varian: yang tampil flash saja
+    const kat7 = JSON.parse(JSON.stringify(katalog));
+    kat7.products.push({ id: 'vc', category_id: 'c1', name: 'villain crash', is_closed: false, enabled: true });
+    kat7.items.push({ id: 'vc1', product_id: 'vc', name: 'villain crash 1 bulan', price: 10000, discount_type: 'percent', discount_value: 10, enabled: true, sort_order: 1 });
+    const teks = T.teksPromo(kat7, skrg);
+    assert.ok(teks.includes('1. 🔥 *Flash sale -50%*'), teks);
+    assert.ok(!teks.includes('villain crash'), teks);
+    assert.ok(!teks.includes('lagi diskon'), teks);
   });
 
   await tes('anti dobel: kunci lama tanpa item_id tidak diumumkan ulang sesudah update', () => {
