@@ -1732,24 +1732,33 @@ function createAntiSwgc(options = {}) {
     if (normal.length) hasil.push({ id: 'item-normal', nama: 'Item Normal', varian: normal });
     return hasil;
   }
+  // Sisa stok dari web: hanya item yang stoknya dinyalakan di web
+  // (stock_enabled) yang ditulisi angka; stok 0 = stok habis;
+  // item tanpa hitungan stok tidak ditulisi apa-apa.
+  function tokoKeteranganStok(v) {
+    if (!v?.stock_enabled) return '';
+    const sisa = Number(v?.stock_quantity);
+    if (!Number.isFinite(sisa) || sisa <= 0) return 'stok habis';
+    return 'stok ' + Math.floor(sisa);
+  }
   function tokoBarisVarian(v, flash) {
     const h = tokoHargaVarian(v, flash);
-    const stokHabis = v?.stock_enabled && Number(v?.stock_quantity) <= 0;
+    const stok = tokoKeteranganStok(v);
     let baris = '• ' + (v.name || 'Varian') + ' — ';
     if (h.adaDiskon) baris += '~' + tokoRupiah(h.normal) + '~ *' + tokoRupiah(h.total) + '*';
     else baris += '*' + tokoRupiah(h.total) + '*';
-    if (stokHabis) baris += ' (stok habis)';
+    if (stok) baris += ' (' + stok + ')';
     return baris;
   }
   // Baris item teks ke dalam (footer gelap): menjorok NBSP,
   // harga polos tanpa bold markdown (tidak dirender di footer).
   function tokoBarisVarianKedalam(v, flash) {
     const h = tokoHargaVarian(v, flash);
-    const stokHabis = v?.stock_enabled && Number(v?.stock_quantity) <= 0;
+    const stok = tokoKeteranganStok(v);
     let baris = '\u00A0\u00A0\u00A0✎ • ' + String(v.name || 'Varian').replace(/[`\r\n]+/g, ' ').trim() + ' — ';
     if (h.adaDiskon) baris += '~' + tokoRupiah(h.normal) + '~ ' + tokoRupiah(h.total);
     else baris += tokoRupiah(h.total);
-    if (stokHabis) baris += ' (stok habis)';
+    if (stok) baris += ' (' + stok + ')';
     return baris;
   }
   // Sesudah pelanggan memilih kelompok varian: langsung
@@ -1763,10 +1772,10 @@ function createAntiSwgc(options = {}) {
       String(produk?.name || '').toLowerCase();
     const baris = (grup?.varian || []).map((v) => {
       const h = tokoHargaVarian(v, flash);
-      const stokHabis = v?.stock_enabled && Number(v?.stock_quantity) <= 0;
+      const stok = tokoKeteranganStok(v);
       let s = String(v.name || 'Varian').replace(/[`\r\n]+/g, ' ').trim() + ' — ';
       s += h.adaDiskon ? '~' + tokoRupiah(h.normal) + '~ ' + tokoRupiah(h.total) : tokoRupiah(h.total);
-      if (stokHabis) s += ' (stok habis)';
+      if (stok) s += ' (' + stok + ')';
       return '\u00A0\u00A0\u00A0✎ • ' + sc(s);
     });
     return '*' + String(produk?.name || '') + ' — ' + String(grup?.nama || '') + '*\n\n' +
@@ -2114,8 +2123,8 @@ function createAntiSwgc(options = {}) {
     const flash = tokoFlash(data, produk?.id, sekarang);
     const rows = semua.slice((hal - 1) * perHalaman, hal * perHalaman).map((v) => {
       const h = tokoHargaVarian(v, flash);
-      const stokHabis = v?.stock_enabled && Number(v?.stock_quantity) <= 0;
-      const ket = tokoRupiah(h.total) + (stokHabis ? ' • stok habis' : '');
+      const stok = tokoKeteranganStok(v);
+      const ket = tokoRupiah(h.total) + (stok ? ' • ' + stok : '');
       return {
         title: tokoPotongRow(v.name || 'Varian', 24),
         description: tokoPotongRow((String(v.name || '').length > 24 ? v.name + ' • ' : '') + ket, 72),
@@ -2885,7 +2894,8 @@ function createAntiSwgc(options = {}) {
       s += '\n\n💰 Harga ' + varian.name + ': ' +
         (h.adaDiskon ? '~' + tokoRupiah(h.normal) + '~ *' + tokoRupiah(h.total) + '*' : '*' + tokoRupiah(h.total) + '*') +
         (flash ? ' 🔥 FLASH SALE -' + Number(flash.discount_percent) + '%' : '') +
-        (varian?.stock_enabled && Number(varian?.stock_quantity) <= 0 ? ' ⚠️ stok varian ini lagi habis di web' : '');
+        (tokoKeteranganStok(varian) === 'stok habis' ? ' ⚠️ stok varian ini lagi habis di web'
+          : tokoKeteranganStok(varian) ? ' (' + tokoKeteranganStok(varian) + ')' : '');
     } else if (sisa) {
       const pintas = TOKO_SHORTCUT.find((k) => TOKO_ALIAS[k] === tokoNormal(produk.name));
       s += '\n\n⚠️ Nominal "' + sisa + '" tidak ditemukan di list varian — cek dulu: *.' +

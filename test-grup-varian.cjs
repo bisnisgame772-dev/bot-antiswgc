@@ -45,6 +45,8 @@ async function tes(nama, fn) {
     sort_order: 200 - i, group_id: null, enabled: true,
     ...(n === 110 ? { discount_type: 'percent', discount_value: 10 } : {}),
     ...(n === 12 ? { stock_enabled: true, stock_quantity: 0 } : {}),
+    ...(n === 14 ? { stock_enabled: true, stock_quantity: 9 } : {}),
+    ...(n === 15 ? { stock_enabled: false, stock_quantity: 5 } : {}),
   }));
   items.push(
     { id: 'rus35', product_id: 'ml', name: '35 (32+3) Diamonds (Russia)', price: 12094, sort_order: 22, group_id: null, enabled: true },
@@ -139,6 +141,14 @@ async function tes(nama, fn) {
     assert.ok(t.includes('*.order ml 86 dm*'), 'petunjuk order: ' + t);
     assert.ok(t.includes('~Rp35.200~ Rp31.680'), 'harga coret diskon tampil: ' + t);
     assert.ok(t.includes('(stok habis)'), 'stok habis ditandai');
+    assert.ok(t.includes('(stok 9)'), 'sisa stok item stock_enabled tampil: ' + t);
+    assert.ok(!t.includes('(stok 5)'), 'item tanpa hitungan stok tidak ditulisi stok');
+    const grupNormal = bot._toko.grupVarian(data, data.products[0]).find((g) => g.nama === 'Item Normal');
+    const rowsStok = bot._toko.sectionsVarian(data, data.products[0], grupNormal, 1, Date.now())[0].rows;
+    assert.ok(rowsStok.some((r) => r.description.includes('stok habis')), 'Cek Item: stok habis tampil');
+    const semuaRows = [1, 2].flatMap((h) => bot._toko.sectionsVarian(data, data.products[0], grupNormal, h, Date.now())[0].rows);
+    assert.ok(semuaRows.some((r) => r.description.includes('stok 9')), 'Cek Item: sisa stok tampil');
+    assert.ok(!semuaRows.some((r) => r.description.includes('stok 5')), 'Cek Item: tanpa hitungan stok tidak tampil');
   });
 
   await tes('.ml sesi1 semaksimal batas footer, sesi2 sisa saja', async () => {
@@ -166,7 +176,7 @@ async function tes(nama, fn) {
       assert.ok((l.opts.footer + l2.opts.footer).includes('MOBILE LEGENDS Twilight Pass'), 'Twilight ikut'); console.log('ML sesi1', b.tampil, 'item footer', b.footer1.length, 'sesi2', b.sisa, 'item footer', b.footer2.length);
       assert.ok(l2.opts.footer.trimEnd().endsWith('Ketik .order <produk> buat order'), 'petunjuk order paling bawah sesi2');
     } else {
-      assert.strictEqual(l.opts.judul, 'Pilih Varian', 'muat semua: tanpa tombol lanjut');
+      assert.strictEqual(l.opts.judul, 'Cek Item', 'muat semua: tanpa tombol lanjut');
       assert.strictEqual(l.opts.footer.split('\n').filter((x) => x.includes('✎ • ')).length, 116);
     }
   });
@@ -179,7 +189,7 @@ async function tes(nama, fn) {
     const t = teksTerkirim();
     assert.ok(t.startsWith('*Mobile Legends — Pilihan Spesial*'), t);
     assert.strictEqual(t.split('\n').filter((b) => b.includes('✎ • ')).length, 3, '3 varian langsung tampil');
-    assert.ok(!t.includes('ketuk Pilih Varian') && !t.includes('Pilih Varian di bawah'), t);
+    assert.ok(!t.includes('ketuk Cek Item') && !t.includes('Cek Item di bawah'), t);
     assert.ok(t.trimEnd().endsWith('Ketik .order <produk> buat order'), 'petunjuk order paling bawah');
     // Kelompok besar juga langsung full, tanpa filter/sesi halaman.
     terkirim.length = 0; lists.length = 0;
@@ -189,7 +199,7 @@ async function tes(nama, fn) {
     const tn = teksTerkirim();
     assert.strictEqual(tn.split('\n').filter((b) => b.includes('✎ • ')).length, 108, '108 varian langsung tampil');
     assert.ok(tn.indexOf('5 (2 + 3)') < tn.indexOf('3 (0 + 3)'), 'urutan web');
-    assert.ok(!tn.includes('Varian berikutnya') && !tn.includes('ketuk Pilih Varian'), tn);
+    assert.ok(!tn.includes('Varian berikutnya') && !tn.includes('ketuk Cek Item'), tn);
     assert.ok(tn.trimEnd().endsWith('Ketik .order <produk> buat order'));
   });
 
@@ -205,7 +215,7 @@ async function tes(nama, fn) {
     assert.strictEqual(lists.length, 0, 'WDP tanpa filter lagi');
     assert.strictEqual(terkirim.length, 1, 'WDP satu pesan');
     assert.strictEqual(teksTerkirim().split('\n').filter((b) => b.includes('✎ • ')).length, 5, '5 varian WDP langsung tampil');
-    assert.ok(!teksTerkirim().includes('ketuk Pilih Varian'), teksTerkirim());
+    assert.ok(!teksTerkirim().includes('ketuk Cek Item'), teksTerkirim());
   });
 
   await tes('FF persis preview 55 + FC grup web lalu Item Normal', async () => {
@@ -232,7 +242,7 @@ async function tes(nama, fn) {
     assert.ok(!t.includes('…dan'), 'grup kecil tampil lengkap tanpa sisa');
     lists.length = 0;
     await bot.handleGuardCommand(sock, msg('.fc'), '.fc');
-    assert.strictEqual(lists.length, 1, 'produk kecil satu sesi'); assert.strictEqual(lists[0].opts.judul, 'Pilih Varian', 'tanpa tombol lanjut');
+    assert.strictEqual(lists.length, 1, 'produk kecil satu sesi'); assert.strictEqual(lists[0].opts.judul, 'Cek Item', 'tanpa tombol lanjut');
   });
 
   await tes('.order ml 86 dm pencocokan varian tetap jalan', async () => {
