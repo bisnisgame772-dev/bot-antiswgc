@@ -8445,7 +8445,8 @@ function createAntiSwgc(options = {}) {
             else nama = mx < 130 ? 'Persian-Plum' : 'Pink';
             return nama + '@Tonal';
           };
-          const fSkema = (rgb) => fB(3, Buffer.from(skemaDariRgb(rgb[0], rgb[1], rgb[2])));
+          let namaSkema = null;
+          const fSkema = (rgb) => { namaSkema = skemaDariRgb(rgb[0], rgb[1], rgb[2]); return fB(3, Buffer.from(namaSkema)); };
 
           let theme;
           let label;
@@ -8598,18 +8599,30 @@ function createAntiSwgc(options = {}) {
                 fFloat(5, 0),
               ])),
             ]);
-            label = urlFoto ? 'wallpaper foto dari link' : 'wallpaper foto';
+            label = (urlFoto ? 'wallpaper foto dari link' : 'wallpaper foto') + (namaSkema ? ' + gelembung ' + namaSkema.replace('@Tonal','') : ' (warna gelembung gagal dideteksi)');
           }
 
-          const msgBuf = fB(12, Buffer.concat([fV(2, 34), fB(30, theme)]));
-          const padLen = (Math.floor(Math.random() * 16)) + 1;
-          const padded = Buffer.concat([msgBuf, Buffer.alloc(padLen, padLen)]);
           const me = (sock.authState && sock.authState.creds && sock.authState.creds.me) || sock.user || {};
           const meta = await metadataGrup(sock, groupJid).catch(() => ({}));
           const modo = meta.addressingMode || 'lid';
           const meId = modo === 'lid' && me.lid ? me.lid : me.id;
-          const { ciphertext } = await sock.signalRepository.encryptGroupMessage({ group: groupJid, data: padded, meId });
-          await sock.sendNode({ tag: 'message', attrs: { id: 'TEMAGC' + Date.now(), to: groupJid, type: 'media', addressing_mode: modo }, content: [{ tag: 'enc', attrs: { v: '2', type: 'skmsg', mediatype: 'chat_theme' }, content: ciphertext }] });
+          const kirimTema = async (temaBuf) => {
+            const msgBuf = fB(12, Buffer.concat([fV(2, 34), fB(30, temaBuf)]));
+            const padLen = (Math.floor(Math.random() * 16)) + 1;
+            const padded = Buffer.concat([msgBuf, Buffer.alloc(padLen, padLen)]);
+            const { ciphertext } = await sock.signalRepository.encryptGroupMessage({ group: groupJid, data: padded, meId });
+            await sock.sendNode({ tag: 'message', attrs: { id: 'TEMAGC' + Date.now() + Math.floor(Math.random() * 1000), to: groupJid, type: 'media', addressing_mode: modo }, content: [{ tag: 'enc', attrs: { v: '2', type: 'skmsg', mediatype: 'chat_theme' }, content: ciphertext }] });
+          };
+          await kirimTema(theme);
+          // WA asli 30 Des: wallpaper foto diterapkan tapi colorSchemeId
+          // yang dikirim bareng customImage diabaikan, gelembung tetap
+          // hijau. Kirim skema gelembung sekali lagi sebagai pesan tema
+          // tersendiri (tanpa field wallpaper = wallpaper tidak berubah,
+          // timestamp lebih baru biar menang).
+          if (namaSkema) {
+            await new Promise(r => setTimeout(r, 700));
+            await kirimTema(Buffer.concat([fV(1, Date.now() + 1000), fB(3, Buffer.from(namaSkema))]));
+          }
           e2.temagc = label; saveData(data);
           await reply('Tema grup diganti: ' + label);
         } catch (err) { await reply('Gagal mengubah tema grup: ' + err.message); }

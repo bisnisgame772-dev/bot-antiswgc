@@ -59,7 +59,7 @@ const sock={user:{id:BOT+'@s.whatsapp.net'},
   sendMessage:async(j,c)=>{terkirim.push(c);return{key:{id:'x'+terkirim.length}}},
   sendNode:async(n)=>{nodes.push(n);return n;},
   refreshMediaConn:async()=>({auth:'auth-test',hosts:[{hostname:'mmg.whatsapp.net'}]}),
-  signalRepository:{encryptGroupMessage:async(o)=>{global.__temaPlain=o.data;return{ciphertext:Buffer.from('cipher-test')}}},
+  signalRepository:{encryptGroupMessage:async(o)=>{global.__temaPlain=o.data;(global.__temaPlains=global.__temaPlains||[]).push(o.data);return{ciphertext:Buffer.from('cipher-test')}}},
   groupParticipantsUpdate:async()=>{},groupSettingUpdate:async()=>{}};
 let seq=0;
 const cmd=async(teks,dari=ADMIN)=>{
@@ -97,18 +97,23 @@ function bacaTema(plain) {
     await tes('.temagc <link png> jadi wallpaper dari link', async()=>{
       await cmd('.temagc https://contoh.id/foto.png');
       assert.ok(teks().includes('Tema grup diganti: wallpaper foto dari link'), teks());
-      assert.strictEqual(nodes.length,1,'satu node tema terkirim');
+      assert.strictEqual(nodes.length,2,'wallpaper + skema gelembung terpisah');
       assert.strictEqual(nodes[0].content[0].attrs.mediatype,'chat_theme');
       assert.ok(fetchLog.some(f=>f.method==='POST'&&f.url.includes('/mms/chat-wallpaper-image/')),'upload MMS wallpaper');
       // Payload asli: Message{12:Protocol{2:34,30:Theme{1,3,13}}}.
       // Warna gelembung = colorSchemeId field 3. Field 11 (wallpaper
       // polos) TIDAK boleh ikut: satu oneof dengan foto 13, kirim
       // dua-duanya yang pertama dibuang WA (bug gelembung tetap hijau).
-      const tema = bacaTema(global.__temaPlain);
+      const tema = bacaTema(global.__temaPlains[global.__temaPlains.length - 2]);
       assert.ok(!tema.has(11), 'field 11 tidak boleh ada bareng foto');
       assert.ok(tema.has(13), 'field 13 wallpaper foto ada');
       assert.strictEqual(tema.get(3).toString(), 'Tyrian-Purple@Tonal',
         'skema gelembung dari foto ungu');
+      // Pesan kedua: skema saja, tanpa wallpaper (WA mengabaikan
+      // colorSchemeId yang bareng customImage di WA asli user).
+      const tema2 = bacaTema(global.__temaPlains[global.__temaPlains.length - 1]);
+      assert.strictEqual(tema2.get(3).toString(), 'Tyrian-Purple@Tonal', 'skema terpisah');
+      assert.ok(!tema2.has(13) && !tema2.has(11), 'pesan skema tanpa wallpaper');
     });
     await tes('link bukan gambar ditolak walau content-type image', async()=>{
       const n=nodes.length;
@@ -137,7 +142,7 @@ function bacaTema(plain) {
     });
     await tes('.temagc biru: skema gelembung + wallpaper polos', async()=>{
       await cmd('.temagc biru');
-      const tema = bacaTema(global.__temaPlain);
+      const tema = bacaTema(global.__temaPlains[global.__temaPlains.length - 2]);
       assert.strictEqual(tema.get(3).toString(), 'Royal-Blue@Tonal');
       assert.ok(tema.has(11), 'field 11 wallpaper polos ada');
       assert.ok(!tema.has(13), 'field 13 foto tidak ada');
