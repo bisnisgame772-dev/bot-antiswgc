@@ -1619,7 +1619,13 @@ function createAntiSwgc(options = {}) {
     return String(s ?? '').normalize('NFKD').replace(/[̀-ͯ]/g, '')
       .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   }
-  // Rumus harga sama persis dengan web: normal -> diskon varian -> flash sale.
+  // Rumus harga sama persis dengan web (store-live.js flashFor/
+  // flashCutFor): normal -> diskon varian -> flash sale. Flash sale
+  // web bisa per item (item_id terisi) atau per produk (item_id
+  // kosong): yang per item HANYA memotong item itu, item lain harga
+  // normal. Kasus 30 Des: AM 1 tahun Rp1.000 flash -50% jadi Rp500,
+  // tapi bot memotong semua varian sehingga item Rp500 ikut jadi
+  // Rp250 dan pengumuman menulis mulai Rp250.
   function tokoHargaVarian(item, flash) {
     const normal = Math.max(0, Math.round(Number(item?.price) || 0));
     const nilai = Math.max(0, Number(item?.discount_value) || 0);
@@ -1628,10 +1634,11 @@ function createAntiSwgc(options = {}) {
     else if (item?.discount_type === 'amount') diskon = Math.round(nilai);
     diskon = Math.min(normal, diskon);
     const sesudahDiskon = normal - diskon;
-    const potongFlash = flash
+    const flashKena = flash && (!flash.item_id || String(flash.item_id) === String(item?.id ?? ''));
+    const potongFlash = flashKena
       ? Math.round((sesudahDiskon * Math.min(90, Number(flash.discount_percent) || 0)) / 100)
       : 0;
-    return { normal, diskon, potongFlash, total: Math.max(0, sesudahDiskon - potongFlash), adaDiskon: diskon > 0 || potongFlash > 0 };
+    return { normal, diskon, sesudahDiskon, potongFlash, total: Math.max(0, sesudahDiskon - potongFlash), adaDiskon: diskon > 0 || potongFlash > 0 };
   }
   async function tokoAmbil({ paksa = false, state = tokoState, fetchFn = fetch } = {}) {
     const sekarang = Date.now();
@@ -1677,11 +1684,22 @@ function createAntiSwgc(options = {}) {
     })();
     return state.sedangAmbil;
   }
-  function tokoFlash(data, productId, sekarang = Date.now()) {
+  // Flash yang berlaku buat satu item persis web flashFor(): flash
+  // per produk (item_id kosong) kena semua item, flash per item
+  // hanya item itu; yang per item menang atas per produk, lalu
+  // persen terbesar. Tanpa itemId = flash produk buat label/banner.
+  function tokoFlash(data, productId, sekarang = Date.now(), itemId = null) {
     const list = Array.isArray(data?.flash_sales) ? data.flash_sales : [];
     return list
-      .filter((f) => f?.product_id === productId && Number(f.starts_at) <= sekarang && Number(f.ends_at) > sekarang)
-      .sort((a, b) => Number(b.discount_percent) - Number(a.discount_percent))[0] || null;
+      .filter((f) => String(f?.product_id) === String(productId) &&
+        Number(f.starts_at) <= sekarang && Number(f.ends_at) > sekarang &&
+        (itemId == null || !f.item_id || String(f.item_id) === String(itemId)))
+      .sort((a, b) => Number(!!b.item_id) - Number(!!a.item_id) ||
+        Number(b.discount_percent) - Number(a.discount_percent))[0] || null;
+  }
+  function tokoPersenFlash(flash) {
+    const r = Math.round((Number(flash?.discount_percent) || 0) * 10) / 10;
+    return (Number.isInteger(r) ? String(r) : String(r).replace('.', ',')) + '%';
   }
   // Urutan item persis render web (item-sort.js + store-live.js):
   // featured dulu, lalu harga akhir terkecil (diskon varian masuk,
@@ -1767,11 +1785,10 @@ function createAntiSwgc(options = {}) {
   // biasa: judul produk + kelompok putih keluar, varian
   // huruf kecil small-caps menjorok ke dalam.
   function tokoTeksGrupVarian(data, produk, grup, sekarang = Date.now()) {
-    const flash = tokoFlash(data, produk?.id, sekarang);
     const pintas = TOKO_SHORTCUT.find((k) => TOKO_ALIAS[k] === tokoNormal(produk?.name)) ||
       String(produk?.name || '').toLowerCase();
     const baris = (grup?.varian || []).map((v) => {
-      const h = tokoHargaVarian(v, flash);
+      const h = tokoHargaVarian(v, tokoFlash(data, produk?.id, sekarang, v.id));
       const stok = tokoKeteranganStok(v);
       let s = String(v.name || 'Varian').replace(/[`\r\n]+/g, ' ').trim() + ' — ';
       s += h.adaDiskon ? '~' + tokoRupiah(h.normal) + '~ ' + tokoRupiah(h.total) : tokoRupiah(h.total);
@@ -1787,8 +1804,7 @@ function createAntiSwgc(options = {}) {
   function tokoHargaMulai(data, produk, sekarang = Date.now()) {
     const varian = tokoVarian(data, produk?.id);
     if (!varian.length) return null;
-    const flash = tokoFlash(data, produk.id, sekarang);
-    return Math.min(...varian.map((v) => tokoHargaVarian(v, flash).total));
+    return Math.min(...varian.map((v) => tokoHargaVarian(v, tokoFlash(data, produk.id, sekarang, v.id)).total));
   }
   function tokoKategori(data) {
     const cats = Array.isArray(data?.categories) ? data.categories : [];
@@ -2120,9 +2136,8 @@ function createAntiSwgc(options = {}) {
     const perHalaman = semua.length > 10 ? 9 : 10;
     const totalHalaman = Math.max(1, Math.ceil(semua.length / perHalaman));
     const hal = Math.min(Math.max(1, Number(halaman) || 1), totalHalaman);
-    const flash = tokoFlash(data, produk?.id, sekarang);
     const rows = semua.slice((hal - 1) * perHalaman, hal * perHalaman).map((v) => {
-      const h = tokoHargaVarian(v, flash);
+      const h = tokoHargaVarian(v, tokoFlash(data, produk?.id, sekarang, v.id));
       const stok = tokoKeteranganStok(v);
       const ket = tokoRupiah(h.total) + (stok ? ' • ' + stok : '');
       return {
@@ -2194,7 +2209,7 @@ function createAntiSwgc(options = {}) {
     const pintasDetail = TOKO_SHORTCUT.find((k) => TOKO_ALIAS[k] === tokoNormal(p.name)) || p.name.toLowerCase();
     grupVarian.forEach((g) => {
       s += '\n' + tokoBoldUnicode(String(g.nama).toUpperCase()) + '\n';
-      s += g.varian.map((v) => tokoBarisVarianKedalam(v, flash)).join('\n');
+      s += g.varian.map((v) => tokoBarisVarianKedalam(v, tokoFlash(data, p.id, sekarang, v.id))).join('\n');
     });
     s += '\n\n➜ Order di grup ini: *.order ' + pintasDetail + '* (contoh *.order ' + pintasDetail + ' 86 dm*)' +
       '\n🌐 ' + TOKO_URL.replace(/^https?:\/\//, '') +
@@ -2451,7 +2466,7 @@ function createAntiSwgc(options = {}) {
     const blok = grupVarian.map((g) => ({
       nama: g.nama,
       judul: tokoBoldUnicode(String(g.nama).toUpperCase()),
-      baris: g.varian.map((v) => tokoBarisVarianKedalam(v, flash)),
+      baris: g.varian.map((v) => tokoBarisVarianKedalam(v, tokoFlash(data, p.id, sekarang, v.id))),
     }));
     const totalItem = blok.reduce((n, b) => n + b.baris.length, 0);
     const footerPenuh = blok.map((b) => b.judul + '\n' + b.baris.join('\n')).join('\n\n') + penutup;
@@ -2877,7 +2892,7 @@ function createAntiSwgc(options = {}) {
       return kartuTeks({ ikon: '⛔', judul: produk.name + ' tutup sementara', langkah: 'Lihat produk lain: *.produk*' });
     }
     const varian = varianPaksa || tokoCariVarian(data, produk, sisa);
-    const flash = tokoFlash(data, produk.id, sekarang);
+    const flash = varian ? tokoFlash(data, produk.id, sekarang, varian.id) : null;
     // Format bersih siap salin: tanpa link web/chat admin (pelanggan sudah
     // di grup). Tanpa nominal, Varian kosong untuk diisi manual; nominal
     // yang cocok varian web otomatis terisi (mis. .order ff 140 dm).
@@ -2893,7 +2908,7 @@ function createAntiSwgc(options = {}) {
       const h = tokoHargaVarian(varian, flash);
       s += '\n\n💰 Harga ' + varian.name + ': ' +
         (h.adaDiskon ? '~' + tokoRupiah(h.normal) + '~ *' + tokoRupiah(h.total) + '*' : '*' + tokoRupiah(h.total) + '*') +
-        (flash ? ' 🔥 FLASH SALE -' + Number(flash.discount_percent) + '%' : '') +
+        (h.potongFlash > 0 ? ' 🔥 FLASH SALE -' + tokoPersenFlash(flash) : '') +
         (tokoKeteranganStok(varian) === 'stok habis' ? ' ⚠️ stok varian ini lagi habis di web'
           : tokoKeteranganStok(varian) ? ' (' + tokoKeteranganStok(varian) + ')' : '');
     } else if (sisa) {
@@ -3006,7 +3021,10 @@ function createAntiSwgc(options = {}) {
     return (Array.isArray(data?.flash_sales) ? data.flash_sales : [])
       .filter((f) => Number(f?.starts_at) <= sekarang && Number(f?.ends_at) > sekarang)
       .map((f) => ({
-        key: [f.product_id, f.discount_percent, f.ends_at].join('|'),
+        key: [f.product_id, f.item_id || '', f.discount_percent, f.ends_at].join('|'),
+        // kunci format lama (tanpa item_id) biar flash yang sudah
+        // diumumkan sebelum update ini tidak diumumkan ulang
+        keyLama: [f.product_id, f.discount_percent, f.ends_at].join('|'),
         flash: f,
         produk: prods.find((p) => p.id === f.product_id) || null,
       })).filter((x) => x.produk && !x.produk.is_closed);
@@ -3025,7 +3043,7 @@ function createAntiSwgc(options = {}) {
     const g = st.notifPromoGrup[grupJid];
     if (!g?.on) return [];
     if (!g.seen || typeof g.seen !== 'object') g.seen = {};
-    const baru = tokoFlashAktifList(katalog, sekarang).filter((x) => !g.seen[x.key]);
+    const baru = tokoFlashAktifList(katalog, sekarang).filter((x) => !g.seen[x.key] && !g.seen[x.keyLama]);
     for (const x of baru) g.seen[x.key] = sekarang;
     // bersihkan kunci lama biar data tidak membengkak
     const kunci = Object.keys(g.seen);
@@ -3033,12 +3051,29 @@ function createAntiSwgc(options = {}) {
     if (baru.length) saveData(data);
     return baru;
   }
+  // Pengumuman flash sale format acc user (preview 77): judul,
+  // nama produk, harga sebelum flash dicoret -persen harga
+  // sesudah, sisa waktu, order. Harga dari item termurah yang
+  // BENAR kena flash ini persis web flashCheapest(): flash per
+  // item hanya item itu (AM 1 tahun ~Rp1.000~ -50% Rp500), flash
+  // per produk semua item. Harga sebelum = sesudah diskon varian,
+  // sama seperti coretan di web.
   function tokoTeksNotifFlash(data, item, sekarang = Date.now(), contoh = false) {
     const { flash, produk } = item;
-    const mulai = tokoHargaMulai(data, produk, sekarang);
-    return '🔥 *Flash sale -' + Number(flash.discount_percent) + '%*\n*' + produk.name + '*' +
-      (mulai != null ? ' mulai ' + tokoRupiah(mulai) : '') + ', berakhir ' + tokoSisa(Number(flash.ends_at) - sekarang) +
+    const persen = tokoPersenFlash(flash);
+    let best = null;
+    for (const v of tokoVarian(data, produk?.id)) {
+      if (flash.item_id && String(flash.item_id) !== String(v.id)) continue;
+      const h = tokoHargaVarian(v, flash);
+      if (!(h.sesudahDiskon > 0) || h.potongFlash <= 0) continue;
+      if (!best || h.total < best.h.total ||
+        (h.total === best.h.total && h.sesudahDiskon < best.h.sesudahDiskon)) best = { v, h };
+    }
+    let s = '🔥 *Flash sale -' + persen + '*\n*' + produk.name + '*';
+    if (best) s += '\n~' + tokoRupiah(best.h.sesudahDiskon) + '~ *-' + persen + ' ' + tokoRupiah(best.h.total) + '*';
+    s += '\nberakhir ' + tokoSisa(Number(flash.ends_at) - sekarang) +
       '\nOrder: *.order ' + produk.name.toLowerCase() + '*';
+    return s;
   }
   async function tokoCekNotifPromo(sock) {
     sock = bungkusSock(sock);
@@ -6862,7 +6897,10 @@ function createAntiSwgc(options = {}) {
     }
     throw new Error('maker lokal');
   }
-  let lastSock = null;
+  // Soket terakhir ikut dibawa antar instance .update, biar
+  // interval latar instance baru langsung bisa kirim tanpa
+  // menunggu pesan masuk dulu.
+  let lastSock = globalThis.__antiswgcLastSock || null;
   const startAt = Date.now();
   const floodLog = new Map(); // group|sender -> [{text, at}]
   const slowLog = new Map();
@@ -7499,18 +7537,32 @@ function createAntiSwgc(options = {}) {
     }
   }
 
+  // Interval latar anti dobel: .update memuat ulang modul dan
+  // membuat instance baru, interval instance lama tidak mati
+  // sendiri dan snapshot datanya lama, jadi pengumuman yang sama
+  // terkirim berkali-kali (flash AM 4x 30 Des). Pasang interval
+  // baru selalu mematikan yang lama lewat registry global.
+  function pasangIntervalLatar(kunci, fn, ms) {
+    const reg = globalThis.__antiswgcIntervalLatar || (globalThis.__antiswgcIntervalLatar = {});
+    if (reg[kunci]) clearInterval(reg[kunci]);
+    reg[kunci] = setInterval(fn, ms);
+    reg[kunci].unref?.();
+    return reg[kunci];
+  }
+
   // notif flash sale + order web baru: cek web tiap 3 menit, hanya
   // grup yang owner/admin nyalakan (default semua OFF, anti dobel
   // per grup). Keduanya baca /api/store yang sama; fetch bersamaan
   // didedupe tokoAmbil, jadi web tidak dipukul dua kali.
-  setInterval(() => {
+  pasangIntervalLatar('notifpromo-order', () => {
     if (!lastSock) return;
+    globalThis.__antiswgcLastSock = lastSock;
     tokoCekNotifPromo(lastSock);
     tokoCekNotifOrder(lastSock);
-  }, 3 * 60 * 1000).unref?.();
+  }, 3 * 60 * 1000);
 
   // jadwal grup + ultah: dicek tiap 30 detik
-  setInterval(async () => {
+  pasangIntervalLatar('jadwal-ultah', async () => {
     if (!lastSock) return;
     const now = new Date();
     const hhmm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
@@ -7542,10 +7594,10 @@ function createAntiSwgc(options = {}) {
         }
       }
     }
-  }, 30000).unref?.();
+  }, 30000);
 
   // backup setting otomatis harian 03.00 WIB ke grup tujuan
-  setInterval(() => { if (lastSock) cekBackupAuto(lastSock).catch(() => {}); }, 60000).unref?.();
+  pasangIntervalLatar('backupauto', () => { if (lastSock) cekBackupAuto(lastSock).catch(() => {}); }, 60000);
 
   // Perintah guard + admin grup. Return true kalau perintah ini jalan.
   async function handleGuardCommand(sock, msg, text) {
@@ -9688,7 +9740,7 @@ function createAntiSwgc(options = {}) {
     teksBayar: tokoTeksBayar, linkTestimoni: tokoLinkTestimoni, teksTestimoni: tokoTeksTestimoni,
     teksCaraOrder: tokoTeksCaraOrder, teksGaransi: tokoTeksGaransi,
     teksSambutanOrder: tokoTeksSambutanOrder, kirim: tokoKirim, unduhGambar: tokoUnduhGambar, siapkanFoto: tokoSiapkanFoto, urlProxyFoto: tokoUrlProxyFoto, detailBalasan: tokoDetailBalasan, detailBagian: tokoDetailBagian, sectionsLanjut: tokoSectionsLanjut,
-    flashAktifList: tokoFlashAktifList, flashSeedGrup: tokoFlashSeedGrup,
+    flash: tokoFlash, flashAktifList: tokoFlashAktifList, flashSeedGrup: tokoFlashSeedGrup,
     flashBaruGrup: tokoFlashBaruGrup, teksNotifFlash: tokoTeksNotifFlash,
     cekNotifPromo: tokoCekNotifPromo,
     orderWebList: tokoOrderWebList, orderWebSeedGrup: tokoOrderWebSeedGrup,
