@@ -162,12 +162,15 @@ function pastikanSimpel(kelompok, terkirim, lists = [], salin = []) {
         '─────────────',
         'ꜱᴛᴀᴛᴜꜱ ɢʀᴜᴘ: dihapus',
         'ᴍᴏᴅᴇ: hapus saja',
-        '➜ Mode: *.antiswgc hapus* / *.antiswgc warning* / *.antiswgc kick*',
+        '➜ Ganti mode:',
+        '*.antiswgc hapus*',
+        '*.antiswgc warning*',
+        '*.antiswgc kick*',
       ].join('\n'));
       t = await jalan('guard-antiswgc', ADMIN, '.antiswgc status');
       assert.ok(/ANTI SWGC/.test(t), t);
       t = await jalan('guard-antivirtex', ADMIN, '.antivirtex on');
-      assert.ok(/ANTI VIRTEX — AKTIF/.test(t) && /warning 3x/.test(t) && t.split('\n').length <= 6, t);
+      assert.ok(/ANTI VIRTEX — AKTIF/.test(t) && /warning 3x/.test(t) && t.includes('➜ Ganti mode:\n*.antivirtex hapus*\n*.antivirtex warning*\n*.antivirtex kick*') && !/hapus\* \//.test(t), t);
       await jalan('guard-antivirtex', ADMIN, '.antivirtex off');
       await jalan('guard-antiswgc', ADMIN, '.antiswgc off');
     });

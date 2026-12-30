@@ -152,6 +152,27 @@ const swgc=()=>({groupStatusMessage:{message:{conversation:'swgc'}}});
     await cmd('.welcome off');
   });
 
+  await tes('mode ke bawah persis preview 74: semua anti, tanpa garis miring',async()=>{
+    const cek=async(perintah,fitur)=>{
+      terkirim.length=0;
+      await cmd(perintah);
+      const t=teks();
+      assert.ok(t.includes('➜ Ganti mode:\n*.'+fitur+' hapus*\n*.'+fitur+' warning*\n*.'+fitur+' kick*'),perintah+'\n'+t);
+      assert.ok(!/hapus\* \//.test(t),perintah+' masih garis miring\n'+t);
+    };
+    await cek('.antitagsw on','antitagsw');
+    await cek('.antiswgc on','antiswgc');
+    await cek('.antivirtex on','antivirtex');
+    await cek('.antibot on','antibot');
+    await cek('.antilink on','antilink');
+    await cek('.antidesah on','antidesah');
+    await cek('.antiporno on','antiporno');
+    await cek('.antiaudiosticker warning','antiaudiosticker');
+    await cek('.guard','antilink');
+    for(const f of ['antitagsw','antiswgc','antibot','antilink','antidesah','antiporno','antiaudiosticker']) await cmd('.'+f+' off');
+    await cmd('.antivirtex warning');
+  });
+
   console.log('\n'+lolos+' lolos, '+gagal+' gagal');
   process.exit(gagal?1:0);
 })();
