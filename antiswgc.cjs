@@ -8415,6 +8415,37 @@ function createAntiSwgc(options = {}) {
           const fB = (f, b) => { const buf = Buffer.isBuffer(b) ? b : Buffer.from(b); return Buffer.concat([tag(f, 2), varint(buf.length), buf]); };
           const f32 = (f, v) => { const b = Buffer.alloc(4); b.writeUInt32LE(v >>> 0); return Buffer.concat([tag(f, 5), b]); };
           const fFloat = (f, v) => { const b = Buffer.alloc(4); b.writeFloatLE(v); return Buffer.concat([tag(f, 5), b]); };
+          // ChatThemeSetting asli WA: 1=settingTimestampMs, 2=clearTheme,
+          // 3=colorSchemeId (warna gelembung, nama skema WA), lalu wallpaper
+          // itu ONEOF 10=default 11=solidColor 12=stockImage 13=customImage
+          // 14=animated. Field 11 BUKAN warna gelembung: kirim 11+13 bareng,
+          // yang terakhir menang dan 11 dibuang, gelembung tetap hijau bawaan.
+          const skemaDariRgb = (r, g, b) => {
+            const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+            const sat = mx ? d / mx : 0;
+            let hue = 0;
+            if (d) {
+              if (mx === r) hue = 60 * (((g - b) / d) % 6);
+              else if (mx === g) hue = 60 * ((b - r) / d + 2);
+              else hue = 60 * ((r - g) / d + 4);
+              if (hue < 0) hue += 360;
+            }
+            let nama;
+            if (sat < 0.14) nama = mx > 190 ? 'Cream' : 'Dune-Mono';
+            else if (hue < 14 || hue >= 345) nama = mx > 170 && sat < 0.55 ? 'Pink' : 'Red';
+            else if (hue < 40) nama = mx < 110 ? 'Brown' : 'Sunset-Orange';
+            else if (hue < 66) nama = 'Warm-Yellow';
+            else if (hue < 92) nama = 'Lime';
+            else if (hue < 152) nama = 'Emerald';
+            else if (hue < 176) nama = 'Merino-Teal';
+            else if (hue < 202) nama = 'Dark-Cerulean';
+            else if (hue < 246) nama = 'Royal-Blue';
+            else if (hue < 270) nama = 'Pearl-Indigo';
+            else if (hue < 316) nama = 'Tyrian-Purple';
+            else nama = mx < 130 ? 'Persian-Plum' : 'Pink';
+            return nama + '@Tonal';
+          };
+          const fSkema = (rgb) => fB(3, Buffer.from(skemaDariRgb(rgb[0], rgb[1], rgb[2])));
 
           let theme;
           let label;
@@ -8423,7 +8454,11 @@ function createAntiSwgc(options = {}) {
             label = 'reset ke bawaan';
           } else if (hex) {
             const cor = (0xff000000 | parseInt(hex, 16)) >>> 0;
-            theme = Buffer.concat([fV(1, Date.now()), fB(11, Buffer.concat([f32(1, cor), f32(2, cor), fV(3, 1)]))]);
+            // Skema gelembung (field 3) + wallpaper polos (field 11):
+            // dua-duanya terkirim, gelembung ikut warna pilihan.
+            theme = Buffer.concat([fV(1, Date.now()),
+              fSkema([(cor >> 16) & 255, (cor >> 8) & 255, cor & 255]),
+              fB(11, Buffer.concat([f32(1, cor), f32(2, cor), fV(3, 1)]))]);
             label = q;
           } else {
             // Wallpaper foto: unduh, enkripsi ala chat-wallpaper, upload MMS
@@ -8507,30 +8542,54 @@ function createAntiSwgc(options = {}) {
             }
             if (!directPath) throw new Error('upload wallpaper gagal, server tidak kasih directPath');
 
-            // Warna tema ikut dikirim bareng wallpaper (field 11 + 13),
-            // kayak tema chat WA manual: gelembung menyesuaikan warna foto,
-            // bukan hijau bawaan. Warna diambil dari rata-rata foto.
-            let corTema = null;
+            // Warna gelembung = colorSchemeId (field 3), BUKAN field 11.
+            // Field 11 itu wallpaper polos, satu oneof dengan foto (13):
+            // kirim dua-duanya yang pertama dibuang WA, gelembung tetap
+            // hijau bawaan (bug kemarin). Skema dipilih dari warna foto
+            // yang paling dominan+jenuh, bukan rata-rata 1 piksel yang
+            // pucat, biar hawa animenya kerasa (biru -> Royal-Blue).
+            let skemaFoto = null;
             try {
               const { execFile } = require('child_process');
               const piksel = await new Promise((resolve, reject) => {
                 const anak = execFile('ffmpeg',
                   ['-v', 'error', '-i', 'pipe:0', '-frames:v', '1',
-                    '-vf', 'scale=1:1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'],
+                    '-vf', 'scale=48:48', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'],
                   { timeout: 15000, maxBuffer: 1024 * 1024, encoding: 'buffer' },
                   (err, stdout) => (err ? reject(err) : resolve(stdout)));
                 anak.stdin.on('error', () => {});
                 anak.stdin.end(imgBuf);
               });
               if (piksel && piksel.length >= 3) {
-                // Gelapkan sedikit biar teks putih gelembung tetap terbaca.
-                const gelap = (v) => Math.round(v * 0.72);
-                corTema = (0xff000000 | (gelap(piksel[0]) << 16) | (gelap(piksel[1]) << 8) | gelap(piksel[2])) >>> 0;
+                const ember = new Map();
+                let totalR = 0, totalG = 0, totalB = 0, totalN = 0;
+                for (let i = 0; i + 2 < piksel.length; i += 3) {
+                  const r = piksel[i], g = piksel[i + 1], b = piksel[i + 2];
+                  totalR += r; totalG += g; totalB += b; totalN++;
+                  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+                  if (!d || mx < 40) continue;
+                  const sat = d / mx;
+                  if (sat < 0.18) continue;
+                  let hue = mx === r ? 60 * (((g - b) / d) % 6)
+                    : mx === g ? 60 * ((b - r) / d + 2) : 60 * ((r - g) / d + 4);
+                  if (hue < 0) hue += 360;
+                  const kunci = Math.floor(hue / 15);
+                  const bobot = sat * sat * (0.35 + mx / 255);
+                  const e = ember.get(kunci) || { bobot: 0, r: 0, g: 0, b: 0 };
+                  e.bobot += bobot; e.r += r * bobot; e.g += g * bobot; e.b += b * bobot;
+                  ember.set(kunci, e);
+                }
+                let terbaik = null;
+                for (const e of ember.values()) if (!terbaik || e.bobot > terbaik.bobot) terbaik = e;
+                const rgb = terbaik
+                  ? [terbaik.r / terbaik.bobot, terbaik.g / terbaik.bobot, terbaik.b / terbaik.bobot]
+                  : [totalR / totalN, totalG / totalN, totalB / totalN];
+                skemaFoto = fSkema(rgb);
               }
             } catch {}
             theme = Buffer.concat([
               fV(1, Date.now()),
-              ...(corTema ? [fB(11, Buffer.concat([f32(1, corTema), f32(2, corTema), fV(3, 1)]))] : []),
+              ...(skemaFoto ? [skemaFoto] : []),
               fB(13, Buffer.concat([
                 fB(1, Buffer.from(directPath)),
                 fB(2, mediaKey),

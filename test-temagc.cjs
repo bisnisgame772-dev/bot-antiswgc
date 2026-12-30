@@ -68,6 +68,30 @@ const cmd=async(teks,dari=ADMIN)=>{
 };
 const teks=()=>terkirim.map(c=>c.text||c.caption||'').join('\n---\n');
 
+
+// Parser protobuf minimal buat baca field tema dari payload terenkripsi mock.
+function bacaFields(buf) {
+  const out = new Map(); let i = 0;
+  const varint = () => { let n = 0n, s = 0n; while (true) { const b = buf[i++]; n |= BigInt(b & 0x7f) << s; if (!(b & 0x80)) break; s += 7n; } return n; };
+  while (i < buf.length) {
+    const t = Number(varint()), f = t >> 3, w = t & 7;
+    if (w === 0) out.set(f, varint());
+    else if (w === 2) { const len = Number(varint()); out.set(f, buf.subarray(i, i + len)); i += len; }
+    else if (w === 5) { out.set(f, buf.subarray(i, i + 4)); i += 4; }
+    else if (w === 1) { out.set(f, buf.subarray(i, i + 8)); i += 8; }
+    else break;
+  }
+  return out;
+}
+function bacaTema(plain) {
+  // buang padding PKCS di ekor
+  const pad = plain[plain.length - 1];
+  const msg = bacaFields(plain.subarray(0, plain.length - pad));
+  const proto = bacaFields(msg.get(12));
+  assert.strictEqual(Number(proto.get(2)), 34, 'protocol type CHAT_THEME_SETTING');
+  return bacaFields(proto.get(30));
+}
+
 (async()=>{
   try {
     await tes('.temagc <link png> jadi wallpaper dari link', async()=>{
@@ -76,17 +100,15 @@ const teks=()=>terkirim.map(c=>c.text||c.caption||'').join('\n---\n');
       assert.strictEqual(nodes.length,1,'satu node tema terkirim');
       assert.strictEqual(nodes[0].content[0].attrs.mediatype,'chat_theme');
       assert.ok(fetchLog.some(f=>f.method==='POST'&&f.url.includes('/mms/chat-wallpaper-image/')),'upload MMS wallpaper');
-      // Tema harus bawa warna (field 11) bareng wallpaper (field 13)
-      // biar gelembung menyesuaikan foto ungu, bukan hijau bawaan.
-      const plain = global.__temaPlain;
-      assert.ok(plain.includes(Buffer.from([0x5a])),'field 11 warna ada');
-      assert.ok(plain.includes(Buffer.from([0x6a])),'field 13 wallpaper ada');
-      // fixed32 warna: tag 0x0d + ARGB little-endian, ungu digelapkan
-      const i = plain.indexOf(Buffer.from([0x0d]));
-      assert.ok(i > 0, 'warna fixed32 ada');
-      const argb = plain.readUInt32LE(i + 1);
-      const r=(argb>>16)&255, g=(argb>>8)&255, b=argb&255;
-      assert.ok(b >= r - 2 && r > g, `warna ungu dominan, dapat rgb(${r},${g},${b})`);
+      // Payload asli: Message{12:Protocol{2:34,30:Theme{1,3,13}}}.
+      // Warna gelembung = colorSchemeId field 3. Field 11 (wallpaper
+      // polos) TIDAK boleh ikut: satu oneof dengan foto 13, kirim
+      // dua-duanya yang pertama dibuang WA (bug gelembung tetap hijau).
+      const tema = bacaTema(global.__temaPlain);
+      assert.ok(!tema.has(11), 'field 11 tidak boleh ada bareng foto');
+      assert.ok(tema.has(13), 'field 13 wallpaper foto ada');
+      assert.strictEqual(tema.get(3).toString(), 'Tyrian-Purple@Tonal',
+        'skema gelembung dari foto ungu');
     });
     await tes('link bukan gambar ditolak walau content-type image', async()=>{
       const n=nodes.length;
@@ -112,6 +134,13 @@ const teks=()=>terkirim.map(c=>c.text||c.caption||'').join('\n---\n');
       await cmd('.temagc https://contoh.id/foto.png', MEMBER);
       assert.ok(/KHUSUS ADMIN|khusus admin/i.test(teks()), teks());
       assert.strictEqual(nodes.length,n);
+    });
+    await tes('.temagc biru: skema gelembung + wallpaper polos', async()=>{
+      await cmd('.temagc biru');
+      const tema = bacaTema(global.__temaPlain);
+      assert.strictEqual(tema.get(3).toString(), 'Royal-Blue@Tonal');
+      assert.ok(tema.has(11), 'field 11 wallpaper polos ada');
+      assert.ok(!tema.has(13), 'field 13 foto tidak ada');
     });
     await tes('bantuan .temagc menyebut link foto', async()=>{
       await cmd('.temagc');
