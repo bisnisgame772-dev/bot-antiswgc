@@ -45,12 +45,12 @@ async function tes(nama, fn) {
     assert.ok(teks.includes('privat — Rp3.000'), teks);
   });
 
-  await tes('pengumuman notifpromo format preview 77 harga sebelum/sesudah persis web', () => {
+  await tes('pengumuman notifpromo format preview 78 harga sebelum/sesudah persis web', () => {
     const list = T.flashAktifList(katalog, skrg);
     assert.strictEqual(list.length, 1);
     const teks = T.teksNotifFlash(katalog, list[0], skrg);
     assert.strictEqual(teks,
-      '🔥 *Flash sale -50%*\n*alight motion*\n~Rp1.000~ *-50% Rp500*\n' +
+      '🔥 *Flash sale -50%*\n*alight motion*\n~Rp1.000~ *-50%*\n*Rp500*\n' +
       'berakhir 41 hari 0 jam lagi\nOrder: *.order alight motion*');
   });
 
@@ -58,7 +58,7 @@ async function tes(nama, fn) {
     const kat2 = JSON.parse(JSON.stringify(katalog));
     kat2.flash_sales = [{ id: 'f2', product_id: 'am', item_id: null, discount_percent: 50, starts_at: skrg - 60000, ends_at: skrg + 3600000 }];
     const teks = T.teksNotifFlash(kat2, T.flashAktifList(kat2, skrg)[0], skrg);
-    assert.ok(teks.includes('~Rp500~ *-50% Rp250*'), teks);
+    assert.ok(teks.includes('~Rp500~ *-50%*\n*Rp250*'), teks);
     assert.strictEqual(T.hargaVarian(kat2.items[2], T.flash(kat2, 'am', skrg, 'am3')).total, 1500);
   });
 
@@ -76,12 +76,12 @@ async function tes(nama, fn) {
     kat4.items[0].discount_value = 10;
     kat4.flash_sales[0].discount_percent = 20;
     const teks = T.teksNotifFlash(kat4, T.flashAktifList(kat4, skrg)[0], skrg);
-    assert.ok(teks.includes('~Rp18.000~ *-20% Rp14.400*'), teks);
+    assert.ok(teks.includes('~Rp18.000~ *-20%*\n*Rp14.400*'), teks);
   });
 
   await tes('.promo pelanggan: flash jalan format baru persis pengumuman', () => {
     const teks = T.teksPromo(katalog, skrg);
-    assert.ok(teks.includes('🔥 *Flash sale -50%*\n*alight motion*\n~Rp1.000~ *-50% Rp500*'), teks);
+    assert.ok(teks.includes('🔥 *Flash sale -50%*\n*alight motion*\n~Rp1.000~ *-50%*\n*Rp500*'), teks);
     assert.ok(!teks.includes('Rp250'), teks);
     assert.ok(!teks.includes('FLASH SALE -50% (berakhir'), teks);
   });
