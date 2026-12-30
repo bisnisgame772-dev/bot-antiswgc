@@ -8443,7 +8443,13 @@ function createAntiSwgc(options = {}) {
             else if (hue < 270) nama = 'Pearl-Indigo';
             else if (hue < 316) nama = 'Tyrian-Purple';
             else nama = mx < 130 ? 'Persian-Plum' : 'Pink';
-            return nama + '@Tonal';
+            // Varian POLOS (tanpa suffix) = skema penuh WA: gelembung +
+            // aksen ikut berwarna (tombol play VN, waveform, mic/kirim,
+            // link) kayak tema preset aplikasi WA di grup Ourin.
+            // '@Tonal' cuma mewarnai gelembung, aksen tetap bawaan
+            // (terbukti WA asli 30 Des: gelembung biru, tombol VN tidak).
+            // '@Minimal' gelembung netral, aksen saja yang berwarna.
+            return nama;
           };
           let namaSkema = null;
           const fSkema = (rgb) => { namaSkema = skemaDariRgb(rgb[0], rgb[1], rgb[2]); return fB(3, Buffer.from(namaSkema)); };
@@ -8599,7 +8605,7 @@ function createAntiSwgc(options = {}) {
                 fFloat(5, 0),
               ])),
             ]);
-            label = (urlFoto ? 'wallpaper foto dari link' : 'wallpaper foto') + (namaSkema ? ' + gelembung ' + namaSkema.replace('@Tonal','') : ' (warna gelembung gagal dideteksi)');
+            label = (urlFoto ? 'wallpaper foto dari link' : 'wallpaper foto') + (namaSkema ? ' + gelembung ' + namaSkema : ' (warna gelembung gagal dideteksi)');
           }
 
           const me = (sock.authState && sock.authState.creds && sock.authState.creds.me) || sock.user || {};
