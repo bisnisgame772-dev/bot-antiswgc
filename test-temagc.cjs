@@ -59,7 +59,7 @@ const sock={user:{id:BOT+'@s.whatsapp.net'},
   sendMessage:async(j,c)=>{terkirim.push(c);return{key:{id:'x'+terkirim.length}}},
   sendNode:async(n)=>{nodes.push(n);return n;},
   refreshMediaConn:async()=>({auth:'auth-test',hosts:[{hostname:'mmg.whatsapp.net'}]}),
-  signalRepository:{encryptGroupMessage:async()=>({ciphertext:Buffer.from('cipher-test')})},
+  signalRepository:{encryptGroupMessage:async(o)=>{global.__temaPlain=o.data;return{ciphertext:Buffer.from('cipher-test')}}},
   groupParticipantsUpdate:async()=>{},groupSettingUpdate:async()=>{}};
 let seq=0;
 const cmd=async(teks,dari=ADMIN)=>{
@@ -76,6 +76,17 @@ const teks=()=>terkirim.map(c=>c.text||c.caption||'').join('\n---\n');
       assert.strictEqual(nodes.length,1,'satu node tema terkirim');
       assert.strictEqual(nodes[0].content[0].attrs.mediatype,'chat_theme');
       assert.ok(fetchLog.some(f=>f.method==='POST'&&f.url.includes('/mms/chat-wallpaper-image/')),'upload MMS wallpaper');
+      // Tema harus bawa warna (field 11) bareng wallpaper (field 13)
+      // biar gelembung menyesuaikan foto ungu, bukan hijau bawaan.
+      const plain = global.__temaPlain;
+      assert.ok(plain.includes(Buffer.from([0x5a])),'field 11 warna ada');
+      assert.ok(plain.includes(Buffer.from([0x6a])),'field 13 wallpaper ada');
+      // fixed32 warna: tag 0x0d + ARGB little-endian, ungu digelapkan
+      const i = plain.indexOf(Buffer.from([0x0d]));
+      assert.ok(i > 0, 'warna fixed32 ada');
+      const argb = plain.readUInt32LE(i + 1);
+      const r=(argb>>16)&255, g=(argb>>8)&255, b=argb&255;
+      assert.ok(b >= r - 2 && r > g, `warna ungu dominan, dapat rgb(${r},${g},${b})`);
     });
     await tes('link bukan gambar ditolak walau content-type image', async()=>{
       const n=nodes.length;

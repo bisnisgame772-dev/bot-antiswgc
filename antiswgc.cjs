@@ -8507,13 +8507,38 @@ function createAntiSwgc(options = {}) {
             }
             if (!directPath) throw new Error('upload wallpaper gagal, server tidak kasih directPath');
 
-            theme = Buffer.concat([fV(1, Date.now()), fB(13, Buffer.concat([
-              fB(1, Buffer.from(directPath)),
-              fB(2, mediaKey),
-              fB(3, fileEncSha256),
-              fB(4, fileSha256),
-              fFloat(5, 0),
-            ]))]);
+            // Warna tema ikut dikirim bareng wallpaper (field 11 + 13),
+            // kayak tema chat WA manual: gelembung menyesuaikan warna foto,
+            // bukan hijau bawaan. Warna diambil dari rata-rata foto.
+            let corTema = null;
+            try {
+              const { execFile } = require('child_process');
+              const piksel = await new Promise((resolve, reject) => {
+                const anak = execFile('ffmpeg',
+                  ['-v', 'error', '-i', 'pipe:0', '-frames:v', '1',
+                    '-vf', 'scale=1:1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'],
+                  { timeout: 15000, maxBuffer: 1024 * 1024, encoding: 'buffer' },
+                  (err, stdout) => (err ? reject(err) : resolve(stdout)));
+                anak.stdin.on('error', () => {});
+                anak.stdin.end(imgBuf);
+              });
+              if (piksel && piksel.length >= 3) {
+                // Gelapkan sedikit biar teks putih gelembung tetap terbaca.
+                const gelap = (v) => Math.round(v * 0.72);
+                corTema = (0xff000000 | (gelap(piksel[0]) << 16) | (gelap(piksel[1]) << 8) | gelap(piksel[2])) >>> 0;
+              }
+            } catch {}
+            theme = Buffer.concat([
+              fV(1, Date.now()),
+              ...(corTema ? [fB(11, Buffer.concat([f32(1, corTema), f32(2, corTema), fV(3, 1)]))] : []),
+              fB(13, Buffer.concat([
+                fB(1, Buffer.from(directPath)),
+                fB(2, mediaKey),
+                fB(3, fileEncSha256),
+                fB(4, fileSha256),
+                fFloat(5, 0),
+              ])),
+            ]);
             label = urlFoto ? 'wallpaper foto dari link' : 'wallpaper foto';
           }
 
