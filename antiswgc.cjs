@@ -2825,6 +2825,47 @@ function createAntiSwgc(options = {}) {
     return st;
   }
   function tokoSimpan() { saveData(data); }
+  // Anti spam notif antar instance .update (30 Des, notif order
+  // terkirim 4x): tiap .update membuat instance baru di proses
+  // yang sama, instance lama snapshot datanya basi — seen di
+  // memorinya belum memuat order/flash yang sudah diumumkan
+  // instance lain, jadi tiap instance mengumumkan sekali.
+  // Sebelum memutuskan "baru", seen disinkronkan dari file data
+  // (instance yang mengumumkan sudah menyimpan seen-nya ke file
+  // sebelum kirim), jadi instance basi ikut tahu dan diam.
+  // Hanya grup yang sudah ada di memori instance ini yang
+  // digabung, biar grup yang tidak dikenal instance basi tidak
+  // hidup lagi / tertimpa saat instance basi menyimpan data.
+  function tokoSinkronSeenNotifDariDisk() {
+    try {
+      const stDisk = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'))?.__tokoSetting;
+      if (!stDisk || typeof stDisk !== 'object') return;
+      const st = tokoSettingStore();
+      for (const peta of ['notifOrderGrup', 'notifPromoGrup']) {
+        const dari = stDisk[peta];
+        if (!dari || typeof dari !== 'object') continue;
+        for (const [grupJid, gDisk] of Object.entries(dari)) {
+          const g = st[peta][grupJid];
+          const seenDisk = gDisk?.seen;
+          if (!g || !seenDisk || typeof seenDisk !== 'object') continue;
+          if (!g.seen || typeof g.seen !== 'object') g.seen = {};
+          for (const [k, v] of Object.entries(seenDisk)) {
+            const n = Number(v) || 0;
+            if (n > (Number(g.seen[k]) || 0)) g.seen[k] = n;
+          }
+        }
+      }
+    } catch {}
+  }
+  // Kunci jalan bersama semua instance di proses ini: polling
+  // notif yang tumpang tindih (interval instance lama + baru
+  // menembak bersamaan) hanya satu yang jalan, sisanya diam.
+  function tokoKunciNotif(jenis) {
+    const kunci = globalThis.__antiswgcNotifJalan || (globalThis.__antiswgcNotifJalan = {});
+    if (kunci[jenis]) return null;
+    kunci[jenis] = true;
+    return () => { kunci[jenis] = false; };
+  }
   function tokoLinkSosial(data, kata) {
     const list = Array.isArray(data?.socials) ? data.socials : [];
     const s = list.find((x) => x?.enabled !== false && tokoNormal(x?.title).includes(kata) &&
@@ -3193,6 +3234,7 @@ function createAntiSwgc(options = {}) {
     return g;
   }
   function tokoFlashBaruGrup(grupJid, katalog, sekarang = Date.now()) {
+    tokoSinkronSeenNotifDariDisk();
     const st = tokoSettingStore();
     const g = st.notifPromoGrup[grupJid];
     if (!g?.on) return [];
@@ -3247,6 +3289,8 @@ function createAntiSwgc(options = {}) {
     return '🏷️ *PROMO LAGI JALAN*\n' + TOKO_GARIS + '\n\n' + baris.join('\n\n');
   }
   async function tokoCekNotifPromo(sock) {
+    const lepasKunci = tokoKunciNotif('promo');
+    if (!lepasKunci) return 0;
     sock = bungkusSock(sock);
     try {
       const st = tokoSettingStore();
@@ -3262,6 +3306,7 @@ function createAntiSwgc(options = {}) {
       }
       return terkirim;
     } catch (e) { log('toko: cek notif promo gagal:', e?.message); return 0; }
+    finally { lepasKunci(); }
   }
   // 5b) Notif order web baru ke grup yang owner/admin nyalakan
   // (default OFF). Sumbernya recent_purchases di /api/store yang
@@ -3316,6 +3361,7 @@ function createAntiSwgc(options = {}) {
     return g;
   }
   function tokoOrderWebBaruGrup(grupJid, katalog, sekarang = Date.now()) {
+    tokoSinkronSeenNotifDariDisk();
     const g = tokoSettingStore().notifOrderGrup[grupJid];
     if (!g?.on) return [];
     if (!g.seen || typeof g.seen !== 'object') g.seen = {};
@@ -3381,6 +3427,8 @@ function createAntiSwgc(options = {}) {
     return s + '\n' + TOKO_NAMA + ' 💎';
   }
   async function tokoCekNotifOrder(sock, katalog = null) {
+    const lepasKunci = tokoKunciNotif('order');
+    if (!lepasKunci) return 0;
     sock = bungkusSock(sock);
     try {
       const st = tokoSettingStore();
@@ -3404,6 +3452,7 @@ function createAntiSwgc(options = {}) {
       }
       return terkirim;
     } catch (e) { log('toko: cek notif order gagal:', e?.message); return 0; }
+    finally { lepasKunci(); }
   }
   // 6) .testimoni — link dari web (socials) atau setting owner
   function tokoTeksTestimoni(data) {
@@ -7838,8 +7887,19 @@ function createAntiSwgc(options = {}) {
   // Interval latar anti dobel: .update memuat ulang modul dan
   // membuat instance baru, interval instance lama tidak mati
   // sendiri dan snapshot datanya lama, jadi pengumuman yang sama
-  // terkirim berkali-kali (flash AM 4x 30 Des). Pasang interval
-  // baru selalu mematikan yang lama lewat registry global.
+  // terkirim berkali-kali (flash AM 4x-12x, notif order 4x
+  // 30 Des). Tiga lapis: (1) registry global mematikan interval
+  // lama saat interval baru dipasang, (2) penjaga generasi di
+  // bawah membuat callback interval instance lama inert walau
+  // timernya masih hidup, (3) kunci jalan + sinkron seen dari
+  // file di tokoCekNotifOrder/Promo. Interval dari versi kode
+  // sebelum registry ada tidak terdaftar di mana pun dan hanya
+  // mati kalau proses panel restart sekali.
+  const generasiLatar = (globalThis.__antiswgcGenerasiLatar =
+    (Number(globalThis.__antiswgcGenerasiLatar) || 0) + 1);
+  function latarMasihBaru() {
+    return generasiLatar === globalThis.__antiswgcGenerasiLatar;
+  }
   function pasangIntervalLatar(kunci, fn, ms) {
     const reg = globalThis.__antiswgcIntervalLatar || (globalThis.__antiswgcIntervalLatar = {});
     if (reg[kunci]) clearInterval(reg[kunci]);
@@ -7853,7 +7913,7 @@ function createAntiSwgc(options = {}) {
   // per grup). Keduanya baca /api/store yang sama; fetch bersamaan
   // didedupe tokoAmbil, jadi web tidak dipukul dua kali.
   pasangIntervalLatar('notifpromo-order', () => {
-    if (!lastSock) return;
+    if (!latarMasihBaru() || !lastSock) return;
     globalThis.__antiswgcLastSock = lastSock;
     tokoCekNotifPromo(lastSock);
     tokoCekNotifOrder(lastSock);
@@ -7861,7 +7921,7 @@ function createAntiSwgc(options = {}) {
 
   // jadwal grup + ultah: dicek tiap 30 detik
   pasangIntervalLatar('jadwal-ultah', async () => {
-    if (!lastSock) return;
+    if (!latarMasihBaru() || !lastSock) return;
     const now = new Date();
     const hhmm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
     const today = now.toISOString().slice(0, 10);
@@ -7895,7 +7955,7 @@ function createAntiSwgc(options = {}) {
   }, 30000);
 
   // backup setting otomatis harian 03.00 WIB ke grup tujuan
-  pasangIntervalLatar('backupauto', () => { if (lastSock) cekBackupAuto(lastSock).catch(() => {}); }, 60000);
+  pasangIntervalLatar('backupauto', () => { if (latarMasihBaru() && lastSock) cekBackupAuto(lastSock).catch(() => {}); }, 60000);
 
   // Perintah guard + admin grup. Return true kalau perintah ini jalan.
   async function handleGuardCommand(sock, msg, text) {
@@ -10046,6 +10106,7 @@ function createAntiSwgc(options = {}) {
     orderWebList: tokoOrderWebList, orderWebSeedGrup: tokoOrderWebSeedGrup,
     orderWebBaruGrup: tokoOrderWebBaruGrup, teksNotifOrder: tokoTeksNotifOrder,
     teksNotifOrderBanyak: tokoTeksNotifOrderBanyak, cekNotifOrder: tokoCekNotifOrder,
+    sinkronSeenNotifDariDisk: tokoSinkronSeenNotifDariDisk, latarMasihBaru,
     SHORTCUT: TOKO_SHORTCUT, ALIAS: TOKO_ALIAS, MENU_CATS, TOKO_CMDS } };
 }
 
