@@ -28,6 +28,7 @@ const katalog = {
     { id: '33401337-4d1d-43b5-8c61-43c59027d664', product_id: ML, name: '30 (28 + 2) Diamonds', price: 10285, discount_type: 'none', discount_value: 0, enabled: true, sort_order: 20, stock_enabled: false, stock_quantity: 0 },
     { id: 'ad8c0785-553e-4d2a-b595-a9ce8f705a24', product_id: ML, name: '128 (117 + 11) Diamonds', price: 40312, discount_type: 'none', discount_value: 0, enabled: true, sort_order: 50, stock_enabled: false, stock_quantity: 0 },
     { id: AMI, product_id: AM, name: 'alight motion 1 tahun', price: 1000, discount_type: 'none', discount_value: 0, enabled: true, sort_order: 1, featured: true, stock_enabled: true, stock_quantity: 9 },
+    { id: '07704339-109b-41d4-9b18-3c5c730c1330', product_id: AM, name: '1tahun shering', price: 500, discount_type: 'none', discount_value: 0, enabled: true, sort_order: 0, stock_enabled: true, stock_quantity: 0 },
     { id: 'ff0d438f-cf53-4d8b-b38c-c2fe3bedf22b', product_id: AM, name: 'alight motion 1 tahun privat', price: 3000, discount_type: 'none', discount_value: 0, enabled: true, sort_order: 0, stock_enabled: false, stock_quantity: 0 },
   ],
   operators: [], payments: [], socials: [], banners: [],
@@ -108,6 +109,32 @@ function buatBot() {
     assert.strictEqual(parse.produk.name, 'alight motion');
     const cari = bot._toko.cariVarianProses(katalog, parse.produk, parse.sisa);
     assert.strictEqual(cari.varian.id, AMI);
+    assert.strictEqual(cari.varian.stock_quantity, 9);
+  });
+
+  await tes('parse .proses am, 1tahun (tanpa spasi) -> item stok 9, bukan 1tahun shering stok 0', async () => {
+    for (const ketik of ['am, 1tahun', 'am,1tahun', 'AM, 1 thn']) {
+      const parse = bot._toko.parseProses(katalog, ketik);
+      const cari = bot._toko.cariVarianProses(katalog, parse.produk, parse.sisa);
+      assert.strictEqual(cari.varian.id, AMI, ketik + ' -> ' + cari.varian?.name);
+    }
+    const produkAm = katalog.products.find((p) => p.id === AM);
+    const format = bot._toko.teksOrder(katalog, produkAm, '1tahun');
+    assert.ok(format.includes('Item: alight motion 1 tahun'), format);
+    assert.ok(!format.includes('Item: 1tahun shering'), format);
+  });
+
+  await tes('parse .proses AM, 1 tahun shering/sharing/privat -> item itu persis', async () => {
+    const kasus = [
+      ['AM, 1 tahun shering', '1tahun shering'],
+      ['AM, 1tahun sharing', '1tahun shering'],
+      ['AM, 1 tahun privat', 'alight motion 1 tahun privat'],
+    ];
+    for (const [ketik, nama] of kasus) {
+      const parse = bot._toko.parseProses(katalog, ketik);
+      const cari = bot._toko.cariVarianProses(katalog, parse.produk, parse.sisa);
+      assert.strictEqual(cari.varian.name, nama, ketik);
+    }
   });
 
   await tes('handler .proses ML, 28 diamond connect web harga persis', async () => {
@@ -126,9 +153,19 @@ function buatBot() {
     console.log(t);
   });
 
-  await tes('handler .proses AM, 1 tahun stok berkurang 9->8 harga flash Rp500', async () => {
+  await tes('handler .proses AM, 1 tahun shering -> stok habis, tidak connect', async () => {
     terkirim.length = 0;
-    await bot.handleGuardCommand(sock, msgGrup(ADMIN, '.proses AM, 1 tahun'), '.proses AM, 1 tahun');
+    const sebelum = panggilan.length;
+    await bot.handleGuardCommand(sock, msgGrup(ADMIN, '.proses AM, 1 tahun shering'), '.proses AM, 1 tahun shering');
+    assert.ok(teks().includes('Stok habis'), teks());
+    assert.ok(teks().includes('1tahun shering'), teks());
+    assert.strictEqual(panggilan.length, sebelum);
+    assert.strictEqual(stok(), 9);
+  });
+
+  await tes('handler .proses am, 1tahun stok berkurang 9->8 harga flash Rp500, bukan shering', async () => {
+    terkirim.length = 0;
+    await bot.handleGuardCommand(sock, msgGrup(ADMIN, '.proses am, 1tahun'), '.proses am, 1tahun');
     const t = teks();
     assert.ok(t.includes('alight motion — alight motion 1 tahun'), t);
     assert.ok(t.includes('Rp500'), t);
@@ -154,9 +191,9 @@ function buatBot() {
   });
 
   await tes('.done nomor update status web SELESAI', async () => {
-    const orders = bot._toko.orderStore().orders.filter((o) => o.webOrderId);
+    const orders = bot._toko.orderStore().orders.filter((o) => o.webOrderId && !o.webDone);
     assert.ok(orders.length >= 3);
-    const target = orders[0];
+    const target = orders[orders.length - 1];
     terkirim.length = 0;
     await bot.handleGuardCommand(sock, msgGrup(ADMIN, '.done ' + target.id), '.done ' + target.id);
     assert.ok(teks().includes('SELESAI'), teks());

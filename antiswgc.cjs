@@ -2856,29 +2856,63 @@ function createAntiSwgc(options = {}) {
       }))
       .filter((x) => x.label);
   }
+  // Normalisasi nama item buat pencocokan .order/.proses: angka yang
+  // nempel satuan dipisah ("1tahun" -> "1 tahun") dan sinonim umum
+  // disamakan. Tanpa ini ".proses am, 1tahun" nempel persis ke item
+  // "1tahun shering" (stok 0), padahal maksudnya item
+  // "alight motion 1 tahun" (stok 9) — bug WA asli 30 Des 2026.
+  function tokoNormalItem(s) {
+    const sinonim = {
+      sharing: 'shering', share: 'shering', private: 'privat',
+      dm: 'diamond', diamonds: 'diamond',
+      thn: 'tahun', th: 'tahun', bln: 'bulan', hr: 'hari',
+    };
+    return tokoNormal(s)
+      .replace(/(\d)([a-z])/g, '$1 $2')
+      .replace(/([a-z])(\d)/g, '$1 $2')
+      .split(' ').filter(Boolean)
+      .map((k) => sinonim[k] || k).join(' ');
+  }
+  // Peringkat item yang cocok: kata sisa di luar ketikan + nama produk
+  // paling sedikit menang. "1 tahun" -> "alight motion 1 tahun" sisa 0,
+  // "1tahun shering" sisa 1 (shering), "... privat" sisa 1 (privat),
+  // jadi item utama menang walau namanya lebih panjang dari shering.
+  function tokoUrutItemCocok(produk, q, cocok) {
+    const kataQ = new Set(q.split(' ').filter(Boolean));
+    const kataProduk = new Set(tokoNormalItem(produk?.name).split(' ').filter(Boolean));
+    const peringkat = (v) => {
+      const n = tokoNormalItem(v.name);
+      const sisa = [...new Set(n.split(' ').filter(Boolean))]
+        .filter((k) => !kataQ.has(k) && !kataProduk.has(k)).length;
+      return { sisa, panjang: n.length };
+    };
+    return cocok.slice()
+      .map((v) => ({ v, ...peringkat(v) }))
+      .sort((a, b) => a.sisa - b.sisa || a.panjang - b.panjang);
+  }
   function tokoCariVarian(data, produk, sisa) {
-    const q = tokoNormal(sisa);
+    const q = tokoNormalItem(sisa);
     if (!q) return null;
     const varian = tokoVarian(data, produk.id);
-    const persis = varian.find((v) => tokoNormal(v.name) === q);
+    const persis = varian.find((v) => tokoNormalItem(v.name) === q);
     if (persis) return persis;
     const kata = q.split(' ').filter(Boolean);
     const cocok = varian.filter((v) => {
-      const n = tokoNormal(v.name);
+      const n = tokoNormalItem(v.name);
       return kata.every((k) => n.split(' ').includes(k) || n.includes(k));
     });
     if (cocok.length === 1) return cocok[0];
+    if (cocok.length > 1) return tokoUrutItemCocok(produk, q, cocok)[0].v;
     const angka = q.match(/\d+/g) || [];
     if (angka.length) {
       const byAngka = varian.filter((v) => {
-        const nAngka = tokoNormal(v.name).match(/\d+/g) || [];
+        const nAngka = tokoNormalItem(v.name).match(/\d+/g) || [];
         return angka.every((a) => nAngka.includes(a));
       });
       if (byAngka.length === 1) return byAngka[0];
-      if (byAngka.length > 1) return byAngka.slice().sort((a, b) =>
-        tokoNormal(a.name).length - tokoNormal(b.name).length)[0];
+      if (byAngka.length > 1) return tokoUrutItemCocok(produk, q, byAngka)[0].v;
     }
-    return cocok[0] || null;
+    return null;
   }
   // Pisahkan ".order ff 140 diamond" jadi produk + sisa varian:
   // coba awalan terpanjang yang ketemu produknya.
@@ -2897,34 +2931,35 @@ function createAntiSwgc(options = {}) {
   // live di admin. Item ambigu/tidak ketemu = tidak dicatat, tidak
   // mengurangi stok, admin dikasih pilihan.
   function tokoCariVarianProses(data, produk, sisa) {
-    const q = tokoNormal(sisa);
+    const q = tokoNormalItem(sisa);
     if (!q) return {};
     const varian = tokoVarian(data, produk.id);
-    const persis = varian.find((v) => tokoNormal(v.name) === q);
+    const persis = varian.find((v) => tokoNormalItem(v.name) === q);
     if (persis) return { varian: persis };
     // nominal di depan: "28 diamond" -> item yang namanya mulai 28,
     // bukan 30 (28 + 2) apalagi 128/284
-    const nominal = q.match(/^(\d+)\s*(diamonds?|dm|uc|gold|points?|poin)?$/);
+    const nominal = q.match(/^(\d+)\s*(diamond|uc|gold|points?|poin)?$/);
     if (nominal) {
-      const depan = varian.filter((v) => tokoNormal(v.name).split(' ')[0] === nominal[1]);
+      const depan = varian.filter((v) => tokoNormalItem(v.name).split(' ')[0] === nominal[1]);
       if (depan.length === 1) return { varian: depan[0] };
       if (depan.length > 1) return { pilihan: depan.slice(0, 8) };
     }
     const kata = q.split(' ').filter(Boolean);
     const cocok = varian.filter((v) => {
-      const n = tokoNormal(v.name);
+      const n = tokoNormalItem(v.name);
       return kata.every((k) => n.split(' ').includes(k));
     });
     if (cocok.length === 1) return { varian: cocok[0] };
     if (cocok.length > 1) {
-      // "1 tahun" -> "alight motion 1 tahun" menang atas
-      // "alight motion 1 tahun privat" (nama terpendek unik)
-      const urut = cocok.slice().sort((a, b) =>
-        tokoNormal(a.name).length - tokoNormal(b.name).length);
-      if (tokoNormal(urut[0].name).length < tokoNormal(urut[1].name).length) {
-        return { varian: urut[0] };
+      // "1 tahun"/"1tahun" -> "alight motion 1 tahun" (sisa kata 0)
+      // menang atas "1tahun shering" dan "... privat" (sisa kata 1).
+      // Nama terpendek saja salah: shering lebih pendek dari item
+      // utama, itu yang bikin stok habis sharing 30 Des 2026.
+      const urut = tokoUrutItemCocok(produk, q, cocok);
+      if (urut[0].sisa < urut[1].sisa || urut[0].panjang < urut[1].panjang) {
+        return { varian: urut[0].v };
       }
-      return { pilihan: urut.slice(0, 8) };
+      return { pilihan: urut.slice(0, 8).map((x) => x.v) };
     }
     return {};
   }
