@@ -1539,7 +1539,7 @@ function createAntiSwgc(options = {}) {
     'toko', 'list', 'listkat', 'listproduk', 'listhalaman', 'listgrup', 'listvarian', 'lanjutitem', 'produk', 'promo', 'flashsale', 'admin', 'ceksinkron', 'kategori', 'harga', 'order', 'cekorder', 'rekap', 'bayar', 'setbayar', 'addbayar', 'testimoni', 'settestimoni', 'caraorder', 'garansi', 'setgaransi', 'notifpromo', 'notiforder', 'sambutanorder', 'proses', 'done', 'cekproses', 'antrian', 'ff', 'ml', 'mlbb', 'pubg', 'mcgg', 'fc', 'bs', 'netflix', 'capcut', 'canva', 'am', 'roblox', 'codm', 'hok', 'valorant', 'deltaforce',
     'tiktokdl', 'ytmp4', 'ytmp3', 'instagramdl', 'facebookdl', 'spotifydl', 'capcutdl', 'pindl',
     'mediafiredl', 'githubdl', 'terabox', 'snackvideodl', 'douyindl', 'threaddl', 'aio', 'dl',
-    'brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme', 'temagc',
+    'brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme', 'tovn', 'vn', 'temagc',
     'antidesah', 'antiporno', 'antitagsw', 'autoblockpm', 'backupauto', 'restorebackup', 'unblock', 'antiranjau', 'autoclear', 'antiaudiosticker', 'blstik', 'whitesticker', 'listblstik',
     'iqc', 'fakewa', 'fakestory', 'faketweet', 'idch', 'fakecall', 'fakecall2', 'fakech', 'fakedana',
     'fakedev', 'fakedev2', 'fakedev3', 'fakedev4', 'fakedev7', 'afinitasml', 'afinitasml2',
@@ -7668,7 +7668,7 @@ function createAntiSwgc(options = {}) {
           ? '● *.fakecall*\n● *.fakecall2*\n● *.fakech*\n● *.fakedana*\n● *.fakedev*\n● *.fakedev2*\n● *.fakedev3*\n● *.fakedev4*\n● *.fakedev7*\n● *.afinitasml*\n● *.afinitasml2*\n● *.amongustext*\n● *.tiktokchat*\n● *.topixel*\n● *.ttkomen*\n● *.ttqc*\n● *.typographytext*\n● *.uhdpaper*\n● *.underwatertext*\n● *.iqc*\n● *.fakewa*\n● *.fakestory*\n● *.faketweet*'
           : cat.id === 'game'
           ? '● *.adu*\n● *.aduon*\n● *.akinator*\n● *.asahotak*\n● *.bf*\n● *.bomb*\n● *.bonanza*\n● *.caklontong*\n● *.dadu*\n● *.gachapet*\n● *.hangman*\n● *.hint*\n● *.jawab*\n● *.judibola*\n● *.kataacak*\n● *.minesweeper*\n● *.nyerah*\n● *.patroli*\n● *.quiz*\n● *.quizon*\n● *.sambungkata*\n● *.siapakahaku*\n● *.siapakahakuon*\n● *.slot*\n● *.suitbot*\n● *.suitpvp*\n● *.susunkata*\n● *.tebakanmlon*\n● *.tebakbendaon*\n● *.tebakgameon*\n● *.tebakkaguyaon*\n● *.tebaklaguon*\n● *.tebaklirikon*\n● *.tebaklogoon*\n● *.tekateki*\n● *.tictactoe*'
-          : cat.id === 'sticker' ? '● *.brat*\n● *.qc*\n● *.tovideo*\n● *.smusik*\n● *.sticker*\n● *.ttp*\n● *.toimg*\n● *.swm*\n● *.smeme*'
+          : cat.id === 'sticker' ? '● *.brat*\n● *.qc*\n● *.tovideo*\n● *.smusik*\n● *.sticker*\n● *.ttp*\n● *.toimg*\n● *.swm*\n● *.smeme*\n● *.tovn*'
           : cat.id === 'download'
           ? '● *.tiktokdl*\n● *.ytmp4*\n● *.ytmp3*\n● *.instagramdl*\n● *.facebookdl*\n● *.spotifydl*\n● *.capcutdl*\n● *.pindl*\n● *.mediafiredl*\n● *.githubdl*\n● *.terabox*\n● *.snackvideodl*\n● *.douyindl*\n● *.threaddl*\n● *.aio*'
           : baris + '\n● *.acc*\n● *.cekidgc*\n● *.delppgc*\n● *.clearchat*\n● *.botmode*\n● *.banchat*\n● *.unbanchat*\n● *.resetwelcome*\n● *.resetgoodbye*\n● *.resetintro*\n● *.temagc*\n● *.autoclear*\n● *.idch*'), langkah:'ketik *.menu* buat kembali ke pilihan kategori.' }));
@@ -8941,7 +8941,7 @@ function createAntiSwgc(options = {}) {
       }
       return true;
     }
-    if (['brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme'].includes(cmd)) {
+    if (['brat', 'qc', 'tovideo', 'smusik', 'sticker', 'ttp', 'toimg', 'swm', 'smeme', 'tovn', 'vn'].includes(cmd)) {
       const ci4 = ctxInfo(msg);
       const quoted = ci4.quotedMessage || {};
       const sidStk = jidId(msg.key.participantAlt) || jidId(sender);
@@ -8981,6 +8981,27 @@ function createAntiSwgc(options = {}) {
           if (jenis === 'audio') mp4 = await audioJadiMp4(buf, ext);
           else mp4 = await jadiMp4(buf, ext, jenis === 'video' || (ext === 'webp' && webpAnimasi(buf)));
           await sock.sendMessage(groupJid, { video: mp4, caption: 'Hasil .tovideo' }, { quoted: msg });
+          return true;
+        }
+        if (cmd === 'tovn' || cmd === 'vn') {
+          const { buf, jenis, node } = await unduhQuoted();
+          if (jenis !== 'audio' && jenis !== 'video') { await reply('Reply audio/video dengan *.tovn*.'); return true; }
+          const ext = extDariNode(jenis, node);
+          const ogg = await konversiMedia(buf, ext,
+            (i, o) => ['-y', '-t', '300', '-i', i, '-vn', '-c:a', 'libopus', '-b:a', '32k', '-ac', '1', '-ar', '48000', '-f', 'ogg', o], 'ogg');
+          let waveform;
+          try {
+            const pcm = await konversiMedia(buf, ext,
+              (i, o) => ['-y', '-t', '300', '-i', i, '-vn', '-ac', '1', '-ar', '8000', '-f', 's16le', o], 'raw');
+            const n = Math.floor(pcm.length / 2), per = Math.max(1, Math.floor(n / 64));
+            waveform = [];
+            for (let k = 0; k < 64; k++) {
+              let maks = 0;
+              for (let j = k * per; j < Math.min(n, (k + 1) * per); j++) maks = Math.max(maks, Math.abs(pcm.readInt16LE(j * 2)));
+              waveform.push(Math.min(100, Math.round(maks / 327.67)));
+            }
+          } catch { waveform = undefined; }
+          await sock.sendMessage(groupJid, { audio: ogg, mimetype: 'audio/ogg; codecs=opus', ptt: true, waveform }, { quoted: msg });
           return true;
         }
         if (cmd === 'smusik') {
