@@ -55,7 +55,7 @@ const swgc=()=>({groupStatusMentionMessage:{message:{conversation:'swgc'}}});
   await tes('.antitagsw on = warning 3x, teks pendek',async()=>{
     await cmd(ADMIN,'.antitagsw on');
     assert.ok(/ANTI TAG SW — AKTIF/.test(teks()),teks());
-    assert.ok(/ᴡᴀʀɴɪɴɢ: 3x/.test(teks()),teks());
+    assert.ok(/warning 3x/.test(teks()),teks());
   });
 
   await tes('warning 1/3,2/3,3/3 pesan tetap dihapus, ke-4 kick + reset',async()=>{

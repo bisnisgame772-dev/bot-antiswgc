@@ -547,20 +547,10 @@ function createAntiSwgc(options = {}) {
     };
   }
   async function kirimBanner(sock, jid, msg, caption, mentions, quotedOverride, verbatim) {
-    const kartu = kartuBanner();
-    if (kartu) {
-      try {
-        return await sock.sendMessage(jid, {
-          text: caption,
-          ...(mentions ? { mentions } : {}),
-          ...(verbatim ? { __verbatim: true } : {}),
-          contextInfo: {
-            ...(mentions ? { mentionedJid: mentions } : {}),
-            externalAdReply: kartu,
-          },
-        }, { quoted: quotedOverride || msg });
-      } catch (e) { logError('kartu banner gagal terkirim, pakai teks:', e && e.message); }
-    }
+    // Kartu externalAdReply DIBUANG: terbukti ditolak WA diam-diam
+    // (.h 29 Des, .antitagsw on 30 Des cuma centang, pesan tidak
+    // tampil, sendMessage tanpa error jadi fallback tidak jalan).
+    // Balasan utama sekarang teks polos mengutip perintah, wajib keluar.
     try {
       return await sock.sendMessage(jid,
         { text: caption, ...(mentions ? { mentions } : {}), ...(verbatim ? { __verbatim: true } : {}) },
@@ -989,16 +979,27 @@ function createAntiSwgc(options = {}) {
   const punishNotifTerakhir = new Map(); // burst guard: peringatan digabung
   const restorePending = new Map(); // grup -> {bk, at} restore menunggu konfirmasi owner
 
+  // Tiga mode anti yang cocok untuk semua fitur penindak pesan:
+  // 'hapus' = pesan dihapus saja, tanpa hitungan warning, tanpa kick.
+  // 'warning' = pesan tetap dihapus + warning 1/3, 2/3, 3/3, ke-4 kick.
+  // 'kick' = pesan dihapus + pengirim langsung dikeluarkan.
+  function modeAntiValid(mode, bawaan) {
+    return ['hapus', 'warning', 'kick'].includes(mode) ? mode : bawaan;
+  }
+  function labelModeAnti(mode) {
+    return mode === 'kick' ? 'langsung kick' : mode === 'warning' ? 'warning 3x, lewat itu kick' : 'hapus saja';
+  }
+
   function groupSetting(groupJid) {
     const raw = data[groupJid];
-    if (typeof raw === 'boolean') return { aktif: raw, mode: defaultMode };
+    if (typeof raw === 'boolean') return { aktif: raw, mode: modeAntiValid(defaultMode, 'hapus') };
     if (raw && typeof raw === 'object') {
       return {
         aktif: raw.aktif === undefined ? defaultEnabled : raw.aktif === true,
-        mode: raw.mode === 'kick' ? 'kick' : 'hapus',
+        mode: modeAntiValid(raw.mode, 'hapus'),
       };
     }
-    return { aktif: defaultEnabled, mode: defaultMode === 'kick' ? 'kick' : 'hapus' };
+    return { aktif: defaultEnabled, mode: modeAntiValid(defaultMode, 'hapus') };
   }
 
   function isEnabled(groupJid) {
@@ -1017,7 +1018,7 @@ function createAntiSwgc(options = {}) {
 
   function setMode(groupJid, mode) {
     const prev = data[groupJid] && typeof data[groupJid] === 'object' ? data[groupJid] : {};
-    data[groupJid] = { ...prev, aktif: true, mode: mode === 'kick' ? 'kick' : 'hapus' };
+    data[groupJid] = { ...prev, aktif: true, mode: modeAntiValid(mode, 'hapus') };
     saveData(data);
   }
 
@@ -1026,7 +1027,7 @@ function createAntiSwgc(options = {}) {
     const raw = data[groupJid];
     const bug = raw && typeof raw === 'object' ? raw.bug : null;
     if (bug && typeof bug === 'object') {
-      return { aktif: bug.aktif !== false, mode: bug.mode === 'kick' ? 'kick' : 'warning' };
+      return { aktif: bug.aktif !== false, mode: modeAntiValid(bug.mode, 'warning') };
     }
     return { aktif: true, mode: 'warning' }; // bawaan: aktif, warning 3x
   }
@@ -1186,11 +1187,21 @@ function createAntiSwgc(options = {}) {
         logError('Gagal menghapus status grup:', e.message);
       }
 
-      // 2) Kick pengirimnya, cuma kalau mode grup ini 'kick'.
-      // Mode bawaan 'hapus': orangnya tidak dikick.
+      // 2) Mode grup ini: 'hapus' hapus saja, 'warning' warning 3x
+      // (status tetap dihapus, ke-4 kick), 'kick' langsung kick.
       const mode = getMode(groupJid);
+      const extraSwgc = groupData(groupJid).extra;
+      extraSwgc.swgcWarn = extraSwgc.swgcWarn || {};
+      const sidSwgc = jidId(msg.key.participantAlt) || jidId(sender);
+      let warnSwgc = 0;
+      let harusKickSwgc = mode === 'kick';
+      if (mode === 'warning') {
+        warnSwgc = catatWarning(extraSwgc.swgcWarn, sidSwgc);
+        harusKickSwgc = warnSwgc > 3;
+        saveData(data);
+      }
       let kicked = false;
-      if (mode === 'kick') {
+      if (harusKickSwgc) {
         // Burst SWGC orang yang sama: kick cukup sekali, percobaan
         // berikutnya pasti error karena orangnya sudah keluar.
         const kunciKick = groupJid + '|' + jidId(sender);
@@ -1201,32 +1212,33 @@ function createAntiSwgc(options = {}) {
           try {
             await sock.groupParticipantsUpdate(groupJid, [sender], 'remove');
             kicked = true;
+            delete extraSwgc.swgcWarn[sidSwgc]; saveData(data);
             log('pengirim berhasil dikick:', sender);
           } catch (e) {
             logError('Gagal mengeluarkan pengirim status grup:', e.message);
           }
         }
       } else {
-        log('mode hapus saja, pengirim tidak dikick:', sender);
+        log('mode ' + mode + ', pengirim tidak dikick:', sender);
       }
 
       // 3) Kabari grup. Burst SWGC orang yang sama notifnya digabung:
       // cukup satu peringatan per 15 detik, statusnya tetap dihapus semua.
       const kunciNotif = groupJid + '|' + jidId(sender);
       const notifBaruSaja = Date.now() - (swgcNotifTerakhir.get(kunciNotif) || 0) < 15000;
-      if (notify && (deleted || kicked) && !notifBaruSaja) {
+      if (notify && (deleted || kicked) && (kicked || warnSwgc > 0 || !notifBaruSaja)) {
         swgcNotifTerakhir.set(kunciNotif, Date.now());
         const number = jidId(msg.key.participantAlt) || jidId(sender);
         const text = kartuTeks({
           ikon: kicked ? '🚫' : '🛡️',
-          judul: kicked ? 'ANTI SWGC — MEMBER DIKELUARKAN' : 'ANTI SWGC — STATUS DIHAPUS',
+          judul: kicked ? 'ANTI SWGC — MEMBER DIKELUARKAN' : warnSwgc > 0 ? 'ANTI SWGC — WARNING ' + warnSwgc + '/3' : 'ANTI SWGC — STATUS DIHAPUS',
           baris: [
             ['Member', '@' + number],
             ['Sebab', 'posting status grup (SWGC), status grup dilarang di sini'],
-            ['Akibat', kicked ? 'statusnya dihapus dan pengirim dikeluarkan' : 'statusnya dihapus, pengirim tidak dikick'],
+            ['Akibat', kicked ? 'statusnya dihapus dan pengirim dikeluarkan' + (warnSwgc > 3 ? ' karena sudah lewat warning 3x' : '') : warnSwgc > 0 ? 'statusnya tetap dihapus + warning ' + warnSwgc + '/3' : 'statusnya dihapus, pengirim tidak dikick'],
             ['Bebas', 'admin grup + owner'],
           ],
-          langkah: '*Langkah berikutnya:* jangan posting status grup lagi di grup ini.',
+          langkah: warnSwgc > 0 && !kicked ? '*Langkah berikutnya:* berhenti posting status grup; lewat warning 3x langsung kick.' : '*Langkah berikutnya:* jangan posting status grup lagi di grup ini.',
         });
         await sock
           .sendMessage(groupJid, { text, mentions: [sender] })
@@ -1280,7 +1292,7 @@ function createAntiSwgc(options = {}) {
       extraBug.bugWarn = extraBug.bugWarn || {};
       let warnBug = 0;
       let harusKick = setting.mode === 'kick';
-      if (!harusKick) {
+      if (setting.mode === 'warning') {
         warnBug = catatWarning(extraBug.bugWarn, sidBug);
         harusKick = warnBug > 3;
         saveData(data);
@@ -1317,16 +1329,16 @@ function createAntiSwgc(options = {}) {
         const number = jidId(msg.key.participantAlt) || jidId(sender);
         const text = kartuTeks({
           ikon: kicked ? '🚫' : '⚠️',
-          judul: kicked ? 'ANTIVIRTEX — MEMBER DIKELUARKAN' : 'ANTIVIRTEX — WARNING ' + warnBug + '/3',
+          judul: kicked ? 'ANTIVIRTEX — MEMBER DIKELUARKAN' : warnBug > 0 ? 'ANTIVIRTEX — WARNING ' + warnBug + '/3' : 'ANTIVIRTEX — DIHAPUS',
           baris: [
             ['Member', '@' + number],
             ['Sebab', 'pesan virtex/bug (' + reason + ')'],
             ['Akibat', kicked
               ? 'pesannya dihapus dan pengirim dikeluarkan' + (warnBug > 3 ? ' karena sudah lewat warning 3x' : '')
-              : 'pesannya tetap dihapus + warning ' + warnBug + '/3'],
+              : warnBug > 0 ? 'pesannya tetap dihapus + warning ' + warnBug + '/3' : 'pesannya dihapus saja, pengirim tidak dikick'],
             ['Bebas', 'admin grup + owner'],
           ],
-          langkah: kicked
+          langkah: kicked || warnBug === 0
             ? '*Langkah berikutnya:* jangan kirim virtex/bug lagi.'
             : '*Langkah berikutnya:* berhenti kirim virtex/bug; lewat warning 3x langsung kick.',
         });
@@ -1435,7 +1447,7 @@ function createAntiSwgc(options = {}) {
     if (fitur === 'antiswgc') {
       if (arg === 'on') setEnabled(groupJid, true);
       if (arg === 'off') setEnabled(groupJid, false);
-      if (arg === 'hapus' || arg === 'kick') setMode(groupJid, arg);
+      if (['hapus', 'warning', 'kick'].includes(arg)) setMode(groupJid, arg);
     }
 
     if (fitur === 'antibug' || fitur === 'antivirtex') {
@@ -1443,20 +1455,19 @@ function createAntiSwgc(options = {}) {
       const nama = fitur === 'antivirtex' ? 'Antivirtex' : 'Antibug';
       if (arg === 'on') setBug(groupJid, { aktif: true, mode: 'warning' });
       if (arg === 'off') setBug(groupJid, { aktif: false });
-      if (arg === 'kick') setBug(groupJid, { aktif: true, mode: 'kick' });
-      if (arg === 'warning' || arg === 'hapus') setBug(groupJid, { aktif: true, mode: 'warning' });
+      if (['hapus', 'warning', 'kick'].includes(arg)) setBug(groupJid, { aktif: true, mode: arg });
       const bug = bugSetting(groupJid);
       await kirimBanner(sock, groupJid, msg, kartuTeks({
         ikon: bug.aktif ? '🛡️' : '○',
         judul: nama.toUpperCase() + (bug.aktif ? ' — AKTIF' : ' — NONAKTIF'),
         baris: bug.aktif ? [
           ['Virtex', 'pesan bug/virtex dihapus'],
-          ['Warning', bug.mode === 'kick' ? 'langsung kick' : '3x, lewat itu kick'],
+          ['Mode', labelModeAnti(bug.mode)],
         ] : [
           ['Virtex', 'belum disaring di grup ini'],
         ],
         langkah: bug.aktif
-          ? 'Matikan: *.' + fitur + ' off*'
+          ? 'Mode: *.' + fitur + ' hapus* / *.' + fitur + ' warning* / *.' + fitur + ' kick*'
           : 'Nyalakan: *.' + fitur + ' on*',
       }));
       return true;
@@ -1469,12 +1480,12 @@ function createAntiSwgc(options = {}) {
       judul: aktif ? 'ANTI SWGC — AKTIF' : 'ANTI SWGC — NONAKTIF',
       baris: aktif ? [
         ['Status grup', 'dihapus'],
-        ['Mode', mode === 'kick' ? 'hapus + kick' : 'hapus saja'],
+        ['Mode', labelModeAnti(mode)],
       ] : [
         ['Status grup', 'belum dihapus bot'],
       ],
       langkah: aktif
-        ? (mode === 'kick' ? 'Hapus saja: *.antiswgc hapus*' : 'Kick: *.antiswgc kick*')
+        ? 'Mode: *.antiswgc hapus* / *.antiswgc warning* / *.antiswgc kick*'
         : 'Nyalakan: *.antiswgc on*',
     }));
     return true;
@@ -1494,6 +1505,11 @@ function createAntiSwgc(options = {}) {
     'antipromo', 'antiphishing', 'antiadd', 'antikudeta', 'antibot',
     'slowmode', 'welcome', 'goodbye', 'intro', 'captcha', 'newbie', 'antiraid', 'anticulik', 'antijudol',
   ];
+  // Fitur guard penindak pesan yang cocok 3 mode hapus/warning/kick.
+  // Sisanya (welcome/captcha/slowmode/antidelete/antiadd dll) bukan
+  // penindak pesan, mode tidak berlaku di sana.
+  const GUARD_MODE3 = ['antilink', 'antiflood', 'antitag', 'antisticker', 'antimedia',
+    'antiforward', 'antikontak', 'antitoxic', 'antipromo', 'antiphishing', 'antijudol', 'antibot'];
   const TOXIC = ['anjing', 'bangsat', 'kontol', 'memek', 'tolol', 'goblok', 'bajingan', 'kampret', 'asu', 'jancok'];
   const PROMO = /\b(promo|diskon|jual|jualan|order|ready stock|flash sale|murah banget|open po|preorder|wa\.me\/|hubungi admin untuk beli)\b/i;
   const PHISH = /(free|gratis|claim|klaim|hadiah|giveaway).{0,40}(https?:\/\/|www\.)|(https?:\/\/|www\.)[^\s]*(free|claim|hadiah|login-wa|verifikasi-wa|\.xyz|\.top|\.click)/i;
@@ -6853,11 +6869,18 @@ function createAntiSwgc(options = {}) {
   }
   function guardCfg(groupJid, name) {
     const c = groupData(groupJid).guard[name];
-    return c && typeof c === 'object' ? { on: !!c.on, kick: !!c.kick, ...c } : { on: false, kick: false };
+    if (!c || typeof c !== 'object') return { on: false, kick: false, mode: 'hapus' };
+    // Data lama cuma punya kick:true/false -> kick / hapus.
+    const mode = modeAntiValid(c.mode, c.kick ? 'kick' : 'hapus');
+    return { ...c, on: !!c.on, mode, kick: mode === 'kick' };
   }
   function setGuard(groupJid, name, patch) {
     const g = groupData(groupJid);
-    g.guard[name] = { ...guardCfg(groupJid, name), ...patch };
+    const gabung = { ...guardCfg(groupJid, name), ...patch };
+    if (patch && patch.mode !== undefined) gabung.mode = modeAntiValid(patch.mode, 'hapus');
+    else if (patch && patch.kick !== undefined) gabung.mode = patch.kick ? 'kick' : 'hapus';
+    gabung.kick = gabung.mode === 'kick';
+    g.guard[name] = gabung;
     saveData(data);
     return g.guard[name];
   }
@@ -6905,6 +6928,29 @@ function createAntiSwgc(options = {}) {
     }
     log('guard:', reason, '| dari:', sender);
     return true;
+  }
+  // Penindak 3 mode untuk semua anti pesan: hapus saja / warning 3x
+  // (pesan tetap dihapus, ke-4 kick) / langsung kick. store = hitungan
+  // warning per pengirim milik fitur itu, reset sesudah kick.
+  async function hukumModeAnti(sock, groupJid, msg, sender, sid, mode, store, alasan) {
+    const m = modeAntiValid(mode, 'hapus');
+    if (m === 'kick') {
+      const hasil = await punish(sock, groupJid, msg, sender, alasan + ' Mode langsung kick.', true);
+      if (store && sid in store) { delete store[sid]; saveData(data); }
+      return hasil;
+    }
+    if (m === 'warning') {
+      const warn = catatWarning(store, sid);
+      saveData(data);
+      const hasil = await punish(sock, groupJid, msg, sender,
+        warn > 3
+          ? alasan + ' Sudah lewat warning 3x, langsung kick.'
+          : '⚠️ Warning ' + warn + '/3 — ' + alasan + ' Lewat 3x langsung kick.',
+        warn > 3);
+      if (warn > 3) { delete store[sid]; saveData(data); }
+      return hasil;
+    }
+    return punish(sock, groupJid, msg, sender, alasan, false);
   }
   async function kirimAutoClear(sock, groupJid, content) {
     sock = bungkusSock(sock);
@@ -7008,21 +7054,9 @@ function createAntiSwgc(options = {}) {
       // bukan SWGC profil grup. Admin/owner sudah bebas di atas.
       if (e.antitagsw && isStatusMentionMessage(msg)) {
         e.tagswWarn = e.tagswWarn || {};
-        if (e.antitagswMode === 'kick') {
-          const hasil = await punish(sock, groupJid, msg, sender,
-            'tag SW (status yang men-tag grup) dilarang di grup ini. Mode langsung kick.', true);
-          delete e.tagswWarn[sid]; saveData(data);
-          return hasil;
-        }
-        const warnTagSw = catatWarning(e.tagswWarn, sid);
-        saveData(data);
-        const hasil = await punish(sock, groupJid, msg, sender,
-          warnTagSw > 3
-            ? 'tag SW (status yang men-tag grup) dilarang di grup ini. Sudah lewat warning 3x, langsung kick.'
-            : '⚠️ Warning ' + warnTagSw + '/3 — tag SW (status yang men-tag grup) dilarang di grup ini. Lewat 3x langsung kick.',
-          warnTagSw > 3);
-        if (warnTagSw > 3) { delete e.tagswWarn[sid]; saveData(data); }
-        return hasil;
+        return hukumModeAnti(sock, groupJid, msg, sender, sid,
+          modeAntiValid(e.antitagswMode, 'warning'), e.tagswWarn,
+          'tag SW (status yang men-tag grup) dilarang di grup ini.');
       }
 
       // captcha: belum jawab = pesan dihapus sampai jawab benar
@@ -7053,22 +7087,9 @@ function createAntiSwgc(options = {}) {
           const alasanBot = alasanPesanBot(m);
           if (alasanBot) {
             e.botWarn = e.botWarn || {};
-            const modeBot = guardCfg(groupJid, 'antibot').mode === 'kick' ? 'kick' : 'warning';
-            if (modeBot === 'kick') {
-              const hasil = await punish(sock, groupJid, msg, sender,
-                'pesan bot lain dilarang di grup ini (' + alasanBot + '). Mode langsung kick.', true);
-              delete e.botWarn[sid]; saveData(data);
-              return hasil;
-            }
-            const warnBot = catatWarning(e.botWarn, sid);
-            saveData(data);
-            const hasil = await punish(sock, groupJid, msg, sender,
-              warnBot > 3
-                ? 'pesan bot lain dilarang di grup ini (' + alasanBot + '). Sudah lewat warning 3x, langsung kick.'
-                : '⚠️ Warning ' + warnBot + '/3 — pesan bot lain dilarang di grup ini (' + alasanBot + '). Lewat 3x langsung kick.',
-              warnBot > 3);
-            if (warnBot > 3) { delete e.botWarn[sid]; saveData(data); }
-            return hasil;
+            return hukumModeAnti(sock, groupJid, msg, sender, sid,
+              modeAntiValid(guardCfg(groupJid, 'antibot').mode, 'warning'), e.botWarn,
+              'pesan bot lain dilarang di grup ini (' + alasanBot + ').');
           }
         }
       }
@@ -7116,14 +7137,20 @@ function createAntiSwgc(options = {}) {
         return null;
       };
       if (e.antiaudiosticker && (nodeMediaDesah(m) || {}).audioSticker) {
-        return punish(sock, groupJid, msg, sender, 'stiker bersuara dilarang di grup ini.', false);
+        e.audioStickerWarn = e.audioStickerWarn || {};
+        return hukumModeAnti(sock, groupJid, msg, sender, sid,
+          modeAntiValid(e.antiaudiostickerMode, 'hapus'), e.audioStickerWarn,
+          'stiker bersuara dilarang di grup ini.');
       }
       if (e.antiranjau) {
         const stk = cariNode(m, (n) => n.stickerMessage);
         const hash = stk && stk.stickerMessage && (stk.stickerMessage.fileSha256 || stk.stickerMessage.fileEncSha256);
         const key = hash ? Buffer.from(hash).toString('base64') : '';
         if (key && (e.blstik || []).includes(key)) {
-          return punish(sock, groupJid, msg, sender, 'stiker ini ada di daftar hitam (antiranjau).', false);
+          e.ranjauWarn = e.ranjauWarn || {};
+          return hukumModeAnti(sock, groupJid, msg, sender, sid,
+            modeAntiValid(e.antiranjauMode, 'hapus'), e.ranjauWarn,
+            'stiker ini ada di daftar hitam (antiranjau).');
         }
       }
       if (e.antidesah) {
@@ -7230,21 +7257,9 @@ function createAntiSwgc(options = {}) {
           }
           if (kena) {
             e.desahWarn = e.desahWarn || {};
-            if (e.antidesahMode === 'kick') {
-              const hasil = await punish(sock, groupJid, msg, sender,
-                media.jenis + ' desah dilarang di grup ini (' + alasan + '). Mode langsung kick.', true);
-              delete e.desahWarn[sid]; saveData(data);
-              return hasil;
-            }
-            const warn = catatWarning(e.desahWarn, sid);
-            saveData(data);
-            const hasil = await punish(sock, groupJid, msg, sender,
-              warn > 3
-                ? media.jenis + ' desah dilarang di grup ini (' + alasan + '). Sudah lewat warning 3x, langsung kick.'
-                : '⚠️ Warning ' + warn + '/3 — ' + media.jenis + ' desah dilarang di grup ini (' + alasan + '). Lewat 3x langsung kick.',
-              warn > 3);
-            if (warn > 3) { delete e.desahWarn[sid]; saveData(data); }
-            return hasil;
+            return hukumModeAnti(sock, groupJid, msg, sender, sid,
+              modeAntiValid(e.antidesahMode, 'warning'), e.desahWarn,
+              media.jenis + ' desah dilarang di grup ini (' + alasan + ').');
           }
         }
       }
@@ -7273,27 +7288,19 @@ function createAntiSwgc(options = {}) {
           if (hasilP && hasilP.kena) {
             e.pornoWarn = e.pornoWarn || {};
             const alasanP = 'AI lokal mendeteksi porno (skor nsfw ' + Math.round(hasilP.nsfw * 100) + '%)';
-            if (e.antipornoMode === 'kick') {
-              const hasil = await punish(sock, groupJid, msg, sender,
-                mediaP.jenis + ' porno dilarang di grup ini (' + alasanP + '). Mode langsung kick.', true);
-              delete e.pornoWarn[sid]; saveData(data);
-              return hasil;
-            }
-            const warnP = catatWarning(e.pornoWarn, sid);
-            saveData(data);
-            const hasil = await punish(sock, groupJid, msg, sender,
-              warnP > 3
-                ? mediaP.jenis + ' porno dilarang di grup ini (' + alasanP + '). Sudah lewat warning 3x, langsung kick.'
-                : '⚠️ Warning ' + warnP + '/3 — ' + mediaP.jenis + ' porno dilarang di grup ini (' + alasanP + '). Lewat 3x langsung kick.',
-              warnP > 3);
-            if (warnP > 3) { delete e.pornoWarn[sid]; saveData(data); }
-            return hasil;
+            return hukumModeAnti(sock, groupJid, msg, sender, sid,
+              modeAntiValid(e.antipornoMode, 'warning'), e.pornoWarn,
+              mediaP.jenis + ' porno dilarang di grup ini (' + alasanP + ').');
           }
         }
       }
       for (const [name, test, reason] of checks) {
         const c = guardCfg(groupJid, name);
-        if (c.on && test()) return punish(sock, groupJid, msg, sender, reason, c.kick);
+        if (c.on && test()) {
+          e.guardWarn = e.guardWarn || {};
+          e.guardWarn[name] = e.guardWarn[name] || {};
+          return hukumModeAnti(sock, groupJid, msg, sender, sid, c.mode, e.guardWarn[name], reason);
+        }
       }
       // antiflood + antispam (digabung): pesan sama 4x/30dtk atau 7 pesan/10dtk
       if (guardCfg(groupJid, 'antiflood').on) {
@@ -7306,7 +7313,10 @@ function createAntiSwgc(options = {}) {
         const rapid = list.filter((x) => now - x.at < 10000).length;
         if (same >= 4 || rapid >= 7) {
           floodLog.set(key, []);
-          return punish(sock, groupJid, msg, sender, 'flood/spam dilarang.', guardCfg(groupJid, 'antiflood').kick);
+          e.guardWarn = e.guardWarn || {};
+          e.guardWarn.antiflood = e.guardWarn.antiflood || {};
+          return hukumModeAnti(sock, groupJid, msg, sender, sid,
+            guardCfg(groupJid, 'antiflood').mode, e.guardWarn.antiflood, 'flood/spam dilarang.');
         }
       }
       // slowmode: jeda antar pesan
@@ -7662,10 +7672,11 @@ function createAntiSwgc(options = {}) {
         judul = f.toUpperCase();
         isi = kartuTeks({ ikon:'⚙️', judul:'ATUR '+f.toUpperCase(), baris:[['Status','pengaturan belum berubah'],['Cara','pilih tindakan di bawah']], langkah:'pengaturan hanya berubah sesudah admin memilih salah satu tindakan.' });
         sections = [{ title: '⚙️ Atur ' + f, rows: [
-          row('Aktifkan', 'Nyalakan ' + f + ' mode hapus saja', '.' + f + ' on'),
+          row('Aktifkan', 'Nyalakan ' + f, '.' + f + ' on'),
           row('Matikan', 'Matikan ' + f + ' di grup ini', '.' + f + ' off'),
-          row('Mode Hapus + Kick', 'Pelanggar langsung dikeluarkan', '.' + f + ' kick'),
-          row('Mode Warning 3x', 'Warning 3x dulu, lewat itu kick', '.' + f + ' warning'),
+          row('Mode Hapus Saja', 'Pesan dihapus, tanpa warning/kick', '.' + f + ' hapus'),
+          row('Mode Warning 3x', 'Pesan dihapus + warning, lewat 3x kick', '.' + f + ' warning'),
+          row('Mode Langsung Kick', 'Pesan dihapus, pelanggar dikeluarkan', '.' + f + ' kick'),
           row('Lihat Status', 'Status ' + f + ' sekarang', '.' + f + ' status'),
           row('⬅️ Kembali ke Menu', 'Folder kategori', '.menu'),
         ]}];
@@ -7766,20 +7777,20 @@ function createAntiSwgc(options = {}) {
     if (cmd === 'guard' || cmd === 'fitur') {
       const lines = GUARD_FEATURES.map((f) => {
         const c = guardCfg(groupJid, f);
-        const mode = f === 'antibot' && c.on ? (c.mode === 'kick' ? ' (langsung kick)' : ' (warning 3x)') : (c.on && c.kick ? ' (kick)' : '');
+        const mode = c.on && GUARD_MODE3.includes(f) ? ' (' + labelModeAnti(c.mode) + ')' : '';
         return `${c.on ? '✅' : '❌'} .${f}${mode}`;
       });
       const bugG = bugSetting(groupJid);
-      lines.unshift(`${bugG.aktif ? '✅' : '❌'} .antivirtex${bugG.aktif ? (bugG.mode === 'kick' ? ' (langsung kick)' : ' (warning 3x)') : ''}`);
-      lines.unshift(`${e.antidesah ? '✅' : '❌'} .antidesah${e.antidesah ? (e.antidesahMode === 'kick' ? ' (langsung kick)' : ' (warning 3x)') : ''}`);
-      lines.unshift(`${e.antiporno ? '✅' : '❌'} .antiporno${e.antiporno ? (e.antipornoMode === 'kick' ? ' (langsung kick)' : ' (warning 3x)') : ''}`);
-      lines.unshift(`${e.antitagsw ? '✅' : '❌'} .antitagsw${e.antitagsw ? (e.antitagswMode === 'kick' ? ' (langsung kick)' : ' (warning 3x)') : ''}`);
+      lines.unshift(`${bugG.aktif ? '✅' : '❌'} .antivirtex${bugG.aktif ? ' (' + labelModeAnti(bugG.mode) + ')' : ''}`);
+      lines.unshift(`${e.antidesah ? '✅' : '❌'} .antidesah${e.antidesah ? ' (' + labelModeAnti(modeAntiValid(e.antidesahMode, 'warning')) + ')' : ''}`);
+      lines.unshift(`${e.antiporno ? '✅' : '❌'} .antiporno${e.antiporno ? ' (' + labelModeAnti(modeAntiValid(e.antipornoMode, 'warning')) + ')' : ''}`);
+      lines.unshift(`${e.antitagsw ? '✅' : '❌'} .antitagsw${e.antitagsw ? ' (' + labelModeAnti(modeAntiValid(e.antitagswMode, 'warning')) + ')' : ''}`);
       lines.push(`${autoblockPmStore().on ? '✅' : '❌'} .autoblockpm (PM bot langsung diblokir tanpa dibalas, owner)`);
       lines.push(`${backupAutoStore().on ? '✅' : '❌'} .backupauto (backup setting harian 03.00 WIB, owner)`);
-      lines.push(`${e.antiaudiosticker ? '✅' : '❌'} .antiaudiosticker`);
-      lines.push(`${e.antiranjau ? '✅' : '❌'} .antiranjau`);
+      lines.push(`${e.antiaudiosticker ? '✅' : '❌'} .antiaudiosticker${e.antiaudiosticker ? ' (' + labelModeAnti(modeAntiValid(e.antiaudiostickerMode, 'hapus')) + ')' : ''}`);
+      lines.push(`${e.antiranjau ? '✅' : '❌'} .antiranjau${e.antiranjau ? ' (' + labelModeAnti(modeAntiValid(e.antiranjauMode, 'hapus')) + ')' : ''}`);
       lines.push('📦 .antibangrup — paket guard sekaligus');
-      await reply(kartuTeks({ ikon:'🛡️', judul:'GUARD GRUP', baris:[['Status','✅ aktif, ❌ nonaktif di grup ini'],['Akibat','member biasa yang melanggar kena hapus/warning/kick sesuai mode; mode warning pesannya TETAP DIHAPUS'],['Bebas','admin grup + owner']], isi:lines.join('\n'), langkah:['nyalakan: *.antilink on*','matikan: *.antilink off*','mode kick: *.antilink kick*','hapus saja: *.antilink hapus*','antidesah/antiporno/antitagsw/antivirtex/antibot: *.antidesah kick* langsung kick, *.antidesah warning* warning 3x dulu'] }));
+      await reply(kartuTeks({ ikon:'🛡️', judul:'GUARD GRUP', baris:[['Status','✅ aktif, ❌ nonaktif di grup ini'],['Akibat','member biasa yang melanggar kena hapus/warning/kick sesuai mode; mode warning pesannya TETAP DIHAPUS'],['Bebas','admin grup + owner']], isi:lines.join('\n'), langkah:['nyalakan: *.antilink on*','matikan: *.antilink off*','3 mode semua anti: *.antilink hapus* hapus saja, *.antilink warning* warning 3x, *.antilink kick* langsung kick'] }));
       return true;
     }
 
@@ -7787,15 +7798,14 @@ function createAntiSwgc(options = {}) {
       if (!(await needAdmin())) return true;
       const sub = arg.toLowerCase();
       if (feature === 'antibot') {
-        if (sub === 'on') setGuard(groupJid, 'antibot', { on: true, mode: 'warning', kick: false });
+        if (sub === 'on') setGuard(groupJid, 'antibot', { on: true, mode: 'warning' });
         else if (sub === 'off') setGuard(groupJid, 'antibot', { on: false });
-        else if (sub === 'kick') setGuard(groupJid, 'antibot', { on: true, mode: 'kick', kick: true });
-        else if (sub === 'warning' || sub === 'hapus') setGuard(groupJid, 'antibot', { on: true, mode: 'warning', kick: false });
+        else if (['hapus', 'warning', 'kick'].includes(sub)) setGuard(groupJid, 'antibot', { on: true, mode: sub });
         const cBot = guardCfg(groupJid, 'antibot');
         await replyBanner(kartuTeks({ ikon:'🤖', judul:cBot.on?'ANTIBOT — AKTIF':'ANTIBOT — NONAKTIF', baris:[
           ['Status',cBot.on?'aktif di grup ini':'nonaktif di grup ini'],
-          ...(cBot.on?[['Mode',cBot.mode==='kick'?'langsung kick':'warning 3x'],['Berlaku','pesan khas bot lain dari member biasa dihapus'],['Akibat',cBot.mode==='kick'?'ketahuan sekali, pengirim langsung dikeluarkan':'pesan tetap dihapus + warning 1/3, 2/3, 3/3; pelanggaran berikutnya kick'],['Dicek','tombol/list/template/interaktif/carousel/produk, iklan externalAdReply, forwardingScore sangat tinggi'],['Bebas','admin grup + owner; perintah toko/bot ini dan format order pelanggan tidak kena']]:[['Akibat','pesan khas bot lain tidak dicek']]),
-        ], isi:cBot.on?'Bot yang cuma diam atau mengetik teks biasa tidak bisa dibedakan dari manusia.':'', langkah:cBot.on?['ganti langsung kick: *.antibot kick*','ganti warning 3x: *.antibot warning*','cek status: *.antibot status*']:['nyalakan mode warning 3x: *.antibot on*','nyalakan langsung kick: *.antibot kick*'], syarat:'bot harus admin grup' }));
+          ...(cBot.on?[['Mode',labelModeAnti(cBot.mode)],['Berlaku','pesan khas bot lain dari member biasa dihapus'],['Akibat',cBot.mode==='kick'?'ketahuan sekali, pengirim langsung dikeluarkan':cBot.mode==='warning'?'pesan tetap dihapus + warning 1/3, 2/3, 3/3; pelanggaran berikutnya kick':'pesan dihapus saja, pengirim tidak dikick'],['Dicek','tombol/list/template/interaktif/carousel/produk, iklan externalAdReply, forwardingScore sangat tinggi'],['Bebas','admin grup + owner; perintah toko/bot ini dan format order pelanggan tidak kena']]:[['Akibat','pesan khas bot lain tidak dicek']]),
+        ], isi:cBot.on?'Bot yang cuma diam atau mengetik teks biasa tidak bisa dibedakan dari manusia.':'', langkah:cBot.on?['mode: *.antibot hapus* / *.antibot warning* / *.antibot kick*','cek status: *.antibot status*']:['nyalakan mode warning 3x: *.antibot on*','nyalakan langsung kick: *.antibot kick*'], syarat:'bot harus admin grup' }));
         return true;
       }
       if (feature === 'antilink' && (sub === 'semua' || sub === 'wa')) {
@@ -7808,16 +7818,20 @@ function createAntiSwgc(options = {}) {
         await replyBanner(kartuTeks({ ikon:'🐌', judul:'SLOWMODE — AKTIF', baris:[['Status','aktif di grup ini'],['Jeda',guardCfg(groupJid,feature).sec+' detik antar pesan member'],['Akibat','pesan yang terlalu cepat dihapus'],['Bebas','admin grup + owner']], langkah:['ganti jeda: *.slowmode 10*','matikan: *.slowmode off*'], syarat:'bot harus admin grup' }));
         return true;
       }
+      const cocokMode3 = GUARD_MODE3.includes(feature);
       if (sub === 'on') setGuard(groupJid, feature, { on: true });
       else if (sub === 'off') setGuard(groupJid, feature, { on: false });
-      else if (sub === 'kick') setGuard(groupJid, feature, { on: true, kick: true });
-      else if (sub === 'hapus' || sub === 'warning') setGuard(groupJid, feature, { on: true, kick: false });
+      else if (['hapus', 'warning', 'kick'].includes(sub) && cocokMode3) setGuard(groupJid, feature, { on: true, mode: sub });
       const c = guardCfg(groupJid, feature);
-      if (!sub || sub === 'status') {
-        await replyBanner(kartuTeks({ ikon:'🛡️', judul:feature.toUpperCase()+' — '+(c.on?'AKTIF':'NONAKTIF'), baris:[['Status',(c.on?'● aktif':'○ nonaktif')+' di grup ini'],['Mode',c.on?(c.kick?'hapus + kick':'hapus saja'):'belum menjaga grup'],['Berlaku','member biasa melanggar aturan fitur ini → pesannya ditindak'],['Bebas','admin grup + owner']], isi:'Cara pakai:\n.'+feature+' on — nyalakan\n.'+feature+' off — matikan\n.'+feature+' kick — hapus + kick\n.'+feature+' hapus — hapus saja', langkah:'pilih salah satu perintah di atas sesuai kebutuhan grup.', syarat:'bot harus admin grup' }));
+      if (['hapus', 'warning', 'kick'].includes(sub) && !cocokMode3) {
+        await replyBanner(kartuTeks({ ikon:'🛡️', judul:feature.toUpperCase(), baris:[['Status',(c.on?'aktif':'nonaktif')+' di grup ini'],['Mode','tidak berlaku, fitur ini bukan penindak pesan']], langkah:'nyalakan: *.'+feature+' on* / matikan: *.'+feature+' off*', syarat:'bot harus admin grup' }));
         return true;
       }
-      await replyBanner(kartuTeks({ ikon:'🛡️', judul:feature.toUpperCase()+' — '+(c.on?'AKTIF':'NONAKTIF'), baris:[['Status',(c.on?'aktif':'nonaktif')+' di grup ini'],['Mode',c.on?(c.kick?'hapus + kick':'hapus saja'):'belum menjaga grup'],['Akibat',c.on?(c.kick?'pelanggaran member biasa dihapus dan pengirim dikeluarkan':'pelanggaran member biasa dihapus, pengirim tetap di grup'):'pelanggaran fitur ini tidak ditindak'],['Bebas','admin grup + owner']], langkah:c.on?['cek status: *.'+feature+' status*','ganti mode: *.'+feature+' kick* / *.'+feature+' hapus*','matikan: *.'+feature+' off*']:['nyalakan hapus saja: *.'+feature+' on*','nyalakan hapus + kick: *.'+feature+' kick*'], syarat:'bot harus admin grup' }));
+      if (!sub || sub === 'status') {
+        await replyBanner(kartuTeks({ ikon:'🛡️', judul:feature.toUpperCase()+' — '+(c.on?'AKTIF':'NONAKTIF'), baris:[['Status',(c.on?'● aktif':'○ nonaktif')+' di grup ini'],['Mode',c.on?(cocokMode3?labelModeAnti(c.mode):'on/off saja'):'belum menjaga grup'],['Berlaku','member biasa melanggar aturan fitur ini → pesannya ditindak'],['Bebas','admin grup + owner']], isi:'Cara pakai:\n.'+feature+' on — nyalakan\n.'+feature+' off — matikan'+(cocokMode3?'\n.'+feature+' hapus — hapus saja\n.'+feature+' warning — warning 3x, lewat itu kick\n.'+feature+' kick — langsung kick':''), langkah:'pilih salah satu perintah di atas sesuai kebutuhan grup.', syarat:'bot harus admin grup' }));
+        return true;
+      }
+      await replyBanner(kartuTeks({ ikon:'🛡️', judul:feature.toUpperCase()+' — '+(c.on?'AKTIF':'NONAKTIF'), baris:[['Status',(c.on?'aktif':'nonaktif')+' di grup ini'],['Mode',c.on?(cocokMode3?labelModeAnti(c.mode):'on/off saja'):'belum menjaga grup'],['Akibat',c.on?(cocokMode3&&c.mode==='kick'?'pelanggaran member biasa dihapus dan pengirim dikeluarkan':cocokMode3&&c.mode==='warning'?'pelanggaran member biasa tetap dihapus + warning 1/3, 2/3, 3/3; berikutnya kick':'pelanggaran member biasa dihapus, pengirim tetap di grup'):'pelanggaran fitur ini tidak ditindak'],['Bebas','admin grup + owner']], langkah:c.on?(cocokMode3?['cek status: *.'+feature+' status*','mode: *.'+feature+' hapus* / *.'+feature+' warning* / *.'+feature+' kick*','matikan: *.'+feature+' off*']:['cek status: *.'+feature+' status*','matikan: *.'+feature+' off*']):['nyalakan: *.'+feature+' on*'], syarat:'bot harus admin grup' }));
       return true;
     }
 
@@ -8497,16 +8511,15 @@ function createAntiSwgc(options = {}) {
           judul: e2.antitagsw ? 'ANTI TAG SW — AKTIF' : 'ANTI TAG SW — NONAKTIF',
           baris: e2.antitagsw ? [
             ['Tag SW', 'dihapus'],
-            ['Warning', e2.antitagswMode === 'kick' ? 'langsung kick' : '3x, lewat itu kick'],
+            ['Mode', labelModeAnti(modeAntiValid(e2.antitagswMode, 'warning'))],
           ] : [
             ['Tag SW', 'belum disaring di grup ini'],
           ],
-          langkah: e2.antitagsw ? 'Matikan: *.antitagsw off*' : 'Nyalakan: *.antitagsw on*',
+          langkah: e2.antitagsw ? 'Mode: *.antitagsw hapus* / *.antitagsw warning* / *.antitagsw kick*' : 'Nyalakan: *.antitagsw on*',
         });
         if (sub === 'on') { e2.antitagsw = true; e2.antitagswMode = 'warning'; saveData(data); await replyBanner(teksStatusTagSw()); }
         else if (sub === 'off') { e2.antitagsw = false; saveData(data); await replyBanner(teksStatusTagSw()); }
-        else if (sub === 'kick') { e2.antitagsw = true; e2.antitagswMode = 'kick'; saveData(data); await replyBanner(teksStatusTagSw()); }
-        else if (sub === 'warning' || sub === 'hapus') { e2.antitagsw = true; e2.antitagswMode = 'warning'; saveData(data); await replyBanner(teksStatusTagSw()); }
+        else if (['hapus', 'warning', 'kick'].includes(sub)) { e2.antitagsw = true; e2.antitagswMode = sub; saveData(data); await replyBanner(teksStatusTagSw()); }
         else await replyBanner(teksStatusTagSw());
       }
       else if (cmd === 'autoclear') {
@@ -8532,7 +8545,7 @@ function createAntiSwgc(options = {}) {
           const st = yamnetStatus();
           const baris = e2.antidesah ? [
             ['Suara desah', 'dihapus'],
-            ['Warning', e2.antidesahMode === 'kick' ? 'langsung kick' : '3x, lewat itu kick'],
+            ['Mode', labelModeAnti(modeAntiValid(e2.antidesahMode, 'warning'))],
             ['Model', st.siap ? 'siap ✓' : st.terunduh ? 'terunduh, belum dimuat' : 'belum terunduh'],
           ] : [
             ['Suara desah', 'belum disaring di grup ini'],
@@ -8546,7 +8559,7 @@ function createAntiSwgc(options = {}) {
             ikon: e2.antidesah ? '🛡️' : '○',
             judul: e2.antidesah ? 'ANTIDESAH — AKTIF' : 'ANTIDESAH — NONAKTIF',
             baris,
-            langkah: e2.antidesah ? 'Matikan: *.antidesah off*' : 'Nyalakan: *.antidesah on*',
+            langkah: e2.antidesah ? 'Mode: *.antidesah hapus* / *.antidesah warning* / *.antidesah kick*' : 'Nyalakan: *.antidesah on*',
           });
         };
         // pack dari media yang di-reply: metadata, atau unduh stikernya
@@ -8561,8 +8574,7 @@ function createAntiSwgc(options = {}) {
         };
         if (sub === 'on') { e2.antidesah = true; e2.antidesahMode = 'warning'; saveData(data); pastikanYamnet().catch(() => {}); await replyBanner(teksStatusDesah()); }
         else if (sub === 'off') { e2.antidesah = false; saveData(data); await replyBanner(teksStatusDesah()); }
-        else if (sub === 'kick') { e2.antidesah = true; e2.antidesahMode = 'kick'; saveData(data); pastikanYamnet().catch(() => {}); await replyBanner(teksStatusDesah()); }
-        else if (sub === 'warning' || sub === 'hapus') { e2.antidesah = true; e2.antidesahMode = 'warning'; saveData(data); pastikanYamnet().catch(() => {}); await replyBanner(teksStatusDesah()); }
+        else if (['hapus', 'warning', 'kick'].includes(sub)) { e2.antidesah = true; e2.antidesahMode = sub; saveData(data); pastikanYamnet().catch(() => {}); await replyBanner(teksStatusDesah()); }
         else if (sub === 'vn on' || sub === 'vn off' || sub === 'vn') {
           if (sub === 'vn') { await reply('Mode voice note antidesah: *' + (e2.antidesahVn ? 'ON — semua voice note member biasa ikut dihapus' : 'OFF — voice note biasa aman') + '*\nGanti: *.antidesah vn on* / *.antidesah vn off*'); return true; }
           e2.antidesahVn = sub === 'vn on';
@@ -8669,10 +8681,10 @@ function createAntiSwgc(options = {}) {
         if (!(await needAdmin())) return true;
         const sub = arg.toLowerCase().trim();
         const teksStatusPorno = () => {
-          const modeP = e2.antipornoMode === 'kick' ? 'kick' : 'warning';
+          const modeP = modeAntiValid(e2.antipornoMode, 'warning');
           const baris = e2.antiporno ? [
             ['Porno', 'gambar/video/stiker dihapus'],
-            ['Warning', modeP === 'kick' ? 'langsung kick' : '3x, lewat itu kick'],
+            ['Mode', labelModeAnti(modeP)],
             ['Model', nsfwStatus().siap ? 'siap ✓' : nsfwStatus().terunduh ? 'terunduh, belum dimuat' : 'belum terunduh'],
           ] : [
             ['Porno', 'belum disaring di grup ini'],
@@ -8683,13 +8695,12 @@ function createAntiSwgc(options = {}) {
             ikon: e2.antiporno ? '🛡️' : '○',
             judul: e2.antiporno ? 'ANTIPORNO — AKTIF' : 'ANTIPORNO — NONAKTIF',
             baris,
-            langkah: e2.antiporno ? 'Matikan: *.antiporno off*' : 'Nyalakan: *.antiporno on*',
+            langkah: e2.antiporno ? 'Mode: *.antiporno hapus* / *.antiporno warning* / *.antiporno kick*' : 'Nyalakan: *.antiporno on*',
           });
         };
         if (sub === 'on') { e2.antiporno = true; e2.antipornoMode = 'warning'; saveData(data); pastikanNsfw().catch(() => {}); await replyBanner(teksStatusPorno()); }
         else if (sub === 'off') { e2.antiporno = false; saveData(data); await replyBanner(teksStatusPorno()); }
-        else if (sub === 'kick') { e2.antiporno = true; e2.antipornoMode = 'kick'; saveData(data); pastikanNsfw().catch(() => {}); await replyBanner(teksStatusPorno()); }
-        else if (sub === 'warning' || sub === 'hapus') { e2.antiporno = true; e2.antipornoMode = 'warning'; saveData(data); pastikanNsfw().catch(() => {}); await replyBanner(teksStatusPorno()); }
+        else if (['hapus', 'warning', 'kick'].includes(sub)) { e2.antiporno = true; e2.antipornoMode = sub; saveData(data); pastikanNsfw().catch(() => {}); await replyBanner(teksStatusPorno()); }
         else if (sub === 'model') {
           if (!isOwner) { await reply(teksDitolak('KHUSUS OWNER', 'perintah *.antiporno model* khusus owner bot.')); return true; }
           await reply('🤖 Menyiapkan AI lokal antiporno di panel ini... unduhan sekali ~22MB bila belum ada, sesudah itu offline tanpa limit.');
@@ -8704,8 +8715,16 @@ function createAntiSwgc(options = {}) {
       }
       else {
         if (!(await needAdmin())) return true;
-        e2[cmd] = arg.toLowerCase() !== 'off'; saveData(data);
-        await reply('● *.' + cmd + '* ' + (e2[cmd] ? 'aktif' : 'nonaktif'));
+        const subX = arg.toLowerCase().trim();
+        if (['antiranjau', 'antiaudiosticker'].includes(cmd) && ['hapus', 'warning', 'kick'].includes(subX)) {
+          e2[cmd] = true; e2[cmd + 'Mode'] = subX; saveData(data);
+          await reply('● *.' + cmd + '* aktif, mode ' + labelModeAnti(subX) + '. Ganti: *.' + cmd + ' hapus* / *.' + cmd + ' warning* / *.' + cmd + ' kick*');
+        } else if (['antiranjau', 'antiaudiosticker'].includes(cmd) && (subX === 'status' || subX === '')) {
+          await reply('● *.' + cmd + '* ' + (e2[cmd] ? 'aktif, mode ' + labelModeAnti(modeAntiValid(e2[cmd + 'Mode'], 'hapus')) : 'nonaktif') + '. Cara pakai: *.' + cmd + ' on/off/hapus/warning/kick*');
+        } else {
+          e2[cmd] = subX !== 'off'; saveData(data);
+          await reply('● *.' + cmd + '* ' + (e2[cmd] ? 'aktif' : 'nonaktif'));
+        }
       }
       return true;
     }
