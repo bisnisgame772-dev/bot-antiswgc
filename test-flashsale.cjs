@@ -50,7 +50,7 @@ async function tes(nama, fn) {
     assert.strictEqual(list.length, 1);
     const teks = T.teksNotifFlash(katalog, list[0], skrg);
     assert.strictEqual(teks,
-      '🔥 *Flash sale -50%*\n*alight motion*\n~Rp1.000~ *-50%*\n*Rp500*\n' +
+      '🔥 *Flash sale -50%*\n*alight motion*\n~Rp1.000~ *-50%*\n*Rp500* (stok 9)\n' +
       'berakhir 41 hari 0 jam lagi\nOrder: *.order alight motion*');
   });
 
@@ -58,7 +58,7 @@ async function tes(nama, fn) {
     const kat2 = JSON.parse(JSON.stringify(katalog));
     kat2.flash_sales = [{ id: 'f2', product_id: 'am', item_id: null, discount_percent: 50, starts_at: skrg - 60000, ends_at: skrg + 3600000 }];
     const teks = T.teksNotifFlash(kat2, T.flashAktifList(kat2, skrg)[0], skrg);
-    assert.ok(teks.includes('~Rp500~ *-50%*\n*Rp250*'), teks);
+    assert.ok(teks.includes('~Rp500~ *-50%*\n*Rp250* (stok habis)'), teks);
     assert.strictEqual(T.hargaVarian(kat2.items[2], T.flash(kat2, 'am', skrg, 'am3')).total, 1500);
   });
 
@@ -76,13 +76,13 @@ async function tes(nama, fn) {
     kat4.items[0].discount_value = 10;
     kat4.flash_sales[0].discount_percent = 20;
     const teks = T.teksNotifFlash(kat4, T.flashAktifList(kat4, skrg)[0], skrg);
-    assert.ok(teks.includes('~Rp18.000~ *-20%*\n*Rp14.400*'), teks);
+    assert.ok(teks.includes('~Rp18.000~ *-20%*\n*Rp14.400* (stok 9)'), teks);
   });
 
   await tes('.promo pelanggan: 1 flash bernomor 1. persis preview 79', () => {
     const teks = T.teksPromo(katalog, skrg);
     assert.ok(teks.startsWith('🏷️ *PROMO LAGI JALAN*\n'), teks);
-    assert.ok(teks.includes('\n\n1. 🔥 *Flash sale -50%*\n*alight motion*\n~Rp1.000~ *-50%*\n*Rp500*'), teks);
+    assert.ok(teks.includes('\n\n1. 🔥 *Flash sale -50%*\n*alight motion*\n~Rp1.000~ *-50%*\n*Rp500* (stok 9)'), teks);
     assert.ok(!teks.includes('2. 🔥'), teks);
     assert.ok(!teks.includes('Rp250'), teks);
   });
@@ -118,6 +118,20 @@ async function tes(nama, fn) {
     assert.ok(teks.includes('1. 🔥 *Flash sale -50%*'), teks);
     assert.ok(!teks.includes('villain crash'), teks);
     assert.ok(!teks.includes('lagi diskon'), teks);
+  });
+
+  await tes('stok item flash tampil di pengumuman + .promo, tanpa stock_enabled tidak ditulisi', () => {
+    const teks = T.teksNotifFlash(katalog, T.flashAktifList(katalog, skrg)[0], skrg);
+    assert.ok(teks.includes('*Rp500* (stok 9)'), teks);
+    assert.ok(T.teksPromo(katalog, skrg).includes('(stok 9)'));
+    const kat8 = JSON.parse(JSON.stringify(katalog));
+    delete kat8.items[0].stock_enabled; delete kat8.items[0].stock_quantity;
+    const tanpa = T.teksNotifFlash(kat8, T.flashAktifList(kat8, skrg)[0], skrg);
+    assert.ok(tanpa.includes('*Rp500*\nberakhir'), tanpa);
+    assert.ok(!tanpa.includes('stok'), tanpa);
+    const kat9 = JSON.parse(JSON.stringify(katalog));
+    kat9.items[0].stock_quantity = 0;
+    assert.ok(T.teksNotifFlash(kat9, T.flashAktifList(kat9, skrg)[0], skrg).includes('*Rp500* (stok habis)'));
   });
 
   await tes('anti dobel: kunci lama tanpa item_id tidak diumumkan ulang sesudah update', () => {

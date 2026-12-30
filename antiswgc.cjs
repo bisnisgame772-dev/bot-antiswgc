@@ -3053,7 +3053,9 @@ function createAntiSwgc(options = {}) {
   }
   // Pengumuman flash sale format acc user (preview 78): judul,
   // nama produk, harga sebelum flash dicoret -persen, harga
-  // jadi bold di bawahnya, sisa waktu, order. Harga dari item termurah yang
+  // jadi bold di bawahnya + sisa stok item itu bila stoknya
+  // dinyalakan di web (30 Des 2026, user: stok flash tidak
+  // muncul), sisa waktu, order. Harga dari item termurah yang
   // BENAR kena flash ini persis web flashCheapest(): flash per
   // item hanya item itu (AM 1 tahun ~Rp1.000~ -50% Rp500), flash
   // per produk semua item. Harga sebelum = sesudah diskon varian,
@@ -3070,7 +3072,11 @@ function createAntiSwgc(options = {}) {
         (h.total === best.h.total && h.sesudahDiskon < best.h.sesudahDiskon)) best = { v, h };
     }
     let s = '🔥 *Flash sale -' + persen + '*\n*' + produk.name + '*';
-    if (best) s += '\n~' + tokoRupiah(best.h.sesudahDiskon) + '~ *-' + persen + '*\n*' + tokoRupiah(best.h.total) + '*';
+    if (best) {
+      const stok = tokoKeteranganStok(best.v);
+      s += '\n~' + tokoRupiah(best.h.sesudahDiskon) + '~ *-' + persen + '*\n*' + tokoRupiah(best.h.total) + '*' +
+        (stok ? ' (' + stok + ')' : '');
+    }
     s += '\nberakhir ' + tokoSisa(Number(flash.ends_at) - sekarang) +
       '\nOrder: *.order ' + produk.name.toLowerCase() + '*';
     return s;
