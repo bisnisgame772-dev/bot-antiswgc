@@ -3075,6 +3075,28 @@ function createAntiSwgc(options = {}) {
       '\nOrder: *.order ' + produk.name.toLowerCase() + '*';
     return s;
   }
+  // .promo buat pelanggan: flash sale yang lagi jalan sekarang
+  // format baru yang sama persis pengumuman .notifpromo, lalu
+  // produk diskon varian (tanpa flash) ringkas di bawahnya.
+  // Null = tidak ada promo jalan sama sekali.
+  function tokoTeksPromo(data, sekarang = Date.now()) {
+    const baris = [];
+    const produkFlash = new Set();
+    for (const item of tokoFlashAktifList(data, sekarang)) {
+      produkFlash.add(String(item.produk.id));
+      baris.push(tokoTeksNotifFlash(data, item, sekarang));
+    }
+    for (const p of data?.products || []) {
+      if (p?.is_closed || produkFlash.has(String(p.id))) continue;
+      if (!tokoVarian(data, p.id).some((v) => tokoHargaVarian(v, null).diskon > 0)) continue;
+      const mulai = tokoHargaMulai(data, p, sekarang);
+      baris.push('🏷️ *' + p.name + '* — lagi diskon' +
+        (mulai != null ? '\nmulai *' + tokoRupiah(mulai) + '*' : '') +
+        '\nOrder: *.order ' + p.name.toLowerCase() + '*');
+    }
+    if (!baris.length) return null;
+    return '🏷️ *PROMO LAGI JALAN*\n' + TOKO_GARIS + '\n' + baris.join('\n\n');
+  }
   async function tokoCekNotifPromo(sock) {
     sock = bungkusSock(sock);
     try {
@@ -3420,11 +3442,25 @@ function createAntiSwgc(options = {}) {
           return true;
         }
         if (cmd === 'notifpromo' && sub === 'tes') {
+          // Tes = pengumuman flash sale yang BENAR lagi jalan di web
+          // sekarang, bukan contoh buatan. Ambil katalog terbaru;
+          // web gagal -> pakai data terakhir yang ada, tetap tidak
+          // mengarang flash sale.
           let katalogTes = tokoState.data;
-          try { katalogTes = (await tokoAmbil()).data; } catch {}
-          const contohProduk = (katalogTes?.products || []).find((p) => !p.is_closed) || { name: 'Mobile Legends' };
-          const itemTes = { flash: { discount_percent: 20, ends_at: Date.now() + 2 * 3600 * 1000 }, produk: contohProduk };
-          await reply(tokoTeksNotifFlash(katalogTes || { products: [], items: [], flash_sales: [] }, itemTes, Date.now(), true));
+          try { katalogTes = (await tokoAmbil({ paksa: true })).data; } catch {}
+          if (!katalogTes) {
+            await reply('🔥 *Flash sale*\nWeb lagi tidak bisa diambil, coba lagi sebentar ya.');
+            return true;
+          }
+          const jalan = tokoFlashAktifList(katalogTes);
+          if (!jalan.length) {
+            // Tidak ada flash jalan: baru contoh buatan.
+            const contohProduk = (katalogTes?.products || []).find((p) => !p.is_closed) || { name: 'Mobile Legends' };
+            const itemTes = { flash: { discount_percent: 20, ends_at: Date.now() + 2 * 3600 * 1000 }, produk: contohProduk };
+            await reply(tokoTeksNotifFlash(katalogTes, itemTes, Date.now(), true));
+            return true;
+          }
+          for (const item of jalan) await reply(tokoTeksNotifFlash(katalogTes, item));
           return true;
         }
         if (sub === 'on') {
@@ -3470,7 +3506,7 @@ function createAntiSwgc(options = {}) {
             ...(cmd === 'sambutanorder' && guardCfg(jid, 'welcome').on
               ? [['Catatan', 'welcome lama aktif; sambutan order dilewati biar tidak dobel']] : [])],
           langkah: ['*Nyalakan:* *.' + cmd + ' on*', '*Matikan:* *.' + cmd + ' off*',
-            ...(cmd === 'notifpromo' ? ['*Contoh pengumuman:* *.notifpromo tes*']
+            ...(cmd === 'notifpromo' ? ['*Cek flash sale jalan:* *.notifpromo tes*']
               : cmd === 'notiforder' ? ['*Contoh pengumuman:* *.notiforder tes*'] : [])],
         }));
         return true;
@@ -3690,25 +3726,11 @@ function createAntiSwgc(options = {}) {
         return true;
       }
       if (cmd === 'promo' || cmd === 'flashsale') {
-        const baris = [];
-        for (const p of data.products || []) {
-          if (p?.is_closed) continue;
-          const flash = tokoFlash(data, p.id, sekarang);
-          const adaDiskonVarian = tokoVarian(data, p.id).some((v) => tokoHargaVarian(v, null).diskon > 0);
-          if (!flash && !adaDiskonVarian) continue;
-          const mulai = tokoHargaMulai(data, p, sekarang);
-          let s = '🔥 *' + p.name + '*';
-          if (flash) s += ' — FLASH SALE -' + Number(flash.discount_percent) + '% (berakhir ' + tokoSisa(Number(flash.ends_at) - sekarang) + ')';
-          else s += ' — lagi diskon';
-          if (mulai != null) s += '\nmulai *' + tokoRupiah(mulai) + '*';
-          s += '\n🛒 ' + tokoLinkProduk(p);
-          baris.push(s);
-        }
-        if (!baris.length) {
+        const teksPromo = tokoTeksPromo(data, sekarang);
+        if (!teksPromo) {
           await reply(kartuTeks({ ikon: '🏷️', judul: 'PROMO ' + TOKO_NAMA.toUpperCase(), baris: [['Status', 'belum ada diskon/flash sale yang lagi jalan'], ['Akibat', 'harga normal dari web yang berlaku']], langkah: '*Langkah berikutnya:* ketik *.produk* buat lihat semua produk; promo baru di web otomatis muncul di sini.\n🌐 ' + TOKO_URL }) + tokoCatatanStale(hasil));
         } else {
-          await tokoKirim(sock, jid, msg, { texts: tokoPotong('🏷️ *PROMO LAGI JALAN*\n' + TOKO_GARIS + '\n' + baris.join('\n\n') +
-            '\n' + TOKO_GARIS + '\n➜ *Langkah berikutnya:* ketik *.produk <nama>* buat varian lengkapnya, lalu *.order <produk>*.' + tokoCatatanStale(hasil)) });
+          await tokoKirim(sock, jid, msg, { texts: tokoPotong(teksPromo + tokoCatatanStale(hasil)) });
         }
         return true;
       }
@@ -9741,7 +9763,7 @@ function createAntiSwgc(options = {}) {
     teksCaraOrder: tokoTeksCaraOrder, teksGaransi: tokoTeksGaransi,
     teksSambutanOrder: tokoTeksSambutanOrder, kirim: tokoKirim, unduhGambar: tokoUnduhGambar, siapkanFoto: tokoSiapkanFoto, urlProxyFoto: tokoUrlProxyFoto, detailBalasan: tokoDetailBalasan, detailBagian: tokoDetailBagian, sectionsLanjut: tokoSectionsLanjut,
     flash: tokoFlash, flashAktifList: tokoFlashAktifList, flashSeedGrup: tokoFlashSeedGrup,
-    flashBaruGrup: tokoFlashBaruGrup, teksNotifFlash: tokoTeksNotifFlash,
+    flashBaruGrup: tokoFlashBaruGrup, teksNotifFlash: tokoTeksNotifFlash, teksPromo: tokoTeksPromo,
     cekNotifPromo: tokoCekNotifPromo,
     orderWebList: tokoOrderWebList, orderWebSeedGrup: tokoOrderWebSeedGrup,
     orderWebBaruGrup: tokoOrderWebBaruGrup, teksNotifOrder: tokoTeksNotifOrder,

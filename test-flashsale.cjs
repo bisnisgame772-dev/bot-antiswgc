@@ -79,6 +79,24 @@ async function tes(nama, fn) {
     assert.ok(teks.includes('~Rp18.000~ *-20% Rp14.400*'), teks);
   });
 
+  await tes('.promo pelanggan: flash jalan format baru persis pengumuman', () => {
+    const teks = T.teksPromo(katalog, skrg);
+    assert.ok(teks.includes('🔥 *Flash sale -50%*\n*alight motion*\n~Rp1.000~ *-50% Rp500*'), teks);
+    assert.ok(!teks.includes('Rp250'), teks);
+    assert.ok(!teks.includes('FLASH SALE -50% (berakhir'), teks);
+  });
+
+  await tes('.promo tanpa flash/diskon jalan = null, diskon varian tetap tampil', () => {
+    const kat5 = JSON.parse(JSON.stringify(katalog));
+    kat5.flash_sales = [];
+    assert.strictEqual(T.teksPromo(kat5, skrg), null);
+    kat5.items[2].discount_type = 'percent';
+    kat5.items[2].discount_value = 10;
+    const teks = T.teksPromo(kat5, skrg);
+    assert.ok(teks.includes('lagi diskon'), teks);
+    assert.ok(teks.includes('mulai *Rp500*'), teks);
+  });
+
   await tes('anti dobel: kunci lama tanpa item_id tidak diumumkan ulang sesudah update', () => {
     const grup = '120363999999999998@g.us';
     const st = T.settingStore();

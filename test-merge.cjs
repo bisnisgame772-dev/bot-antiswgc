@@ -184,7 +184,7 @@ global.fetch = async (url, opts) => {
     terkirim.length = 0;
     await bot.handleGuardCommand(sock, msgGrup(OWNER, '.promo'), '.promo');
     const t = teksTerakhir();
-    assert.ok(t.includes('Mobile Legends') && t.includes('FLASH SALE -20%') && t.includes('menit lagi'), t);
+    assert.ok(t.includes('Mobile Legends') && t.includes('Flash sale -20%') && t.includes('menit lagi'), t);
   });
 
   await tes('.admin redirect order grup/web, tanpa chat admin', async () => {
