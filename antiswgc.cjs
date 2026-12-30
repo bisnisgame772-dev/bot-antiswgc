@@ -2649,7 +2649,7 @@ function createAntiSwgc(options = {}) {
     const singkat = (nama) => String(nama || '').trim()
       .replace(/^mobile legends$/i, 'ML').replace(/^free fire$/i, 'FF');
     const produk = (teks.match(/Produk:\s*([^\n]+)/i) || [])[1];
-    const varian = (teks.match(/Varian:\s*([^\n]+)/i) || [])[1];
+    const varian = (teks.match(/(?:Item|Varian):\s*([^\n]+)/i) || [])[1];
     if (varian && varian.trim()) return (varian.trim() + (produk ? ' ' + singkat(produk) : '')).slice(0, 200);
     const nominal = teks.match(/(\d+\s*(?:diamonds?|dm|uc|gold|points?)\b[^,\n]*)/i);
     if (nominal) return nominal[1].trim().slice(0, 200);
@@ -2840,13 +2840,21 @@ function createAntiSwgc(options = {}) {
     return (Array.isArray(data?.payments) ? data.payments : [])
       .filter((p) => p?.enabled !== false && p?.name);
   }
-  // 1) .order — format order siap salin-isi, field ikut form produk di web
+  // 1) .order — format order siap salin-isi, persis form produk di web:
+  // field produk (urutan + label + wajib/opsional + placeholder web),
+  // lalu Item, Jumlah, Metode Pembayaran, Kode promo (opsional).
+  // Tanpa Catatan tambahan, tanpa Admin (order cukup di grup).
+  // Produk tanpa form_fields di web = tanpa baris field, jangan dikarang.
   function tokoFieldOrder(produk) {
     let f = produk?.form_fields;
     if (typeof f === 'string') { try { f = JSON.parse(f); } catch { f = null; } }
-    const labels = (Array.isArray(f) ? f : [])
-      .map((x) => String(x?.label || x?.name || x?.id || '').trim()).filter(Boolean);
-    return labels.length ? labels.slice(0, 6) : ['ID', 'Nickname', 'Server (kalau ada)'];
+    return (Array.isArray(f) ? f : [])
+      .map((x) => ({
+        label: String(x?.label || x?.name || x?.id || '').trim(),
+        placeholder: String(x?.placeholder || '').trim(),
+        required: x?.required === true || x?.required === 1 || x?.required === '1',
+      }))
+      .filter((x) => x.label);
   }
   function tokoCariVarian(data, produk, sisa) {
     const q = tokoNormal(sisa);
@@ -2984,12 +2992,12 @@ function createAntiSwgc(options = {}) {
   }
   function tokoCaraOrder() {
     return kartuTeks({ ikon: '🛒', judul: '.ORDER — FORMAT SIAP SALIN', baris: [['Status', 'order cukup di grup ini atau di web']], isi:
-      '• *.order <produk>* — contoh: .order ff (format muncul, variannya isi manual)\n' +
+      '• *.order <produk>* — contoh: .order ff (format muncul, itemnya isi manual)\n' +
       '• *.order <singkatan> <nominal>* — contoh: .order ff 140 dm, .order ml 86 dm ' +
-      '(variannya otomatis terisi di format)\n' +
+      '(itemnya otomatis terisi di format)\n' +
       '• Belum tahu produknya? Ketik *.produk* dulu\n\n' +
       'Salin formatnya, isi, lalu kirim di grup ini. ' +
-      'Harga varian yang disebut ikut tampil sesuai web.', langkah: '*Langkah berikutnya:* ketik *.order ff* atau *.order ff 140 dm*.' });
+      'Harga item yang disebut ikut tampil sesuai web.', langkah: '*Langkah berikutnya:* ketik *.order ff* atau *.order ff 140 dm*.' });
   }
   function tokoTeksOrder(data, produk, sisa = '', sekarang = Date.now(), varianPaksa = null) {
     if (produk?.is_closed) {
@@ -2997,31 +3005,38 @@ function createAntiSwgc(options = {}) {
     }
     const varian = varianPaksa || tokoCariVarian(data, produk, sisa);
     const flash = varian ? tokoFlash(data, produk.id, sekarang, varian.id) : null;
-    // Format bersih siap salin: tanpa link web/chat admin (pelanggan sudah
-    // di grup). Tanpa nominal, Varian kosong untuk diisi manual; nominal
-    // yang cocok varian web otomatis terisi (mis. .order ff 140 dm).
+    // Format bersih siap salin persis form web produk ini, tanpa link
+    // web/chat admin (pelanggan sudah di grup). Urutan web: field produk
+    // dulu, lalu Item, Jumlah, Metode Pembayaran, Kode promo. Tanpa
+    // nominal, Item kosong untuk diisi manual; nominal yang cocok item
+    // web otomatis terisi (mis. .order ff 140 dm).
     let s = '🛒 *FORMAT ORDER ' + TOKO_NAMA.toUpperCase() + '*\n' + TOKO_GARIS + '\n' +
       labelTeks('Status') + ' format siap salin, isinya jangan diubah urutannya.\n' +
       '➜ Salin format di bawah, isi, lalu kirim di grup ini ya:\n\n' +
       '```\n🛒 ORDER ' + TOKO_NAMA + '\n' +
-      '📦 Produk: ' + produk.name + '\n' +
-      '💎 Varian: ' + (varian ? varian.name : (sisa || '')) + '\n';
-    for (const label of tokoFieldOrder(produk)) s += '🆔 ' + label + ': \n';
-    s += '💳 Pembayaran: \n📝 Catatan: \n```';
+      '📦 Produk: ' + produk.name + '\n';
+    for (const f of tokoFieldOrder(produk)) {
+      s += '🔹 ' + f.label + (f.required ? ' *' : ' (opsional)') + ': ' +
+        (f.placeholder ? '(' + f.placeholder + ')' : '') + '\n';
+    }
+    s += '💎 Item: ' + (varian ? varian.name : (sisa || '')) + '\n' +
+      '🔢 Jumlah: 1\n' +
+      '💳 Metode Pembayaran *: \n' +
+      '🎟️ Kode promo (opsional): \n```';
     if (varian) {
       const h = tokoHargaVarian(varian, flash);
       s += '\n\n💰 Harga ' + varian.name + ': ' +
         (h.adaDiskon ? '~' + tokoRupiah(h.normal) + '~ *' + tokoRupiah(h.total) + '*' : '*' + tokoRupiah(h.total) + '*') +
         (h.potongFlash > 0 ? ' 🔥 FLASH SALE -' + tokoPersenFlash(flash) : '') +
-        (tokoKeteranganStok(varian) === 'stok habis' ? ' ⚠️ stok varian ini lagi habis di web'
+        (tokoKeteranganStok(varian) === 'stok habis' ? ' ⚠️ stok item ini lagi habis di web'
           : tokoKeteranganStok(varian) ? ' (' + tokoKeteranganStok(varian) + ')' : '');
     } else if (sisa) {
       const pintas = TOKO_SHORTCUT.find((k) => TOKO_ALIAS[k] === tokoNormal(produk.name));
-      s += '\n\n⚠️ Nominal "' + sisa + '" tidak ditemukan di list varian — cek dulu: *.' +
+      s += '\n\n⚠️ Nominal "' + sisa + '" tidak ditemukan di list item — cek dulu: *.' +
         (pintas || ('produk ' + produk.name.toLowerCase())) + '*';
     }
     const bayar = tokoPembayaranWeb(data).map((p) => p.name).join(' / ');
-    if (bayar) s += '\n💳 Pembayaran: ' + bayar + ' (detail: *.bayar*)';
+    if (bayar) s += '\n💳 Pilihan pembayaran: ' + bayar + ' (detail: *.bayar*)';
     s += '\nKirim format terisi + bukti bayar di grup ini.';
     return s;
   }
@@ -8464,9 +8479,11 @@ function createAntiSwgc(options = {}) {
         const parsed140 = tokoParseOrder(kat3.data, 'ff 140 dm');
         const tOrder140 = parsed140.produk ? tokoTeksOrder(kat3.data, parsed140.produk, parsed140.sisa) : '';
         hasil.push(((parsedFf.produk && /free fire/i.test(parsedFf.produk.name) &&
-          tOrder.includes('FORMAT ORDER') && tOrder.includes('Varian: \n') &&
+          tOrder.includes('FORMAT ORDER') && tOrder.includes('Item: \n') &&
+          tOrder.includes('Jumlah: 1') && tOrder.includes('Kode promo (opsional):') &&
+          !tOrder.includes('Catatan:') &&
           !/chat admin|wa\.me|\?produk=/i.test(tOrder) &&
-          /Varian: 140/.test(tOrder140) && !/chat admin|wa\.me|\?produk=/i.test(tOrder140)) ? '✅' : '❌') +
+          /Item: 140/.test(tOrder140) && !/chat admin|wa\.me|\?produk=/i.test(tOrder140)) ? '✅' : '❌') +
           ' toko .order ff format kosong + 140 dm otomatis terisi, tanpa chat admin/link (dicek beneran)');
         const tBayar = tokoTeksBayar(kat3.data);
         hasil.push(((tokoPembayaranWeb(kat3.data).length > 0 && tBayar.includes('*BAYAR*')) ? '✅' : '❌') +
@@ -8572,7 +8589,7 @@ function createAntiSwgc(options = {}) {
         sbl = hapus;
         await kirimTes({ buttonsMessage: { contentText: 'promo bot', buttons: [{ buttonId: '1', buttonText: { displayText: 'Klik' } }] } });
         const botKena = hapus > sbl; sbl = hapus;
-        await kirimTes({ conversation: '🛒 ORDER Diamondku Store\nProduk: Free Fire\nVarian: 140 Diamonds' });
+        await kirimTes({ conversation: '🛒 ORDER Diamondku Store\nProduk: Free Fire\nItem: 140 Diamonds' });
         await kirimTes({ conversation: '.order ff 140 dm' });
         const orderLolos = hapus === sbl;
         hasil.push(((botKena && orderLolos) ? '✅' : '❌') +

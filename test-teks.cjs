@@ -270,10 +270,10 @@ function pastikanSimpel(kelompok, terkirim, lists = [], salin = []) {
         await jalan('toko', dari, c);
       }
       let t = await jalan('toko-order', MEMBER, '.order ff');
-      assert.ok(/Produk: Free Fire/.test(t) && /Varian:\s*\n/.test(t), t);
+      assert.ok(/Produk: Free Fire/.test(t) && /Item:\s*\n/.test(t), t);
       assert.ok(!/chat admin|wa\.me/i.test(t), t);
       t = await jalan('toko-order', MEMBER2, '.order ff 140 dm');
-      assert.ok(/Varian: 140 Diamonds/.test(t), t);
+      assert.ok(/Item: 140 Diamonds/.test(t), t);
       await jalan('toko-order', ADMIN, '.cekorder');
       await jalan('toko-proses', ADMIN, '.proses help');
       await jalan('toko-proses', ADMIN, '.done help');

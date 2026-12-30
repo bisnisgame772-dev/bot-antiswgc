@@ -208,7 +208,7 @@ async function tes(nama, fn) {
     await bot.handleGuard(sock, ketuk('.listvarian ml v86'));
     const t = teksTerkirim();
     assert.ok(t.includes('📦 Produk: Mobile Legends'), t);
-    assert.ok(t.includes('💎 Varian: 86 Diamond'), t);
+    assert.ok(t.includes('💎 Item: 86 Diamond'), t);
     assert.ok(t.includes('💰 Harga 86 Diamond: *Rp24.000*'), t);
     terkirim.length = 0; lists.length = 0;
     await bot.handleGuard(sock, ketuk('.listgrup ml g-wdp'));
@@ -249,7 +249,7 @@ async function tes(nama, fn) {
     terkirim.length = 0;
     await bot.handleGuardCommand(sock, msg('.order ml 86 dm'), '.order ml 86 dm');
     const t = teksTerkirim();
-    assert.ok(t.includes('💎 Varian: 86 Diamond') && t.includes('*Rp24.000*'), t);
+    assert.ok(t.includes('💎 Item: 86 Diamond') && t.includes('*Rp24.000*'), t);
   });
 
   console.log('\n' + lolos + ' lolos, ' + gagal + ' gagal');
